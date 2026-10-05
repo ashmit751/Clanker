@@ -241,17 +241,25 @@ function renderMessages(messages) {
   const container = document.getElementById("messages-container");
   const welcome   = document.getElementById("welcome-screen");
 
+  // Clear all message nodes without touching the welcome-screen element
+  Array.from(container.children).forEach(child => {
+    if (child.id !== "welcome-screen") child.remove();
+  });
+
   if (!messages || messages.length === 0) {
-    container.innerHTML = "";
-    container.appendChild(welcome);
-    welcome.style.display = "flex";
+    if (welcome) welcome.style.display = "flex";
     return;
   }
 
-  welcome.style.display = "none";
-  if (welcome.parentNode) welcome.parentNode.removeChild(welcome);
+  // Hide welcome screen — keep it in the DOM so getElementById never returns null
+  if (welcome) welcome.style.display = "none";
 
-  container.innerHTML = messages.map(m => renderMessageHTML(m)).join("");
+  messages.forEach(m => {
+    const div = document.createElement("div");
+    div.innerHTML = renderMessageHTML(m);
+    if (div.firstElementChild) container.appendChild(div.firstElementChild);
+  });
+
   scrollToBottom();
 }
 
