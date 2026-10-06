@@ -47,6 +47,10 @@ const state = {
   isGenerating: false,
   activeModel: "",
   taskFilter: "all",
+  voiceReplyEnabled: true,
+  isRecording: false,
+  recognition: null,
+  activeAudio: null,
 };
 
 // ─── Toast ───────────────────────────────────────────────────────────────────
@@ -470,6 +474,10 @@ async function sendMessage() {
     </div>
   `;
   scrollToBottom();
+
+  if (state.voiceReplyEnabled && fullText.trim()) {
+    speakText(fullText);
+  }
 
   await loadConversations();
 }
@@ -1085,6 +1093,165 @@ async function init() {
 
   loadDashboard();
   setInterval(checkOllamaStatus, 30000);
+  setInterval(pollNotifications, 10000); // Check scheduled reminders
+}
+
+// ─── Voice Input (Speech-to-Text) ──────────────────────────────────────────
+
+function toggleSpeechRecognition() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    toast("Speech Recognition not supported in this browser. Use Chrome/Edge.", "error");
+    return;
+  }
+
+  const micBtn = document.getElementById("mic-btn");
+  const hintEl = document.getElementById("voice-status-hint");
+
+  if (state.isRecording) {
+    if (state.recognition) state.recognition.stop();
+    state.isRecording = false;
+    if (micBtn) {
+      micBtn.textContent = "🎙️ REC";
+      micBtn.style.color = "";
+      micBtn.style.borderColor = "";
+    }
+    if (hintEl) hintEl.textContent = "[ ENTER ] TRANSMIT · [ SHIFT+ENTER ] NEW LINE · [ MIC ] VOICE INPUT READY";
+    return;
+  }
+
+  try {
+    const recognition = new SpeechRecognition();
+    recognition.lang = "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+
+    recognition.onstart = () => {
+      state.isRecording = true;
+      if (micBtn) {
+        micBtn.textContent = "🔴 LISTENING";
+        micBtn.style.color = "var(--red)";
+        micBtn.style.borderColor = "var(--red)";
+      }
+      if (hintEl) hintEl.textContent = "[ AUDIO RECEIVING ] SPEAK YOUR COMMAND NOW...";
+    };
+
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        transcript += event.results[i][0].transcript;
+      }
+      const input = document.getElementById("chat-input");
+      if (input) input.value = transcript;
+    };
+
+    recognition.onerror = (event) => {
+      console.warn("Speech recognition error:", event.error);
+      state.isRecording = false;
+      if (micBtn) {
+        micBtn.textContent = "🎙️ REC";
+        micBtn.style.color = "";
+        micBtn.style.borderColor = "";
+      }
+      if (hintEl) hintEl.textContent = `[ MIC ERROR: ${event.error.toUpperCase()} ]`;
+    };
+
+    recognition.onend = () => {
+      state.isRecording = false;
+      if (micBtn) {
+        micBtn.textContent = "🎙️ REC";
+        micBtn.style.color = "";
+        micBtn.style.borderColor = "";
+      }
+      if (hintEl) hintEl.textContent = "[ ENTER ] TRANSMIT · [ SHIFT+ENTER ] NEW LINE · [ MIC ] VOICE INPUT READY";
+      // Auto-send if text was captured
+      const input = document.getElementById("chat-input");
+      if (input && input.value.trim().length > 0) {
+        sendMessage();
+      }
+    };
+
+    state.recognition = recognition;
+    recognition.start();
+  } catch (err) {
+    toast(`Microphone error: ${err.message}`, "error");
+  }
+}
+
+// ─── Audio Output (TTS) ────────────────────────────────────────────────────
+
+function toggleVoiceReply() {
+  state.voiceReplyEnabled = !state.voiceReplyEnabled;
+  const btn = document.getElementById("voice-toggle-btn");
+  if (btn) {
+    btn.textContent = state.voiceReplyEnabled ? "🔊 ON" : "🔇 OFF";
+    btn.style.color = state.voiceReplyEnabled ? "var(--cyan)" : "var(--text-muted)";
+  }
+  toast(`Voice Response: ${state.voiceReplyEnabled ? "ACTIVE" : "MUTED"}`);
+}
+
+async function speakText(rawText) {
+  if (!state.voiceReplyEnabled) return;
+
+  // Clean markdown and code tags before speaking
+  const clean = rawText
+    .replace(/```[\s\S]*?```/g, "Code block omitted.")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[*#_~>]/g, "")
+    .trim();
+
+  if (!clean) return;
+
+  try {
+    if (state.activeAudio) {
+      state.activeAudio.pause();
+      state.activeAudio = null;
+    }
+
+    const res = await fetch("/api/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean.slice(0, 500) }),
+    });
+
+    if (!res.ok) throw new Error("TTS generation failed");
+
+    const blob = await res.blob();
+    const audioUrl = URL.createObjectURL(blob);
+    const audio = new Audio(audioUrl);
+    state.activeAudio = audio;
+
+    const waveform = document.getElementById("waveform");
+    if (waveform) waveform.classList.add("pulsing");
+
+    audio.onended = () => {
+      if (waveform) waveform.classList.remove("pulsing");
+      URL.revokeObjectURL(audioUrl);
+    };
+
+    await audio.play();
+  } catch (err) {
+    console.warn("TTS playback error:", err);
+  }
+}
+
+// ─── Timely Reminders & Notifications ──────────────────────────────────────
+
+async function pollNotifications() {
+  try {
+    const list = await API.get("/api/notifications");
+    if (!list || list.length === 0) return;
+
+    for (const note of list) {
+      toast(`DIRECTIVE ALERT: ${note.title}`, "error", 6000);
+      if (state.voiceReplyEnabled) {
+        speakText(`Ashmit, alert: ${note.title}`);
+      }
+      await API.post(`/api/notifications/dismiss/${note.task_id}`, {});
+    }
+  } catch (err) {
+    // silently ignore background poll errors
+  }
 }
 
 init();

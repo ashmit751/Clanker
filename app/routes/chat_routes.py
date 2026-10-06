@@ -114,8 +114,10 @@ async def send_message(
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
     async def event_generator():
+        from app.core.database import SessionLocal
+        stream_db = SessionLocal()
         try:
-            async for chunk in chat_stream(db, conversation_id, req.message, req.model):
+            async for chunk in chat_stream(stream_db, conversation_id, req.message, req.model):
                 # SSE format
                 escaped = chunk.replace("\n", "\\n")
                 yield f"data: {escaped}\n\n"
@@ -123,6 +125,8 @@ async def send_message(
         except Exception as e:
             logger.error(f"Stream error: {e}")
             yield f"data: [ERROR] {e}\n\n"
+        finally:
+            stream_db.close()
 
     return StreamingResponse(
         event_generator(),

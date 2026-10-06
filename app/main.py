@@ -9,7 +9,16 @@ from fastapi.responses import FileResponse
 from app.core.database import init_db
 from app.core.logging import setup_logging, get_logger
 from app.core.config import settings
-from app.routes import ollama_routes, chat_routes, data_routes, settings_routes, dashboard_routes
+from app.routes import (
+    ollama_routes,
+    chat_routes,
+    data_routes,
+    settings_routes,
+    dashboard_routes,
+    voice_routes,
+    notification_routes,
+)
+from app.services.scheduler_service import scheduler_service
 
 logger = get_logger(__name__)
 
@@ -38,6 +47,8 @@ def create_app() -> FastAPI:
     app.include_router(data_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(dashboard_routes.router)
+    app.include_router(voice_routes.router)
+    app.include_router(notification_routes.router)
 
     # Serve static frontend
     static_dir = Path("frontend")
@@ -62,7 +73,12 @@ def create_app() -> FastAPI:
         Path("logs").mkdir(exist_ok=True)
         Path("config").mkdir(exist_ok=True)
         init_db()
+        scheduler_service.start()
         logger.info(f"Clanker started — http://{settings.APP_HOST}:{settings.APP_PORT}")
+
+    @app.on_event("shutdown")
+    async def shutdown():
+        scheduler_service.stop()
 
     return app
 

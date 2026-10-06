@@ -216,11 +216,17 @@
                 onkeydown="handleInputKeydown(event)"
                 oninput="autoResizeTextarea(this)"
               ></textarea>
+              <button class="icon-btn" id="voice-toggle-btn" title="Toggle Audio Responses (TTS)" onclick="toggleVoiceReply()" style="padding: 0 12px; font-size: 13px;">
+                🔊 ON
+              </button>
+              <button class="icon-btn" id="mic-btn" title="Push-to-Talk / Speech Input" onclick="toggleSpeechRecognition()" style="padding: 0 12px; font-size: 14px;">
+                🎙️ REC
+              </button>
               <button class="send-btn" id="send-btn" onclick="sendMessage()">
                 SEND ▶
               </button>
             </div>
-            <div class="input-hint">[ ENTER ] TRANSMIT &nbsp;·&nbsp; [ SHIFT+ENTER ] NEW LINE</div>
+            <div class="input-hint" id="voice-status-hint">[ ENTER ] TRANSMIT &nbsp;·&nbsp; [ SHIFT+ENTER ] NEW LINE &nbsp;·&nbsp; [ MIC ] VOICE INPUT READY</div>
           </div>
 
         </div>
