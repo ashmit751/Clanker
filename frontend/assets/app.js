@@ -1098,25 +1098,28 @@ async function init() {
 
 // ─── Voice Input (Speech-to-Text) ──────────────────────────────────────────
 
-function toggleSpeechRecognition() {
+async function startSpeechRecognition() {
+  if (state.isRecording) return;
+
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
-    toast("Speech Recognition not supported in this browser. Use Chrome/Edge.", "error");
+    toast("Speech Recognition not supported in this browser. Please use Chrome or Edge.", "error");
     return;
   }
 
   const micBtn = document.getElementById("mic-btn");
   const hintEl = document.getElementById("voice-status-hint");
 
-  if (state.isRecording) {
-    if (state.recognition) state.recognition.stop();
-    state.isRecording = false;
-    if (micBtn) {
-      micBtn.textContent = "🎙️ REC";
-      micBtn.style.color = "";
-      micBtn.style.borderColor = "";
+  // Explicitly request microphone permission from browser first
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(t => t.stop());
     }
-    if (hintEl) hintEl.textContent = "[ ENTER ] TRANSMIT · [ SHIFT+ENTER ] NEW LINE · [ MIC ] VOICE INPUT READY";
+  } catch (permErr) {
+    console.error("Microphone permission denied or unavailable:", permErr);
+    toast("MIC ACCESS DENIED: Please allow microphone access in browser settings.", "error");
+    if (hintEl) hintEl.textContent = "[ MIC PERMISSION DENIED — ALLOW IN BROWSER URL BAR ]";
     return;
   }
 
@@ -1124,21 +1127,28 @@ function toggleSpeechRecognition() {
     const recognition = new SpeechRecognition();
     recognition.lang = "en-US";
     recognition.interimResults = true;
-    recognition.continuous = false;
+    recognition.continuous = true;
 
     recognition.onstart = () => {
       state.isRecording = true;
       if (micBtn) {
-        micBtn.textContent = "🔴 LISTENING";
-        micBtn.style.color = "var(--red)";
-        micBtn.style.borderColor = "var(--red)";
+        micBtn.classList.add("mic-btn-recording");
+        micBtn.innerHTML = `
+          <span>SPEAK</span>
+          <span class="rec-waves">
+            <span class="rec-wave-bar"></span>
+            <span class="rec-wave-bar"></span>
+            <span class="rec-wave-bar"></span>
+            <span class="rec-wave-bar"></span>
+          </span>
+        `;
       }
-      if (hintEl) hintEl.textContent = "[ AUDIO RECEIVING ] SPEAK YOUR COMMAND NOW...";
+      if (hintEl) hintEl.textContent = "[ RECORDING — RELEASE SPACE OR CLICK TO FINISH ]";
     };
 
     recognition.onresult = (event) => {
       let transcript = "";
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
+      for (let i = 0; i < event.results.length; ++i) {
         transcript += event.results[i][0].transcript;
       }
       const input = document.getElementById("chat-input");
@@ -1149,25 +1159,31 @@ function toggleSpeechRecognition() {
       console.warn("Speech recognition error:", event.error);
       state.isRecording = false;
       if (micBtn) {
-        micBtn.textContent = "🎙️ REC";
-        micBtn.style.color = "";
-        micBtn.style.borderColor = "";
+        micBtn.classList.remove("mic-btn-recording");
+        micBtn.innerHTML = "🎙️ REC";
       }
-      if (hintEl) hintEl.textContent = `[ MIC ERROR: ${event.error.toUpperCase()} ]`;
+      if (event.error === "not-allowed") {
+        toast("Microphone access blocked. Click the lock/tune icon in address bar to allow.", "error", 6000);
+        if (hintEl) hintEl.textContent = "[ MIC ACCESS BLOCKED IN BROWSER SETTINGS ]";
+      } else if (event.error === "no-speech") {
+        if (hintEl) hintEl.textContent = "[ NO AUDIO DETECTED — RETRY SPEAKING ]";
+      } else {
+        if (hintEl) hintEl.textContent = `[ MIC ERROR: ${event.error.toUpperCase()} ]`;
+      }
     };
 
     recognition.onend = () => {
       state.isRecording = false;
       if (micBtn) {
-        micBtn.textContent = "🎙️ REC";
-        micBtn.style.color = "";
-        micBtn.style.borderColor = "";
+        micBtn.classList.remove("mic-btn-recording");
+        micBtn.innerHTML = "🎙️ REC";
       }
-      if (hintEl) hintEl.textContent = "[ ENTER ] TRANSMIT · [ SHIFT+ENTER ] NEW LINE · [ MIC ] VOICE INPUT READY";
-      // Auto-send if text was captured
       const input = document.getElementById("chat-input");
       if (input && input.value.trim().length > 0) {
-        sendMessage();
+        if (hintEl) hintEl.textContent = "[ TRANSMISSION READY ] REVIEW AND CLICK SEND ▶ OR HIT ENTER";
+        input.focus();
+      } else {
+        if (hintEl) hintEl.textContent = "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ MIC ] CLICK TO TOGGLE";
       }
     };
 
@@ -1175,6 +1191,20 @@ function toggleSpeechRecognition() {
     recognition.start();
   } catch (err) {
     toast(`Microphone error: ${err.message}`, "error");
+  }
+}
+
+function stopSpeechRecognition() {
+  if (state.isRecording && state.recognition) {
+    state.recognition.stop();
+  }
+}
+
+function toggleSpeechRecognition() {
+  if (state.isRecording) {
+    stopSpeechRecognition();
+  } else {
+    startSpeechRecognition();
   }
 }
 
@@ -1253,5 +1283,30 @@ async function pollNotifications() {
     // silently ignore background poll errors
   }
 }
+
+// ─── Push-To-Talk Hotkey (Spacebar) ────────────────────────────────────────
+
+let spacePressed = false;
+
+window.addEventListener("keydown", (e) => {
+  // Only trigger if Spacebar is pressed, not in an active input/textarea where user is typing
+  if (e.code === "Space" && !e.repeat) {
+    const active = document.activeElement;
+    const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
+    if (!isTyping) {
+      e.preventDefault();
+      spacePressed = true;
+      startSpeechRecognition();
+    }
+  }
+});
+
+window.addEventListener("keyup", (e) => {
+  if (e.code === "Space" && spacePressed) {
+    e.preventDefault();
+    spacePressed = false;
+    stopSpeechRecognition();
+  }
+});
 
 init();
