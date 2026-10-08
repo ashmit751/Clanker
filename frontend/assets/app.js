@@ -336,11 +336,47 @@ async function deleteConversation(id) {
     if (state.currentConversationId === id) {
       state.currentConversationId = null;
       renderMessages([]);
+      updateChatActionsPinState(false);
     }
     renderConversationList();
     toast("Session terminated", "success");
   } catch (e) {
     toast(`Failed: ${e.message}`, "error");
+  }
+}
+
+function updateChatActionsPinState(isPinned) {
+  const pinBtn = document.getElementById("btn-pin-chat");
+  if (!pinBtn) return;
+  if (isPinned) {
+    pinBtn.innerHTML = "📌 PINNED";
+    pinBtn.classList.add("active");
+    pinBtn.title = "Unpin session from top";
+  } else {
+    pinBtn.innerHTML = "📌 PIN";
+    pinBtn.classList.remove("active");
+    pinBtn.title = "Pin session to always stay on top";
+  }
+}
+
+async function togglePinCurrentConversation() {
+  if (!state.currentConversationId) return;
+  await togglePinConversation(state.currentConversationId);
+}
+
+async function togglePinConversation(id) {
+  try {
+    const res = await API.patch(`/api/chat/conversations/${id}/pin`);
+    const isPinned = Boolean(res.is_pinned);
+    const c = state.conversations.find(x => x.id === id);
+    if (c) c.is_pinned = isPinned;
+    if (id === state.currentConversationId) {
+      updateChatActionsPinState(isPinned);
+    }
+    await loadConversations();
+    toast(isPinned ? "Session pinned to top 📌" : "Session unpinned", "info");
+  } catch (e) {
+    toast(`Pin toggle failed: ${e.message}`, "error");
   }
 }
 
@@ -633,7 +669,7 @@ async function loadDashboard() {
     } else {
       recentEl.innerHTML = data.recent_conversations.map(c => `
         <div class="task-item" onclick="openConversation(${c.id})">
-          <div style="font-family:var(--font-mono);font-size:9px;color:var(--cyan);min-width:24px">◉</div>
+          <div style="font-family:var(--font-mono);font-size:9px;color:var(--cyan);min-width:24px">${c.is_pinned ? '📌' : '◉'}</div>
           <div class="task-title">${escHtml(c.title).toUpperCase()}</div>
           <div style="font-family:var(--font-mono);font-size:9px;color:var(--text-muted)">
             ${new Date(c.updated_at).toLocaleDateString().toUpperCase()}
