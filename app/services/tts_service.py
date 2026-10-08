@@ -16,6 +16,14 @@ class TTSService:
     def __init__(self, voice: str = DEFAULT_VOICE):
         self.voice = voice
 
+    async def stream_chunks(self, text: str, voice: str | None = None, rate: str = "+20%"):
+        """Yield MP3 audio chunks in real time as they arrive from edge-tts."""
+        v = voice or self.voice
+        communicate = edge_tts.Communicate(text, v, rate=rate)
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                yield chunk["data"]
+
     async def synthesize(self, text: str, voice: str | None = None, rate: str = "+20%") -> bytes:
         """Synthesize text into MP3 audio bytes with adjusted speaking rate."""
         v = voice or self.voice
