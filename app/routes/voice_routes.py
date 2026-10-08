@@ -15,6 +15,7 @@ router = APIRouter(prefix="/api/voice", tags=["voice"])
 class SpeakRequest(BaseModel):
     text: str
     voice: str | None = None
+    rate: str | None = "+20%"
 
 
 @router.post("/speak")
@@ -23,7 +24,7 @@ async def speak(req: SpeakRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty")
     try:
-        audio_bytes = await tts_service.synthesize(req.text, req.voice)
+        audio_bytes = await tts_service.synthesize(req.text, req.voice, rate=req.rate or "+20%")
         return Response(content=audio_bytes, media_type="audio/mpeg")
     except Exception as e:
         logger.error(f"Voice generation failed: {e}")
