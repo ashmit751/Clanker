@@ -138,17 +138,18 @@ async function checkOllamaStatus() {
       text.textContent = "ENGINE ONLINE";
       if (sidebarText) { sidebarText.textContent = "SYSTEM ACTIVE"; sidebarText.style.color = "var(--green)"; }
       if (sidebarPulse) { sidebarPulse.style.background = "var(--green)"; sidebarPulse.style.boxShadow = "0 0 6px var(--green)"; }
-      await loadModels();
     } else {
       pill.className = "status-pill error";
       text.textContent = "ENGINE OFFLINE";
-      if (sidebarText) { sidebarText.textContent = "CONNECTION FAILED"; sidebarText.style.color = "var(--red)"; }
+      if (sidebarText) { sidebarText.textContent = "ENGINE OFFLINE"; sidebarText.style.color = "var(--red)"; }
     }
+    await loadModels();
   } catch {
     pill.className = "status-pill error";
     text.textContent = "ENGINE OFFLINE";
     if (sidebarText) { sidebarText.textContent = "OLLAMA OFFLINE"; sidebarText.style.color = "var(--red)"; }
     if (sidebarPulse) { sidebarPulse.style.background = "var(--red)"; sidebarPulse.style.boxShadow = "0 0 6px var(--red)"; }
+    await loadModels();
   }
 }
 
@@ -1306,7 +1307,7 @@ async function init() {
     }
   }, 200);
 
-  await Promise.all([checkOllamaStatus(), loadConversations()]);
+  await Promise.all([loadModels(), checkOllamaStatus(), loadConversations()]);
   clearInterval(bootInterval);
 
   loadDashboard();
