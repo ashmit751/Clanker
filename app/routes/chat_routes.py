@@ -25,6 +25,10 @@ class RenameConversationRequest(BaseModel):
     title: str
 
 
+class PinConversationRequest(BaseModel):
+    is_pinned: Optional[bool] = None
+
+
 class SendMessageRequest(BaseModel):
     message: str
     model: Optional[str] = None
@@ -37,6 +41,7 @@ def list_conversations(db: Session = Depends(get_db)):
         {
             "id": c.id,
             "title": c.title,
+            "is_pinned": bool(c.is_pinned),
             "created_at": c.created_at.isoformat(),
             "updated_at": c.updated_at.isoformat(),
             "message_count": len(c.messages),
@@ -48,7 +53,12 @@ def list_conversations(db: Session = Depends(get_db)):
 @router.post("/conversations")
 def create_conversation(req: CreateConversationRequest, db: Session = Depends(get_db)):
     conv = conversation_service.create_conversation(db, req.title)
-    return {"id": conv.id, "title": conv.title, "created_at": conv.created_at.isoformat()}
+    return {
+        "id": conv.id,
+        "title": conv.title,
+        "is_pinned": bool(conv.is_pinned),
+        "created_at": conv.created_at.isoformat(),
+    }
 
 
 @router.get("/conversations/{conversation_id}")
@@ -59,6 +69,7 @@ def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
     return {
         "id": conv.id,
         "title": conv.title,
+        "is_pinned": bool(conv.is_pinned),
         "created_at": conv.created_at.isoformat(),
         "updated_at": conv.updated_at.isoformat(),
         "messages": [
@@ -83,6 +94,20 @@ def rename_conversation(
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return {"id": conv.id, "title": conv.title}
+
+
+@router.patch("/conversations/{conversation_id}/pin")
+@router.post("/conversations/{conversation_id}/pin")
+def pin_conversation(
+    conversation_id: int,
+    req: Optional[PinConversationRequest] = None,
+    db: Session = Depends(get_db),
+):
+    pinned = req.is_pinned if req else None
+    conv = conversation_service.toggle_pin(db, conversation_id, pinned)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return {"id": conv.id, "is_pinned": bool(conv.is_pinned)}
 
 
 @router.delete("/conversations/{conversation_id}")

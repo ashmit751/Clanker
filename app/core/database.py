@@ -2,7 +2,7 @@
 SQLAlchemy database setup and session management.
 """
 from pathlib import Path
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -49,4 +49,11 @@ def init_db() -> None:
     """Create all tables."""
     from app.models import conversation, memory, task, project, file_config, reminder  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    # Lightweight schema migrations for existing SQLite tables
+    with engine.connect() as conn:
+        try:
+            conn.execute(text("ALTER TABLE conversations ADD COLUMN is_pinned BOOLEAN DEFAULT 0"))
+            conn.commit()
+        except Exception:
+            pass
     logger.info("Database initialized")

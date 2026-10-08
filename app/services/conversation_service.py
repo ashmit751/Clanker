@@ -23,8 +23,21 @@ class ConversationService:
 
     def list_conversations(self, db: Session, limit: int = 50) -> list[Conversation]:
         from sqlalchemy import select
-        stmt = select(Conversation).order_by(Conversation.updated_at.desc()).limit(limit)
+        stmt = (
+            select(Conversation)
+            .order_by(Conversation.is_pinned.desc(), Conversation.updated_at.desc())
+            .limit(limit)
+        )
         return list(db.scalars(stmt))
+
+    def toggle_pin(self, db: Session, conversation_id: int, pinned: bool | None = None) -> Conversation | None:
+        conv = db.get(Conversation, conversation_id)
+        if conv:
+            conv.is_pinned = (not conv.is_pinned) if pinned is None else pinned
+            db.commit()
+            db.refresh(conv)
+            logger.info(f"Conversation {conversation_id} pinned state: {conv.is_pinned}")
+        return conv
 
     def rename_conversation(self, db: Session, conversation_id: int, title: str) -> Conversation | None:
         conv = db.get(Conversation, conversation_id)

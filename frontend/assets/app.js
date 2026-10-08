@@ -203,12 +203,14 @@ function renderConversationList() {
   }
 
   list.innerHTML = state.conversations.map(c => `
-    <div class="conv-item ${c.id === state.currentConversationId ? 'active' : ''}"
+    <div class="conv-item ${c.id === state.currentConversationId ? 'active' : ''} ${c.is_pinned ? 'pinned' : ''}"
          id="conv-item-${c.id}"
          onclick="openConversation(${c.id})">
       <div class="conv-dot"></div>
+      ${c.is_pinned ? '<span class="conv-pin-badge" title="Pinned to top">📌</span>' : ''}
       <div class="conv-item-title" title="${escHtml(c.title)}">${escHtml(c.title).toUpperCase()}</div>
       <div class="conv-item-actions">
+        <button class="conv-action-btn ${c.is_pinned ? 'pinned-active' : ''}" title="${c.is_pinned ? 'Unpin session' : 'Pin to top'}" onclick="event.stopPropagation();togglePinConversation(${c.id})">📌</button>
         <button class="conv-action-btn" title="Rename" onclick="event.stopPropagation();renameConversationById(${c.id}, '${escHtml(c.title)}')">✏</button>
         <button class="conv-action-btn" title="Delete" onclick="event.stopPropagation();deleteConversation(${c.id})">✕</button>
       </div>
@@ -219,8 +221,7 @@ function renderConversationList() {
 async function newConversation() {
   try {
     const conv = await API.post("/api/chat/conversations", {title: "New Session"});
-    state.conversations.unshift(conv);
-    renderConversationList();
+    await loadConversations();
     await openConversation(conv.id);
     showPage("chat");
   } catch (e) {
@@ -235,6 +236,7 @@ async function openConversation(id) {
     renderConversationList();
     renderMessages(conv.messages);
     document.getElementById("topbar-title").textContent = `SESSION // ${conv.title.toUpperCase()}`;
+    updateChatActionsPinState(Boolean(conv.is_pinned));
     showPage("chat");
   } catch (e) {
     toast(`Could not open session: ${e.message}`, "error");
@@ -1259,51 +1261,17 @@ async function speakText(rawText) {
 
   const waveform = document.getElementById("waveform");
 
-  // Prefer browser native speech synthesis for ZERO network delay and NO character truncation
-  if ("speechSynthesis" in window) {
-    try {
-      window.speechSynthesis.cancel(); // Stop any currently playing audio
-
-      const utterance = new SpeechSynthesisUtterance(clean);
-      utterance.rate = 1.2; // 20% faster, crisp pace
-      utterance.pitch = 1.0;
-
-      // Select a natural English voice if available
-      const voices = window.speechSynthesis.getVoices();
-      const preferred = voices.find(v => v.lang.startsWith("en") && (v.name.includes("Natural") || v.name.includes("Google") || v.name.includes("Microsoft") || v.name.includes("David"))) || voices.find(v => v.lang.startsWith("en"));
-      if (preferred) {
-        utterance.voice = preferred;
-      }
-
-      if (waveform) waveform.classList.add("pulsing");
-
-      utterance.onend = () => {
-        if (waveform) waveform.classList.remove("pulsing");
-      };
-
-      utterance.onerror = (e) => {
-        console.warn("Native speech error:", e);
-        if (waveform) waveform.classList.remove("pulsing");
-      };
-
-      window.speechSynthesis.speak(utterance);
-      return;
-    } catch (e) {
-      console.warn("Native speech synthesis fallback to API:", e);
-    }
-  }
-
-  // Fallback: Edge-TTS backend endpoint without hard 500 character truncation
   try {
     if (state.activeAudio) {
       state.activeAudio.pause();
       state.activeAudio = null;
     }
 
+    // Use original Edge-TTS (en-US-ChristopherNeural) at +20% rate without truncation
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean.slice(0, 4000), rate: "+20%" }),
+      body: JSON.stringify({ text: clean, rate: "+20%" }),
     });
 
     if (!res.ok) throw new Error("TTS generation failed");

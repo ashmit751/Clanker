@@ -405,11 +405,34 @@ body::after {
 .conv-item.active { color: var(--cyan); background: var(--cyan-glow); border-left-color: var(--cyan); }
 .conv-item.active .conv-dot { background: var(--cyan); box-shadow: 0 0 6px var(--cyan); }
 
+.conv-item.pinned {
+  border-left-color: var(--cyan);
+  background: rgba(0, 212, 255, 0.04);
+}
+.conv-item.pinned .conv-dot {
+  background: var(--cyan);
+  box-shadow: 0 0 5px var(--cyan);
+}
+.conv-item.pinned:hover {
+  background: var(--cyan-pulse);
+}
+.conv-item.pinned.active {
+  background: var(--cyan-glow);
+}
+
 .conv-dot {
   width: 4px; height: 4px;
   border-radius: 50%;
   background: var(--text-muted);
   flex-shrink: 0;
+}
+
+.conv-pin-badge {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--cyan);
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 3px var(--cyan));
 }
 
 .conv-item-title {
@@ -431,6 +454,7 @@ body::after {
 }
 
 .conv-action-btn:hover { color: var(--cyan); }
+.conv-action-btn.pinned-active { color: var(--cyan); filter: drop-shadow(0 0 4px var(--cyan)); }
 
 /* New Chat Button */
 .new-chat-btn {
@@ -616,6 +640,7 @@ body::after {
 }
 
 .icon-btn:hover { border-color: var(--cyan); color: var(--cyan); box-shadow: var(--glow-sm); }
+.icon-btn.active { border-color: var(--cyan); color: var(--cyan); background: rgba(0, 212, 255, 0.12); box-shadow: var(--glow-sm); }
 .icon-btn.danger:hover { border-color: var(--red); color: var(--red); box-shadow: var(--glow-red); }
 
 /* ─── Pages ─────────────────────────────────────────────────── */

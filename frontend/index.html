@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CLANKER // LOCAL AI SYSTEM</title>
   <meta name="description" content="Clanker: Advanced Local AI Desktop Interface" />
-  <link rel="stylesheet" href="/assets/style.css?v=2.3" />
+  <link rel="stylesheet" href="/assets/style.css?v=2.4" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
 </head>
 <body>
@@ -99,6 +99,7 @@
 
           <!-- Chat-specific actions -->
           <div id="chat-actions" class="hidden" style="display:flex;gap:6px;align-items:center">
+            <button class="icon-btn" id="btn-pin-chat" title="Pin session to always stay on top" onclick="togglePinCurrentConversation()">📌 PIN</button>
             <button class="icon-btn" title="Clear messages" onclick="clearConversation()">CLR</button>
             <button class="icon-btn" title="Rename session" onclick="renameConversation()">REN</button>
           </div>
@@ -481,6 +482,6 @@
 <!-- Toast container -->
 <div class="toast-container" id="toast-container"></div>
 
-<script src="/assets/app.js?v=2.5"></script>
+<script src="/assets/app.js?v=2.7"></script>
 </body>
 </html>

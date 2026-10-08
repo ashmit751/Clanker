@@ -46,7 +46,7 @@ def get_dashboard(db: Session = Depends(get_db)):
             for p in active_projects
         ],
         "recent_conversations": [
-            {"id": c.id, "title": c.title, "updated_at": c.updated_at.isoformat()}
+            {"id": c.id, "title": c.title, "is_pinned": bool(c.is_pinned), "updated_at": c.updated_at.isoformat()}
             for c in recent_conversations
         ],
         "stats": {
