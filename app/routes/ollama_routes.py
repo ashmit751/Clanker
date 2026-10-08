@@ -22,12 +22,14 @@ async def health_check():
 
 @router.get("/models")
 async def list_models():
-    """List all locally installed Ollama models."""
+    """List all locally installed Ollama models, with graceful fallback to active model."""
     try:
         models = await ollama_service.list_models()
+        if not models:
+            models = [{"name": settings.OLLAMA_MODEL}]
         return {"models": models, "current": settings.OLLAMA_MODEL}
-    except OllamaError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+    except Exception:
+        return {"models": [{"name": settings.OLLAMA_MODEL}], "current": settings.OLLAMA_MODEL}
 
 
 @router.post("/model")
