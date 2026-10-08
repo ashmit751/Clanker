@@ -18,7 +18,10 @@ class OllamaError(Exception):
 
 class OllamaService:
     def __init__(self):
-        self.host = settings.OLLAMA_HOST
+        host = settings.OLLAMA_HOST
+        if "localhost" in host:
+            host = host.replace("localhost", "127.0.0.1")
+        self.host = host
         self.timeout = settings.OLLAMA_TIMEOUT
 
     def _client(self) -> httpx.AsyncClient:
