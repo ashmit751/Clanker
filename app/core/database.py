@@ -47,6 +47,6 @@ def get_db():
 
 def init_db() -> None:
     """Create all tables."""
-    from app.models import conversation, memory, task, project, file_config  # noqa: F401
+    from app.models import conversation, memory, task, project, file_config, reminder  # noqa: F401
     Base.metadata.create_all(bind=engine)
     logger.info("Database initialized")

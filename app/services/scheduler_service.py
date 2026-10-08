@@ -16,29 +16,53 @@ active_notifications: list[dict] = []
 
 
 def check_reminders():
-    """Check database for tasks that are due now or overdue."""
+    """Check database for tasks and classified reminders (daily morning & specific)."""
     global active_notifications
     db = SessionLocal()
     try:
         now = datetime.utcnow()
-        # Find pending tasks whose due_date is reached or passed
+        # 1. Overdue or due tasks
         due_tasks = (
             db.query(Task)
             .filter(Task.status == "pending", Task.due_date <= now, Task.due_date.isnot(None))
             .all()
         )
         for task in due_tasks:
-            # Check if notification is already posted
-            if not any(n["task_id"] == task.id for n in active_notifications):
+            key = f"task_{task.id}"
+            if not any(n.get("key") == key for n in active_notifications):
                 logger.info(f"Triggering reminder notification for task: {task.title}")
                 active_notifications.append({
+                    "key": key,
                     "task_id": task.id,
+                    "category": "task",
                     "title": task.title,
                     "description": task.description or "",
                     "priority": task.priority,
                     "timestamp": now.isoformat(),
                     "spoken": False,
                 })
+
+        # 2. Classified Reminders: Daily Morning Routine & Specific Timed Reminders
+        from app.services.reminder_service import reminder_service
+        due_reminders = reminder_service.get_due_reminders(db)
+        for rem in due_reminders:
+            key = f"reminder_{rem.id}_{rem.category}"
+            if not any(n.get("key") == key for n in active_notifications):
+                cat_label = "DAILY MORNING" if rem.category == "daily" else "TIMED ALERT"
+                logger.info(f"Triggering {cat_label} reminder: {rem.title}")
+                active_notifications.append({
+                    "key": key,
+                    "reminder_id": rem.id,
+                    "category": rem.category,
+                    "title": f"[{cat_label}] {rem.title}",
+                    "description": rem.description or "",
+                    "priority": "high" if rem.category == "daily" else "medium",
+                    "timestamp": datetime.now().isoformat(),
+                    "spoken": False,
+                })
+                # Mark as fired so daily doesn't repeat today, and specific marks completed
+                reminder_service.mark_fired(db, rem.id)
+
     except Exception as e:
         logger.error(f"Error checking reminders: {e}")
     finally:

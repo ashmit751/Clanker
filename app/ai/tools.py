@@ -217,6 +217,89 @@ def delete_task(db: Session, task_id: int) -> dict:
 
 
 @registry.register(
+    "set_reminder",
+    "Create a reminder. Category can be 'daily' (morning briefing/daily routine, e.g. at 09:00) or 'specific' (one-time reminder at a specific date/time).",
+    {
+        "title": "string (required) — what to remind the user about",
+        "category": "daily|specific (required, default: specific)",
+        "time": "string (optional) — for daily reminders use 'HH:MM' (24hr, default: '09:00'); for specific reminders use ISO datetime or relative time",
+        "description": "string (optional) — additional details",
+    },
+)
+def set_reminder(
+    db: Session,
+    title: str,
+    category: str = "specific",
+    time: str = "",
+    description: str = "",
+) -> dict:
+    from app.services.reminder_service import reminder_service
+    cat = category.lower().strip()
+    daily_time = "09:00"
+    target_dt = None
+
+    if cat == "daily":
+        if time and ":" in time:
+            daily_time = time.strip()
+    else:
+        cat = "specific"
+        if time:
+            try:
+                target_dt = datetime.fromisoformat(time)
+            except ValueError:
+                # If only time was provided like 14:30, attach today's date
+                if ":" in time and len(time) <= 5:
+                    now = datetime.now()
+                    parts = time.split(":")
+                    target_dt = now.replace(hour=int(parts[0]), minute=int(parts[1]), second=0, microsecond=0)
+                else:
+                    target_dt = datetime.now()
+        else:
+            target_dt = datetime.now()
+
+    rem = reminder_service.create_reminder(
+        db=db,
+        title=title,
+        category=cat,
+        description=description,
+        daily_time=daily_time,
+        target_time=target_dt,
+    )
+    return {
+        "success": True,
+        "reminder_id": rem.id,
+        "title": rem.title,
+        "category": rem.category,
+        "time": rem.daily_time if rem.category == "daily" else (str(rem.target_time) if rem.target_time else None),
+    }
+
+
+@registry.register(
+    "list_reminders",
+    "List stored reminders. Optionally filter by category: 'daily', 'specific', or 'all'.",
+    {"category": "daily|specific|all (optional, default: all)"},
+)
+def list_reminders_tool(db: Session, category: str = "all") -> dict:
+    from app.services.reminder_service import reminder_service
+    cat = None if category.lower() == "all" else category.lower()
+    reminders = reminder_service.list_reminders(db, category=cat)
+    return {
+        "reminders": [
+            {
+                "id": r.id,
+                "title": r.title,
+                "category": r.category,
+                "daily_time": r.daily_time,
+                "target_time": str(r.target_time) if r.target_time else None,
+                "status": r.status,
+            }
+            for r in reminders
+        ],
+        "count": len(reminders),
+    }
+
+
+@registry.register(
     "create_project",
     "Create a new project.",
     {

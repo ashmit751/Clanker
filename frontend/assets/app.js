@@ -1266,11 +1266,12 @@ async function pollNotifications() {
     if (!list || list.length === 0) return;
 
     for (const note of list) {
-      toast(`DIRECTIVE ALERT: ${note.title}`, "error", 6000);
+      toast(`${note.title}`, "error", 7000);
       if (state.voiceReplyEnabled) {
         speakText(`Ashmit, alert: ${note.title}`);
       }
-      await API.post(`/api/notifications/dismiss/${note.task_id}`, {});
+      const dismissKey = note.key || note.task_id || note.reminder_id;
+      await API.post(`/api/notifications/dismiss/${dismissKey}`, {});
     }
   } catch (err) {
     // silently ignore background poll errors

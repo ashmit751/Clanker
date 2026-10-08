@@ -51,6 +51,23 @@ def build_system_message(db: Session, user_query: str = "") -> str:
         parts.append("\n## Active Projects")
         parts.append(", ".join(p.name for p in projects))
 
+    # Reminders: Daily Morning Routine & Specific Timed Reminders
+    from app.services.reminder_service import reminder_service
+    daily_rems = reminder_service.list_reminders(db, category="daily", status="active")
+    specific_rems = reminder_service.list_reminders(db, category="specific", status="active")
+    if daily_rems or specific_rems:
+        parts.append("\n## Active Reminders & Routines")
+        if daily_rems:
+            parts.append("Daily Morning Reminders (repeat every day):")
+            for r in daily_rems:
+                t_str = f" at {r.daily_time}" if r.daily_time else ""
+                parts.append(f"- [DAILY{t_str}] {r.title}")
+        if specific_rems:
+            parts.append("Specific Reminders (timed):")
+            for r in specific_rems[:5]:
+                t_str = f" due {r.target_time.strftime('%Y-%m-%d %H:%M')}" if r.target_time else ""
+                parts.append(f"- [SPECIFIC{t_str}] {r.title}")
+
     # Tool descriptions
     parts.append("\n## Tools\n" + registry.get_tool_descriptions_text())
 
