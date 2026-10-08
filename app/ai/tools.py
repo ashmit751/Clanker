@@ -17,23 +17,67 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-TOOL_CALL_PATTERN = re.compile(r"<TOOL_CALL>(.*?)</TOOL_CALL>", re.DOTALL)
+TOOL_CALL_PATTERN = re.compile(r"<TOOL_CALL>(.*?)(?:</TOOL_CALL>|$)", re.DOTALL)
 
 
 def extract_tool_calls(text: str) -> list[dict]:
-    """Extract tool call JSON blocks from model output."""
+    """
+    Extract tool call JSON blocks from model output.
+    Handles:
+      1. <TOOL_CALL>...</TOOL_CALL>
+      2. <TOOL_CALL>... (unclosed tags from truncated or early-stopping LLMs)
+      3. Markdown fenced blocks with {"tool": ...}
+      4. Raw JSON objects containing {"tool": "..."}
+    """
     calls = []
-    for match in TOOL_CALL_PATTERN.finditer(text):
-        try:
-            calls.append(json.loads(match.group(1).strip()))
-        except json.JSONDecodeError as e:
-            logger.warning(f"Failed to parse tool call: {e}")
+
+    # 1. <TOOL_CALL> blocks (both closed and unclosed)
+    for match in re.finditer(r"<TOOL_CALL>\s*(.*?)(?:</TOOL_CALL>|$)", text, re.DOTALL):
+        snippet = match.group(1).strip()
+        if not snippet:
+            continue
+        start = snippet.find("{")
+        end = snippet.rfind("}")
+        if start != -1 and end > start:
+            try:
+                data = json.loads(snippet[start : end + 1])
+                if isinstance(data, dict) and "tool" in data:
+                    calls.append(data)
+            except Exception as e:
+                logger.warning(f"Failed to parse <TOOL_CALL> content: {e}")
+
+    # 2. Markdown fenced blocks with {"tool": ...}
+    if not calls:
+        for match in re.finditer(r"```(?:json|tool_call)?\s*(\{[\s\S]*?\})\s*```", text):
+            try:
+                data = json.loads(match.group(1).strip())
+                if isinstance(data, dict) and "tool" in data:
+                    calls.append(data)
+            except Exception:
+                pass
+
+    # 3. Raw JSON object with "tool": "..."
+    if not calls:
+        for match in re.finditer(r"(\{\s*\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?\})", text):
+            try:
+                data = json.loads(match.group(1).strip())
+                if isinstance(data, dict) and "tool" in data:
+                    calls.append(data)
+            except Exception:
+                pass
+
     return calls
 
 
 def strip_tool_calls(text: str) -> str:
-    """Remove tool call blocks from display text."""
-    return TOOL_CALL_PATTERN.sub("", text).strip()
+    """Remove tool call blocks and raw tool JSON from display text."""
+    # Strip <TOOL_CALL> tags and unclosed <TOOL_CALL>
+    text = re.sub(r"<TOOL_CALL>.*?(?:</TOOL_CALL>|$)", "", text, flags=re.DOTALL)
+    # Strip markdown fenced code blocks containing tool JSON
+    text = re.sub(r"```(?:json|tool_call)?\s*\{[\s\S]*?\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?\}\s*```", "", text)
+    # Strip raw tool JSON
+    text = re.sub(r"\{\s*\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?\}", "", text)
+    return text.strip()
 
 
 class ToolRegistry:
@@ -72,8 +116,12 @@ class ToolRegistry:
             if schema:
                 lines.append(f"  Arguments: {json.dumps(schema)}")
         lines.append(
-            "\nTo use a tool, output exactly: "
-            "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>"
+            "\nTo use a tool, output ONLY the tool call block in this format:\n"
+            "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n\n"
+            "CRITICAL INSTRUCTIONS FOR TOOLS:\n"
+            "- Never output raw JSON or tool syntax directly to the user as your response.\n"
+            "- Always enclose the tool call in <TOOL_CALL> and </TOOL_CALL>.\n"
+            "- Once the tool executes, you will receive the result and answer the user in natural conversational speech."
         )
         return "\n".join(lines)
 

@@ -295,6 +295,14 @@ function renderMessageHTML(msg) {
 }
 
 function renderMarkdown(text) {
+  if (!text) return "";
+  // Clean up any internal tool call markup
+  text = text.replace(/<TOOL_CALL>[\s\S]*?(?:<\/TOOL_CALL>|$)/gi, "");
+  text = text.replace(/```(?:json|tool_call)?\s*\{[\s\S]*?"tool"[\s\S]*?\}\s*```/gi, "");
+  text = text.replace(/\{\s*"tool"\s*:\s*"[^"]+"[\s\S]*?\}/gi, "");
+  text = text.trim();
+  if (!text) return '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
+
   try {
     const html = marked.parse(text, {breaks: true, gfm: true});
     return html.replace(

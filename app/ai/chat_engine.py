@@ -49,16 +49,59 @@ async def chat_stream(
     ollama_messages = build_messages(db, history, user_message)
 
     full_response = ""
+    is_tool_mode = False
+    buffered_content = ""
+
     try:
         async for chunk_type, chunk in ollama_service.chat_stream(model, ollama_messages):
-            if chunk_type == "content":
-                full_response += chunk
-            yield (chunk_type, chunk)
+            if chunk_type == "thinking":
+                yield ("thinking", chunk)
+                continue
+
+            full_response += chunk
+
+            if is_tool_mode:
+                continue
+
+            # Check if current response looks like a tool call starting
+            stripped = full_response.lstrip()
+            if (
+                stripped.startswith("<TOOL_CALL")
+                or stripped.startswith('{"tool"')
+                or stripped.startswith('{\n  "tool"')
+                or stripped.startswith('```json\n{"tool"')
+                or stripped.startswith('```tool_call')
+            ):
+                is_tool_mode = True
+                yield ("thinking", "Executing system directive...")
+                continue
+
+            # Buffer initial few characters that could be the start of a tool block
+            if len(stripped) < 14 and (
+                stripped.startswith("<")
+                or stripped.startswith("{")
+                or stripped.startswith("`")
+            ):
+                buffered_content += chunk
+                continue
+
+            # Flush buffered characters if it turned out not to be a tool
+            if buffered_content:
+                yield ("content", buffered_content)
+                buffered_content = ""
+
+            yield ("content", chunk)
+
     except OllamaError as e:
         error_msg = f"⚠️ {e}"
         conversation_service.add_message(db, conversation_id, "assistant", error_msg)
         yield ("content", f"\n\n{error_msg}")
         return
+
+    # Flush remaining buffer if not in tool mode
+    if buffered_content and not is_tool_mode:
+        yield ("content", buffered_content)
+        buffered_content = ""
 
     # Check for tool calls in the response
     tool_calls = extract_tool_calls(full_response)
@@ -81,21 +124,32 @@ async def chat_stream(
                 "role": "user",
                 "content": (
                     f"Tool results:\n```json\n{tool_result_text}\n```\n"
-                    "Now give the user a brief, natural response based on what was done."
+                    "Now give the user a concise, confident, natural response confirming what was done. "
+                    "Do not output any JSON, code blocks, or tool tags; speak to them directly like Jarvis."
                 ),
             },
         ]
 
+        follow_up_text = ""
         try:
-            follow_up = await ollama_service.chat_complete(model, follow_up_messages)
-            final_text = (display_text + "\n\n" + follow_up).strip() if display_text else follow_up
+            # Stream the natural language follow-up directly to the user
+            async for f_type, f_chunk in ollama_service.chat_stream(model, follow_up_messages):
+                if f_type == "content":
+                    follow_up_text += f_chunk
+                yield (f_type, f_chunk)
         except OllamaError as e:
-            final_text = display_text or full_response
-            logger.error(f"Follow-up after tool call failed: {e}")
+            logger.error(f"Follow-up streaming failed, attempting chat_complete: {e}")
+            try:
+                follow_up_text = await ollama_service.chat_complete(model, follow_up_messages)
+                if follow_up_text:
+                    yield ("content", follow_up_text)
+            except Exception as e2:
+                logger.error(f"Fallback complete failed: {e2}")
 
-        # Yield the follow-up addition
-        if follow_up:
-            yield ("content", "\n\n" + follow_up)
+        final_text = (display_text + "\n\n" + follow_up_text).strip() if display_text else follow_up_text
+        if not final_text:
+            final_text = "Action completed."
+            yield ("content", final_text)
 
         conversation_service.add_message(db, conversation_id, "assistant", final_text)
     else:
