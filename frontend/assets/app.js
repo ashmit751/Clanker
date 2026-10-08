@@ -118,6 +118,7 @@ function showPage(name) {
   if (name === "tasks")     loadTasks();
   if (name === "memory")    loadMemories();
   if (name === "settings")  loadSettings();
+  if (name === "chat")      scrollToBottom(true);
 }
 
 // ─── Ollama Status ─────────────────────────────────────────────────────────
@@ -234,10 +235,11 @@ async function openConversation(id) {
     const conv = await API.get(`/api/chat/conversations/${id}`);
     state.currentConversationId = id;
     renderConversationList();
+    showPage("chat");
     renderMessages(conv.messages);
     document.getElementById("topbar-title").textContent = `SESSION // ${conv.title.toUpperCase()}`;
     updateChatActionsPinState(Boolean(conv.is_pinned));
-    showPage("chat");
+    scrollToBottom(true);
   } catch (e) {
     toast(`Could not open session: ${e.message}`, "error");
   }
@@ -609,9 +611,24 @@ function autoResizeTextarea(el) {
   el.style.height = Math.min(el.scrollHeight, 180) + "px";
 }
 
-function scrollToBottom() {
+function scrollToBottom(instant = false) {
   const c = document.getElementById("messages-container");
-  c.scrollTop = c.scrollHeight;
+  if (!c) return;
+  const doScroll = () => {
+    c.scrollTop = c.scrollHeight;
+    const lastMsg = c.querySelector(".message:last-of-type, .message:last-child");
+    if (lastMsg) {
+      try {
+        lastMsg.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "end" });
+      } catch (_) {
+        c.scrollTop = c.scrollHeight;
+      }
+    }
+  };
+  doScroll();
+  requestAnimationFrame(doScroll);
+  setTimeout(doScroll, 40);
+  setTimeout(doScroll, 150);
 }
 
 // ─── Dashboard ─────────────────────────────────────────────────────────────
