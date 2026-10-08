@@ -60,13 +60,14 @@ def check_reminders():
                 priority = "medium"
 
             if not any(n.get("key") == key for n in active_notifications):
-                spoken = rem.spoken_phrase or rem.title
+                spoken = rem.spoken_phrase or f"Reminder: {rem.title}"
                 logger.info(f"Triggering {cat_label}: {rem.title} (spoken: '{spoken}')")
                 active_notifications.append({
                     "key": key,
                     "reminder_id": rem.id,
                     "category": rem.category,
-                    "title": f"[{cat_label}] {rem.title}",
+                    "title": rem.title,
+                    "display_title": f"[{cat_label}] {rem.title}",
                     "description": rem.description or "",
                     "spoken_phrase": spoken,
                     "priority": priority,

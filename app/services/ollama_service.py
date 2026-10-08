@@ -66,6 +66,10 @@ class OllamaService:
             "model": model,
             "messages": messages,
             "stream": True,
+            "options": {
+                "temperature": 0.7,
+                "top_p": 0.9,
+            },
         }
         try:
             async with self._client() as client:
@@ -108,6 +112,10 @@ class OllamaService:
             "model": model,
             "messages": messages,
             "stream": False,
+            "options": {
+                "temperature": 0.7,
+                "top_p": 0.9,
+            },
         }
         try:
             async with self._client() as client:

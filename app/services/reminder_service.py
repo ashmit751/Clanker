@@ -36,11 +36,24 @@ class ReminderService:
             int_mins = None
             spoken = spoken_phrase.strip() if spoken_phrase else None
 
+        now = datetime.now()
+        current_time_str = now.strftime("%H:%M")
+        today_date = now.date()
+
+        # If a daily reminder is created for a time that already passed today,
+        # set last_fired_date = today so it starts tomorrow rather than firing immediately
+        initial_fired_date = None
+        if norm_cat == "daily":
+            target_daily_str = daily_time or "09:00"
+            if target_daily_str <= current_time_str:
+                initial_fired_date = today_date
+
         reminder = Reminder(
             title=title.strip(),
             description=description.strip(),
             category=norm_cat,
             daily_time=daily_time if norm_cat == "daily" else None,
+            last_fired_date=initial_fired_date,
             target_time=target_time if norm_cat == "specific" else None,
             interval_minutes=int_mins,
             spoken_phrase=spoken,

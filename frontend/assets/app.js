@@ -1500,13 +1500,15 @@ function toggleVoiceReply() {
 
 function cleanTextForSpeech(rawText) {
   return rawText
+    .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
     .replace(/<TOOL_CALL>[\s\S]*?(?:<\/TOOL_CALL>|$)/gi, "")
     .replace(/```[\s\S]*?```/g, "")
     .replace(/`([^`]+)`/g, "$1")
+    .replace(/\{\s*"tool"[\s\S]*?(?:\}|$)/gi, "")
     .replace(/https?:\/\/\S+/g, "")
     .replace(/[*#_~>|]/g, "")
     .replace(/<[^>]+>/g, "")
-    .replace(/\[\s*(?:CLANKER|ASHMIT)\s*\]/gi, "")
+    .replace(/\[\s*(?:CLANKER|ASHMIT|DAILY MORNING|TIMED ALERT|ROUTINE|ALLOWANCE)\b[^\]]*\]/gi, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -1593,14 +1595,14 @@ async function pollNotifications() {
     if (!list || list.length === 0) return;
 
     for (const note of list) {
+      const label = note.display_title || note.title;
       if (note.spoken_phrase) {
-        toast(`📢 ${note.title}: "${note.spoken_phrase}"`, "info", 8000);
-        // Direct audible execution for routine allowance yells!
+        toast(`📢 ${label}`, "info", 7000);
         speakText(note.spoken_phrase, true);
       } else {
-        toast(`${note.title}`, "error", 7000);
+        toast(`⏰ ${label}`, "error", 7000);
         if (state.voiceReplyEnabled) {
-          speakText(`Ashmit, alert: ${note.title}`);
+          speakText(`Ashmit, reminder: ${note.title}`);
         }
       }
       const dismissKey = note.key || note.task_id || note.reminder_id;

@@ -70,13 +70,17 @@ def extract_tool_calls(text: str) -> list[dict]:
 
 
 def strip_tool_calls(text: str) -> str:
-    """Remove tool call blocks and raw tool JSON from display text."""
+    """Remove tool call blocks, thinking tokens, and raw tool JSON from display text."""
+    if not text:
+        return ""
+    # Strip <think>...</think> reasoning blocks
+    text = re.sub(r"<think>[\s\S]*?(?:<\/think>|$)", "", text, flags=re.DOTALL)
     # Strip <TOOL_CALL> tags and unclosed <TOOL_CALL>
-    text = re.sub(r"<TOOL_CALL>.*?(?:</TOOL_CALL>|$)", "", text, flags=re.DOTALL)
+    text = re.sub(r"<TOOL_CALL>[\s\S]*?(?:<\/TOOL_CALL>|$)", "", text, flags=re.DOTALL)
     # Strip markdown fenced code blocks containing tool JSON
     text = re.sub(r"```(?:json|tool_call)?\s*\{[\s\S]*?\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?\}\s*```", "", text)
-    # Strip raw tool JSON
-    text = re.sub(r"\{\s*\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?\}", "", text)
+    # Strip raw tool JSON objects (both closed and unclosed)
+    text = re.sub(r"\{\s*\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?(?:\}|$)", "", text)
     return text.strip()
 
 
@@ -116,12 +120,13 @@ class ToolRegistry:
             if schema:
                 lines.append(f"  Arguments: {json.dumps(schema)}")
         lines.append(
-            "\nTo use a tool, output ONLY the tool call block in this format:\n"
+            "\nTo use a tool, output the tool call block in this format:\n"
             "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n\n"
             "CRITICAL INSTRUCTIONS FOR TOOLS:\n"
+            "- Only invoke tools when the user explicitly requests an action.\n"
+            "- If chatting, brainstorming, or answering questions, respond directly in natural speech without calling tools.\n"
             "- Never output raw JSON or tool syntax directly to the user as your response.\n"
-            "- Always enclose the tool call in <TOOL_CALL> and </TOOL_CALL>.\n"
-            "- Once the tool executes, you will receive the result and answer the user in natural conversational speech."
+            "- Always enclose any tool call in <TOOL_CALL> and </TOOL_CALL>."
         )
         return "\n".join(lines)
 

@@ -53,6 +53,7 @@ async def chat_stream(
     full_response = ""
     is_tool_mode = False
     buffered_content = ""
+    yielded_content = ""
 
     try:
         async for chunk_type, chunk in ollama_service.chat_stream(model, ollama_messages):
@@ -65,34 +66,26 @@ async def chat_stream(
             if is_tool_mode:
                 continue
 
-            # Check if current response looks like a tool call starting
-            stripped = full_response.lstrip()
-            if (
-                stripped.startswith("<TOOL_CALL")
-                or stripped.startswith('{"tool"')
-                or stripped.startswith('{\n  "tool"')
-                or stripped.startswith('```json\n{"tool"')
-                or stripped.startswith('```tool_call')
-            ):
+            # Check if any tool call marker has appeared anywhere in full_response
+            tool_markers = ("<TOOL_CALL", '{"tool":', '{\n  "tool":', '```json\n{"tool"', '```tool_call')
+            has_tool_marker = any(marker in full_response for marker in tool_markers)
+            if has_tool_marker:
                 is_tool_mode = True
+                buffered_content = ""
                 yield ("thinking", "Executing system directive...")
                 continue
 
-            # Buffer initial few characters that could be the start of a tool block
-            if len(stripped) < 14 and (
-                stripped.startswith("<")
-                or stripped.startswith("{")
-                or stripped.startswith("`")
-            ):
+            # Buffer ambiguous trailing characters that could be the start of a tool block
+            tail = (buffered_content + chunk)
+            if any(tail.endswith(m) for m in ("<", "<T", "<TO", "<TOO", "<TOOL", "<TOOL_", "<TOOL_C", "{", '{"', '{"t', '`', '``', '```')):
                 buffered_content += chunk
                 continue
 
-            # Flush buffered characters if it turned out not to be a tool
-            if buffered_content:
-                yield ("content", buffered_content)
-                buffered_content = ""
-
-            yield ("content", chunk)
+            # Flush buffered characters if it's safe conversational text
+            to_send = buffered_content + chunk
+            buffered_content = ""
+            yielded_content += to_send
+            yield ("content", to_send)
 
     except OllamaError as e:
         error_msg = f"⚠️ {e}"
@@ -103,14 +96,13 @@ async def chat_stream(
     # Flush remaining buffer if not in tool mode
     if buffered_content and not is_tool_mode:
         yield ("content", buffered_content)
+        yielded_content += buffered_content
         buffered_content = ""
 
     # Check for tool calls in the response
     tool_calls = extract_tool_calls(full_response)
     if tool_calls:
-        display_text = strip_tool_calls(full_response)
         tool_results = []
-
         for call in tool_calls:
             tool_name = call.get("tool", "")
             tool_args = call.get("args", {})
@@ -118,16 +110,17 @@ async def chat_stream(
             result = registry.execute(tool_name, tool_args, db)
             tool_results.append({"tool": tool_name, "result": result})
 
-        # Format tool results for follow-up
+        # Format tool results for clean follow-up
         tool_result_text = json.dumps(tool_results, indent=2)
         follow_up_messages = ollama_messages + [
             {"role": "assistant", "content": full_response},
             {
                 "role": "user",
                 "content": (
-                    f"Tool results:\n```json\n{tool_result_text}\n```\n"
-                    "Now give the user a concise, confident, natural response confirming what was done. "
-                    "Do not output any JSON, code blocks, or tool tags; speak to them directly like Jarvis."
+                    f"[System: Tool execution result:\n{tool_result_text}\n"
+                    "Now reply directly to the user as Clanker. Keep it natural, casual, and concise (1-2 sentences). "
+                    "Confirm what was done. Never say 'sir', 'certainly', or sound like a formal butler. "
+                    "Do NOT output any JSON, code blocks, or tool tags.]"
                 ),
             },
         ]
@@ -148,14 +141,12 @@ async def chat_stream(
             except Exception as e2:
                 logger.error(f"Fallback complete failed: {e2}")
 
-        final_text = (display_text + "\n\n" + follow_up_text).strip() if display_text else follow_up_text
-        if not final_text:
-            final_text = "Action completed."
-            yield ("content", final_text)
-
+        clean_follow_up = strip_tool_calls(follow_up_text).strip()
+        final_text = clean_follow_up or strip_tool_calls(yielded_content).strip() or "Done."
         conversation_service.add_message(db, conversation_id, "assistant", final_text)
     else:
-        conversation_service.add_message(db, conversation_id, "assistant", full_response)
+        clean_text = strip_tool_calls(full_response).strip()
+        conversation_service.add_message(db, conversation_id, "assistant", clean_text)
 
     # ── Auto-title ────────────────────────────────────────────────────────────
     # Refresh message count after saving
