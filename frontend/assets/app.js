@@ -1110,17 +1110,10 @@ async function startSpeechRecognition() {
   const micBtn = document.getElementById("mic-btn");
   const hintEl = document.getElementById("voice-status-hint");
 
-  // Explicitly request microphone permission from browser first
-  try {
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach(t => t.stop());
-    }
-  } catch (permErr) {
-    console.error("Microphone permission denied or unavailable:", permErr);
-    toast("MIC ACCESS DENIED: Please allow microphone access in browser settings.", "error");
-    if (hintEl) hintEl.textContent = "[ MIC PERMISSION DENIED — ALLOW IN BROWSER URL BAR ]";
-    return;
+  // Clean up any stale session
+  if (state.recognition) {
+    try { state.recognition.abort(); } catch (e) {}
+    state.recognition = null;
   }
 
   try {
