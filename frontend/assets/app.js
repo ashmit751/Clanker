@@ -554,13 +554,14 @@ async function executeChatStream(url, payload) {
   }
 
   await loadConversations();
-  // Sync messages from server to keep message IDs updated
+  // Sync state messages without destroying active message in DOM
   if (state.currentConversationId) {
     try {
       const conv = await API.get(`/api/chat/conversations/${state.currentConversationId}`);
       if (conv && conv.messages) {
         state.currentMessages = conv.messages;
-        renderMessages(conv.messages);
+        const lastMsg = conv.messages[conv.messages.length - 1];
+        if (lastMsg) placeholder.id = `msg-${lastMsg.id}`;
       }
     } catch (_) {}
   }
@@ -1428,18 +1429,23 @@ function toggleVoiceReply() {
   toast(`Voice Response: ${state.voiceReplyEnabled ? "ACTIVE" : "MUTED"}`);
 }
 
-async function speakText(rawText) {
-  if (!state.voiceReplyEnabled) return;
-
-  // Clean markdown, code blocks, URLs, and tool markers before speaking
-  const clean = rawText
+function cleanTextForSpeech(rawText) {
+  return rawText
+    .replace(/<TOOL_CALL>[\s\S]*?(?:<\/TOOL_CALL>|$)/gi, "")
     .replace(/```[\s\S]*?```/g, "")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/https?:\/\/\S+/g, "")
-    .replace(/[*#_~>]/g, "")
+    .replace(/[*#_~>|]/g, "")
     .replace(/<[^>]+>/g, "")
+    .replace(/\[\s*(?:CLANKER|ASHMIT)\s*\]/gi, "")
+    .replace(/\s+/g, " ")
     .trim();
+}
 
+function speakText(rawText) {
+  if (!state.voiceReplyEnabled) return;
+
+  const clean = cleanTextForSpeech(rawText);
   if (!clean) return;
 
   const waveform = document.getElementById("waveform");
@@ -1447,31 +1453,52 @@ async function speakText(rawText) {
   try {
     if (state.activeAudio) {
       state.activeAudio.pause();
+      state.activeAudio.src = "";
       state.activeAudio = null;
     }
 
-    // Use original Edge-TTS (en-US-ChristopherNeural) at +20% rate without truncation
-    const res = await fetch("/api/voice/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean, rate: "+20%" }),
-    });
-
-    if (!res.ok) throw new Error("TTS generation failed");
-
-    const blob = await res.blob();
-    const audioUrl = URL.createObjectURL(blob);
-    const audio = new Audio(audioUrl);
+    // Direct streaming URL — native browser Audio decodes and plays chunks on the fly without waiting for complete blob
+    const streamUrl = `/api/voice/stream?text=${encodeURIComponent(clean)}&rate=${encodeURIComponent("+20%")}&t=${Date.now()}`;
+    const audio = new Audio();
     state.activeAudio = audio;
 
     if (waveform) waveform.classList.add("pulsing");
 
     audio.onended = () => {
       if (waveform) waveform.classList.remove("pulsing");
-      URL.revokeObjectURL(audioUrl);
+      if (state.activeAudio === audio) state.activeAudio = null;
     };
 
-    await audio.play();
+    audio.onerror = async (err) => {
+      console.warn("Direct audio stream error, falling back to POST /speak:", err);
+      if (waveform) waveform.classList.remove("pulsing");
+      try {
+        const res = await fetch("/api/voice/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: clean, rate: "+20%" }),
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const fallbackUrl = URL.createObjectURL(blob);
+          const fallbackAudio = new Audio(fallbackUrl);
+          state.activeAudio = fallbackAudio;
+          if (waveform) waveform.classList.add("pulsing");
+          fallbackAudio.onended = () => {
+            if (waveform) waveform.classList.remove("pulsing");
+            URL.revokeObjectURL(fallbackUrl);
+            if (state.activeAudio === fallbackAudio) state.activeAudio = null;
+          };
+          fallbackAudio.play().catch(() => {});
+        }
+      } catch (_) {}
+    };
+
+    audio.src = streamUrl;
+    audio.play().catch(e => {
+      console.warn("Audio playback interrupted or blocked:", e);
+      if (waveform) waveform.classList.remove("pulsing");
+    });
   } catch (err) {
     console.warn("TTS playback error:", err);
     if (waveform) waveform.classList.remove("pulsing");
