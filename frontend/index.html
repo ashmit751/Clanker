@@ -217,8 +217,11 @@
                 onkeydown="handleInputKeydown(event)"
                 oninput="autoResizeTextarea(this)"
               ></textarea>
-              <button class="icon-btn" id="voice-toggle-btn" title="Toggle Audio Responses (TTS)" onclick="toggleVoiceReply()" style="padding: 0 12px; font-size: 13px;">
+              <button class="icon-btn" id="voice-toggle-btn" title="Toggle Audio Responses (TTS)" onclick="toggleVoiceReply()" style="padding: 0 10px; font-size: 13px;">
                 🔊 ON
+              </button>
+              <button class="icon-btn" id="auto-send-btn" title="Voice Pipeline: Automatically submit spoken prompt" onclick="toggleVoiceAutoSend()" style="padding: 0 10px; font-size: 10px; font-family: var(--font-hud); letter-spacing: 1px; color: var(--cyan);">
+                ⚡ AUTO-SEND: ON
               </button>
               <button class="icon-btn" id="mic-btn" title="Push-to-Talk / Speech Input" onclick="toggleSpeechRecognition()" style="padding: 0 12px; font-size: 14px;">
                 🎙️ REC
@@ -227,7 +230,7 @@
                 SEND ▶
               </button>
             </div>
-            <div class="input-hint" id="voice-status-hint">[ SPACEBAR ] HOLD TO TALK &nbsp;·&nbsp; [ ENTER ] TRANSMIT &nbsp;·&nbsp; [ MIC ] CLICK TO TOGGLE</div>
+            <div class="input-hint" id="voice-status-hint">[ SPACEBAR ] HOLD TO TALK &nbsp;·&nbsp; [ ENTER ] TRANSMIT &nbsp;·&nbsp; [ MIC ] CLICK FOR VOICE INPUT &nbsp;·&nbsp; [ ⚡ AUTO-SEND ] ACTIVE</div>
           </div>
 
         </div>
@@ -482,6 +485,6 @@
 <!-- Toast container -->
 <div class="toast-container" id="toast-container"></div>
 
-<script src="/assets/app.js?v=3.1"></script>
+<script src="/assets/app.js?v=3.2"></script>
 </body>
 </html>

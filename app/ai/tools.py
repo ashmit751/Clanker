@@ -265,12 +265,53 @@ def delete_task(db: Session, task_id: int) -> dict:
 
 
 @registry.register(
+    "schedule_recurring_action",
+    "Schedule a recurring action, routine, periodic reminder, or miscellaneous allowance. Use this whenever the user asks Clanker to repeat an action, yell or say something periodically (e.g. 'yell a sentence every 5 min', 'remind me to hydrate every 30 minutes', 'say wake up every 10 mins').",
+    {
+        "title": "string (required) — brief label for the routine or allowance",
+        "interval_minutes": "integer (required) — repeat interval in minutes (e.g. 5 for every 5 minutes)",
+        "phrase_to_say": "string (required) — the exact sentence or phrase Clanker will audibly speak/yell every interval",
+        "action_type": "string (optional, default: 'speak' — 'speak' | 'alert')",
+    },
+)
+def schedule_recurring_action(
+    db: Session,
+    title: str,
+    interval_minutes: int,
+    phrase_to_say: str,
+    action_type: str = "speak",
+) -> dict:
+    from app.services.reminder_service import reminder_service
+    rem = reminder_service.create_reminder(
+        db=db,
+        title=title,
+        category="interval",
+        description=f"Miscellaneous allowance repeating every {interval_minutes}m: '{phrase_to_say}'",
+        interval_minutes=max(1, int(interval_minutes)),
+        spoken_phrase=phrase_to_say.strip(),
+        action_type=action_type,
+    )
+    return {
+        "success": True,
+        "routine_id": rem.id,
+        "title": rem.title,
+        "category": "interval",
+        "interval_minutes": rem.interval_minutes,
+        "phrase_to_say": rem.spoken_phrase,
+        "status": "active",
+        "message": f"Miscellaneous allowance scheduled: Clanker will speak/yell '{rem.spoken_phrase}' every {rem.interval_minutes} minutes.",
+    }
+
+
+@registry.register(
     "set_reminder",
-    "Create a reminder. Category can be 'daily' (morning briefing/daily routine, e.g. at 09:00) or 'specific' (one-time reminder at a specific date/time).",
+    "Create a reminder or routine. Category can be 'daily' (morning routine/daily checklist, e.g. at 09:00), 'specific' (one-time reminder at a specific date/time), or 'interval' (recurring allowance repeating every N minutes).",
     {
         "title": "string (required) — what to remind the user about",
-        "category": "daily|specific (required, default: specific)",
+        "category": "daily|specific|interval (required, default: specific)",
         "time": "string (optional) — for daily reminders use 'HH:MM' (24hr, default: '09:00'); for specific reminders use ISO datetime or relative time",
+        "interval_minutes": "integer (optional) — for interval routines, number of minutes between alerts (e.g. 5)",
+        "phrase_to_say": "string (optional) — phrase Clanker will audibly yell/speak",
         "description": "string (optional) — additional details",
     },
 )
@@ -279,12 +320,35 @@ def set_reminder(
     title: str,
     category: str = "specific",
     time: str = "",
+    interval_minutes: int = 0,
+    phrase_to_say: str = "",
     description: str = "",
 ) -> dict:
     from app.services.reminder_service import reminder_service
     cat = category.lower().strip()
     daily_time = "09:00"
     target_dt = None
+
+    if cat in ("interval", "recurring", "allowance") or interval_minutes > 0:
+        cat = "interval"
+        int_mins = max(1, int(interval_minutes or 5))
+        rem = reminder_service.create_reminder(
+            db=db,
+            title=title,
+            category="interval",
+            description=description,
+            interval_minutes=int_mins,
+            spoken_phrase=phrase_to_say or title,
+        )
+        return {
+            "success": True,
+            "reminder_id": rem.id,
+            "title": rem.title,
+            "category": "interval",
+            "interval_minutes": rem.interval_minutes,
+            "phrase_to_say": rem.spoken_phrase,
+            "message": f"Recurring allowance active: repeating every {rem.interval_minutes} minutes.",
+        }
 
     if cat == "daily":
         if time and ":" in time:
@@ -312,6 +376,7 @@ def set_reminder(
         description=description,
         daily_time=daily_time,
         target_time=target_dt,
+        spoken_phrase=phrase_to_say if phrase_to_say else None,
     )
     return {
         "success": True,
@@ -324,8 +389,8 @@ def set_reminder(
 
 @registry.register(
     "list_reminders",
-    "List stored reminders. Optionally filter by category: 'daily', 'specific', or 'all'.",
-    {"category": "daily|specific|all (optional, default: all)"},
+    "List stored reminders, daily routines, and recurring allowances. Optionally filter by category: 'daily', 'specific', 'interval', or 'all'.",
+    {"category": "daily|specific|interval|all (optional, default: all)"},
 )
 def list_reminders_tool(db: Session, category: str = "all") -> dict:
     from app.services.reminder_service import reminder_service
@@ -339,12 +404,37 @@ def list_reminders_tool(db: Session, category: str = "all") -> dict:
                 "category": r.category,
                 "daily_time": r.daily_time,
                 "target_time": str(r.target_time) if r.target_time else None,
+                "interval_minutes": r.interval_minutes,
+                "phrase_to_say": r.spoken_phrase,
                 "status": r.status,
             }
             for r in reminders
         ],
         "count": len(reminders),
     }
+
+
+@registry.register(
+    "cancel_reminder",
+    "Cancel or dismiss an active reminder, recurring action, or miscellaneous allowance by title keyword or reminder_id.",
+    {
+        "query": "string (optional) — keyword or name of the reminder to cancel (e.g. 'yell', 'water')",
+        "reminder_id": "integer (optional) — specific ID if known",
+    },
+)
+def cancel_reminder_tool(db: Session, query: str = "", reminder_id: int = 0) -> dict:
+    from app.services.reminder_service import reminder_service
+    if reminder_id and reminder_id > 0:
+        ok = reminder_service.dismiss(db, reminder_id)
+        return {"success": ok, "cancelled_id": reminder_id}
+    if query:
+        cancelled = reminder_service.cancel_matching(db, query)
+        return {
+            "success": len(cancelled) > 0,
+            "cancelled_count": len(cancelled),
+            "cancelled_titles": [r.title for r in cancelled],
+        }
+    return {"success": False, "error": "Provide either a search query or reminder_id"}
 
 
 @registry.register(

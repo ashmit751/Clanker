@@ -42,25 +42,38 @@ def check_reminders():
                     "spoken": False,
                 })
 
-        # 2. Classified Reminders: Daily Morning Routine & Specific Timed Reminders
+        # 2. Classified Reminders: Daily Morning Routine, Specific Timed Reminders, & Interval Routines
         from app.services.reminder_service import reminder_service
         due_reminders = reminder_service.get_due_reminders(db)
         for rem in due_reminders:
-            key = f"reminder_{rem.id}_{rem.category}"
+            if rem.category == "interval":
+                key = f"interval_{rem.id}_{int(datetime.utcnow().timestamp() // 15)}"
+                cat_label = f"ROUTINE EVERY {rem.interval_minutes}M"
+                priority = "high"
+            elif rem.category == "daily":
+                key = f"reminder_{rem.id}_daily"
+                cat_label = "DAILY MORNING"
+                priority = "high"
+            else:
+                key = f"reminder_{rem.id}_specific"
+                cat_label = "TIMED ALERT"
+                priority = "medium"
+
             if not any(n.get("key") == key for n in active_notifications):
-                cat_label = "DAILY MORNING" if rem.category == "daily" else "TIMED ALERT"
-                logger.info(f"Triggering {cat_label} reminder: {rem.title}")
+                spoken = rem.spoken_phrase or rem.title
+                logger.info(f"Triggering {cat_label}: {rem.title} (spoken: '{spoken}')")
                 active_notifications.append({
                     "key": key,
                     "reminder_id": rem.id,
                     "category": rem.category,
                     "title": f"[{cat_label}] {rem.title}",
                     "description": rem.description or "",
-                    "priority": "high" if rem.category == "daily" else "medium",
+                    "spoken_phrase": spoken,
+                    "priority": priority,
                     "timestamp": datetime.now().isoformat(),
                     "spoken": False,
                 })
-                # Mark as fired so daily doesn't repeat today, and specific marks completed
+                # Mark as fired (for intervals, updates last_fired_at; for daily updates last_fired_date; for specific completes)
                 reminder_service.mark_fired(db, rem.id)
 
     except Exception as e:

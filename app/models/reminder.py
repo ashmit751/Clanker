@@ -18,7 +18,7 @@ class Reminder(Base):
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, default="")
     
-    # Classification: 'daily' | 'specific'
+    # Classification: 'daily' | 'specific' | 'interval'
     category: Mapped[str] = mapped_column(String(20), default="specific")
     
     # For daily reminders: time of day in 24hr format "HH:MM" (e.g. "09:00")
@@ -29,6 +29,12 @@ class Reminder(Base):
     
     # For specific reminders: exact target datetime
     target_time: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    # For interval / recurring allowances (e.g. repeat every 5 minutes)
+    interval_minutes: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_fired_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    spoken_phrase: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    action_type: Mapped[Optional[str]] = mapped_column(String(50), default="speak")
     
     # Status: 'active' | 'completed' | 'dismissed'
     status: Mapped[str] = mapped_column(String(20), default="active")

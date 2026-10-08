@@ -48,7 +48,9 @@ const state = {
   activeModel: "",
   taskFilter: "all",
   voiceReplyEnabled: true,
+  voiceAutoSend: true,
   isRecording: false,
+  isSpeaking: false,
   recognition: null,
   activeAudio: null,
 };
@@ -1312,7 +1314,9 @@ async function init() {
   setInterval(pollNotifications, 10000); // Check scheduled reminders
 }
 
-// ─── Voice Input (Speech-to-Text) ──────────────────────────────────────────
+// ─── Voice Input (Speech-to-Text Pipeline) ───────────────────────────────
+
+let silenceTimer = null;
 
 async function startSpeechRecognition() {
   if (state.isRecording) return;
@@ -1321,6 +1325,18 @@ async function startSpeechRecognition() {
   if (!SpeechRecognition) {
     toast("Speech Recognition not supported in this browser. Please use Chrome or Edge.", "error");
     return;
+  }
+
+  // Interruption: if Clanker is speaking, stop playback so user can speak clearly
+  if (state.activeAudio) {
+    try {
+      state.activeAudio.pause();
+      state.activeAudio.src = "";
+    } catch (_) {}
+    state.activeAudio = null;
+    state.isSpeaking = false;
+    const waveform = document.getElementById("waveform");
+    if (waveform) waveform.classList.remove("pulsing");
   }
 
   const micBtn = document.getElementById("mic-btn");
@@ -1338,12 +1354,25 @@ async function startSpeechRecognition() {
     recognition.interimResults = true;
     recognition.continuous = true;
 
+    const resetSilenceTimer = () => {
+      if (silenceTimer) clearTimeout(silenceTimer);
+      // If Auto-Send is active and speech has started, pause of 1.4s finalizes and transmits
+      if (state.voiceAutoSend) {
+        silenceTimer = setTimeout(() => {
+          const input = document.getElementById("chat-input");
+          if (input && input.value.trim().length > 0 && state.isRecording) {
+            stopSpeechRecognition(true);
+          }
+        }, 1400);
+      }
+    };
+
     recognition.onstart = () => {
       state.isRecording = true;
       if (micBtn) {
         micBtn.classList.add("mic-btn-recording");
         micBtn.innerHTML = `
-          <span>SPEAK</span>
+          <span>RECORDING</span>
           <span class="rec-waves">
             <span class="rec-wave-bar"></span>
             <span class="rec-wave-bar"></span>
@@ -1352,7 +1381,11 @@ async function startSpeechRecognition() {
           </span>
         `;
       }
-      if (hintEl) hintEl.textContent = "[ RECORDING — RELEASE SPACE OR CLICK TO FINISH ]";
+      if (hintEl) {
+        hintEl.textContent = state.voiceAutoSend
+          ? "[ 🎙️ LISTENING ] SPEAK YOUR TRANSMISSION — AUTO-TRANSMITS ON PAUSE"
+          : "[ 🎙️ RECORDING ] RELEASE SPACEBAR OR CLICK REC TO FINISH";
+      }
     };
 
     recognition.onresult = (event) => {
@@ -1361,18 +1394,23 @@ async function startSpeechRecognition() {
         transcript += event.results[i][0].transcript;
       }
       const input = document.getElementById("chat-input");
-      if (input) input.value = transcript;
+      if (input) {
+        input.value = transcript;
+        autoResizeTextarea(input);
+      }
+      resetSilenceTimer();
     };
 
     recognition.onerror = (event) => {
       console.warn("Speech recognition error:", event.error);
       state.isRecording = false;
+      if (silenceTimer) clearTimeout(silenceTimer);
       if (micBtn) {
         micBtn.classList.remove("mic-btn-recording");
         micBtn.innerHTML = "🎙️ REC";
       }
       if (event.error === "not-allowed") {
-        toast("Microphone access blocked. Click the lock/tune icon in address bar to allow.", "error", 6000);
+        toast("Microphone access blocked. Click lock icon in browser URL bar to allow.", "error", 6000);
         if (hintEl) hintEl.textContent = "[ MIC ACCESS BLOCKED IN BROWSER SETTINGS ]";
       } else if (event.error === "no-speech") {
         if (hintEl) hintEl.textContent = "[ NO AUDIO DETECTED — RETRY SPEAKING ]";
@@ -1383,16 +1421,30 @@ async function startSpeechRecognition() {
 
     recognition.onend = () => {
       state.isRecording = false;
+      if (silenceTimer) clearTimeout(silenceTimer);
       if (micBtn) {
         micBtn.classList.remove("mic-btn-recording");
         micBtn.innerHTML = "🎙️ REC";
       }
+
       const input = document.getElementById("chat-input");
-      if (input && input.value.trim().length > 0) {
+      const hasText = input && input.value.trim().length > 0;
+
+      if (hasText && state.voiceAutoSend) {
+        if (hintEl) hintEl.textContent = `[ 🚀 TRANSMITTING PROMPT: "${input.value.trim().slice(0, 32)}..." ]`;
+        // Execute voice transmission pipeline!
+        setTimeout(() => {
+          sendMessage();
+        }, 150);
+      } else if (hasText) {
         if (hintEl) hintEl.textContent = "[ TRANSMISSION READY ] REVIEW AND CLICK SEND ▶ OR HIT ENTER";
         input.focus();
       } else {
-        if (hintEl) hintEl.textContent = "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ MIC ] CLICK TO TOGGLE";
+        if (hintEl) {
+          hintEl.textContent = state.voiceAutoSend
+            ? "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] ACTIVE"
+            : "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] OFF";
+        }
       }
     };
 
@@ -1403,7 +1455,8 @@ async function startSpeechRecognition() {
   }
 }
 
-function stopSpeechRecognition() {
+function stopSpeechRecognition(autoSend = false) {
+  if (silenceTimer) clearTimeout(silenceTimer);
   if (state.isRecording && state.recognition) {
     state.recognition.stop();
   }
@@ -1414,6 +1467,22 @@ function toggleSpeechRecognition() {
     stopSpeechRecognition();
   } else {
     startSpeechRecognition();
+  }
+}
+
+function toggleVoiceAutoSend() {
+  state.voiceAutoSend = !state.voiceAutoSend;
+  const btn = document.getElementById("auto-send-btn");
+  const hintEl = document.getElementById("voice-status-hint");
+  if (btn) {
+    btn.textContent = state.voiceAutoSend ? "⚡ AUTO-SEND: ON" : "⚡ AUTO-SEND: OFF";
+    btn.style.color = state.voiceAutoSend ? "var(--cyan)" : "var(--text-muted)";
+  }
+  toast(`Voice Auto-Send: ${state.voiceAutoSend ? "ACTIVE (AUTO TRANSMIT)" : "MUTED (MANUAL SEND)"}`);
+  if (hintEl) {
+    hintEl.textContent = state.voiceAutoSend
+      ? "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] ACTIVE"
+      : "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] OFF";
   }
 }
 
@@ -1442,8 +1511,8 @@ function cleanTextForSpeech(rawText) {
     .trim();
 }
 
-function speakText(rawText) {
-  if (!state.voiceReplyEnabled) return;
+function speakText(rawText, forceSpeak = false) {
+  if (!state.voiceReplyEnabled && !forceSpeak) return;
 
   const clean = cleanTextForSpeech(rawText);
   if (!clean) return;
@@ -1457,6 +1526,8 @@ function speakText(rawText) {
       state.activeAudio = null;
     }
 
+    state.isSpeaking = true;
+
     // Direct streaming URL — native browser Audio decodes and plays chunks on the fly without waiting for complete blob
     const streamUrl = `/api/voice/stream?text=${encodeURIComponent(clean)}&rate=${encodeURIComponent("+20%")}&t=${Date.now()}`;
     const audio = new Audio();
@@ -1465,6 +1536,7 @@ function speakText(rawText) {
     if (waveform) waveform.classList.add("pulsing");
 
     audio.onended = () => {
+      state.isSpeaking = false;
       if (waveform) waveform.classList.remove("pulsing");
       if (state.activeAudio === audio) state.activeAudio = null;
     };
@@ -1483,24 +1555,32 @@ function speakText(rawText) {
           const fallbackUrl = URL.createObjectURL(blob);
           const fallbackAudio = new Audio(fallbackUrl);
           state.activeAudio = fallbackAudio;
+          state.isSpeaking = true;
           if (waveform) waveform.classList.add("pulsing");
           fallbackAudio.onended = () => {
+            state.isSpeaking = false;
             if (waveform) waveform.classList.remove("pulsing");
             URL.revokeObjectURL(fallbackUrl);
             if (state.activeAudio === fallbackAudio) state.activeAudio = null;
           };
-          fallbackAudio.play().catch(() => {});
+          fallbackAudio.play().catch(() => { state.isSpeaking = false; });
+        } else {
+          state.isSpeaking = false;
         }
-      } catch (_) {}
+      } catch (_) {
+        state.isSpeaking = false;
+      }
     };
 
     audio.src = streamUrl;
     audio.play().catch(e => {
       console.warn("Audio playback interrupted or blocked:", e);
+      state.isSpeaking = false;
       if (waveform) waveform.classList.remove("pulsing");
     });
   } catch (err) {
     console.warn("TTS playback error:", err);
+    state.isSpeaking = false;
     if (waveform) waveform.classList.remove("pulsing");
   }
 }
@@ -1513,9 +1593,15 @@ async function pollNotifications() {
     if (!list || list.length === 0) return;
 
     for (const note of list) {
-      toast(`${note.title}`, "error", 7000);
-      if (state.voiceReplyEnabled) {
-        speakText(`Ashmit, alert: ${note.title}`);
+      if (note.spoken_phrase) {
+        toast(`📢 ${note.title}: "${note.spoken_phrase}"`, "info", 8000);
+        // Direct audible execution for routine allowance yells!
+        speakText(note.spoken_phrase, true);
+      } else {
+        toast(`${note.title}`, "error", 7000);
+        if (state.voiceReplyEnabled) {
+          speakText(`Ashmit, alert: ${note.title}`);
+        }
       }
       const dismissKey = note.key || note.task_id || note.reminder_id;
       await API.post(`/api/notifications/dismiss/${dismissKey}`, {});

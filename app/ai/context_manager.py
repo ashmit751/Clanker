@@ -51,12 +51,18 @@ def build_system_message(db: Session, user_query: str = "") -> str:
         parts.append("\n## Active Projects")
         parts.append(", ".join(p.name for p in projects))
 
-    # Reminders: Daily Morning Routine & Specific Timed Reminders
+    # Reminders: Daily Morning Routine, Specific Timed Reminders, & Interval Routines
     from app.services.reminder_service import reminder_service
     daily_rems = reminder_service.list_reminders(db, category="daily", status="active")
     specific_rems = reminder_service.list_reminders(db, category="specific", status="active")
-    if daily_rems or specific_rems:
+    interval_rems = reminder_service.list_reminders(db, category="interval", status="active")
+    if daily_rems or specific_rems or interval_rems:
         parts.append("\n## Active Reminders & Routines")
+        if interval_rems:
+            parts.append("Miscellaneous Allowance / Recurring Routines (repeats every N minutes):")
+            for r in interval_rems:
+                spoken = f" — phrase: \"{r.spoken_phrase}\"" if r.spoken_phrase else ""
+                parts.append(f"- [EVERY {r.interval_minutes}m] {r.title}{spoken}")
         if daily_rems:
             parts.append("Daily Morning Reminders (repeat every day):")
             for r in daily_rems:

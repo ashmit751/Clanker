@@ -1406,6 +1406,31 @@ body::after {
   box-shadow: var(--glow-sm);
 }
 
+#auto-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 10px;
+  background: rgba(0, 212, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--cyan);
+  font-family: var(--font-hud);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all var(--transition);
+}
+
+#auto-send-btn:hover {
+  border-color: var(--cyan);
+  background: rgba(0, 212, 255, 0.14);
+}
+
 .mic-btn-recording {
   border-color: var(--red) !important;
   color: var(--red) !important;

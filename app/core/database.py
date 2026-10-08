@@ -51,9 +51,16 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     # Lightweight schema migrations for existing SQLite tables
     with engine.connect() as conn:
-        try:
-            conn.execute(text("ALTER TABLE conversations ADD COLUMN is_pinned BOOLEAN DEFAULT 0"))
-            conn.commit()
-        except Exception:
-            pass
+        for migration in [
+            "ALTER TABLE conversations ADD COLUMN is_pinned BOOLEAN DEFAULT 0",
+            "ALTER TABLE reminders ADD COLUMN interval_minutes INTEGER DEFAULT NULL",
+            "ALTER TABLE reminders ADD COLUMN last_fired_at DATETIME DEFAULT NULL",
+            "ALTER TABLE reminders ADD COLUMN spoken_phrase TEXT DEFAULT NULL",
+            "ALTER TABLE reminders ADD COLUMN action_type VARCHAR(50) DEFAULT 'speak'",
+        ]:
+            try:
+                conn.execute(text(migration))
+                conn.commit()
+            except Exception:
+                pass
     logger.info("Database initialized")
