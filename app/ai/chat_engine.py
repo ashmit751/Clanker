@@ -50,13 +50,14 @@ async def chat_stream(
 
     full_response = ""
     try:
-        async for chunk in ollama_service.chat_stream(model, ollama_messages):
-            full_response += chunk
-            yield chunk
+        async for chunk_type, chunk in ollama_service.chat_stream(model, ollama_messages):
+            if chunk_type == "content":
+                full_response += chunk
+            yield (chunk_type, chunk)
     except OllamaError as e:
         error_msg = f"⚠️ {e}"
         conversation_service.add_message(db, conversation_id, "assistant", error_msg)
-        yield f"\n\n{error_msg}"
+        yield ("content", f"\n\n{error_msg}")
         return
 
     # Check for tool calls in the response
@@ -94,7 +95,7 @@ async def chat_stream(
 
         # Yield the follow-up addition
         if follow_up:
-            yield "\n\n" + follow_up
+            yield ("content", "\n\n" + follow_up)
 
         conversation_service.add_message(db, conversation_id, "assistant", final_text)
     else:
@@ -108,14 +109,17 @@ async def chat_stream(
     # Title on 2nd message (first exchange complete), then refresh every 6 messages
     should_title = (msg_count == 2) or (msg_count > 2 and msg_count % 6 == 0)
     if should_title:
-        await _auto_title(db, conversation_id, all_messages, model)
+        import asyncio
+        asyncio.create_task(_auto_title(conversation_id, all_messages, model))
 
 
-async def _auto_title(db: Session, conversation_id: int, messages: list, model: str) -> None:
+async def _auto_title(conversation_id: int, messages: list, model: str) -> None:
     """
     Ask Ollama to produce a short conversation title (2-5 words, no punctuation).
-    Runs silently after each eligible response — errors never surface to the user.
+    Runs silently in background — errors never surface to the user.
     """
+    from app.core.database import SessionLocal
+    title_db = SessionLocal()
     try:
         # Collect user turns only (up to 6) for a compact context snapshot
         user_turns = [m.content for m in messages if m.role == "user"][:6]
@@ -144,8 +148,10 @@ async def _auto_title(db: Session, conversation_id: int, messages: list, model: 
         title = " ".join(words).strip(" .,!?:;-")
 
         if title:
-            conversation_service.rename_conversation(db, conversation_id, title)
+            conversation_service.rename_conversation(title_db, conversation_id, title)
             logger.info(f"Auto-titled conversation {conversation_id}: '{title}'")
 
     except Exception as e:
         logger.warning(f"Auto-title failed for conversation {conversation_id}: {e}")
+    finally:
+        title_db.close()

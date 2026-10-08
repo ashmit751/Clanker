@@ -114,17 +114,18 @@ async def send_message(
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
     async def event_generator():
+        import json
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
         try:
-            async for chunk in chat_stream(stream_db, conversation_id, req.message, req.model):
-                # SSE format
-                escaped = chunk.replace("\n", "\\n")
-                yield f"data: {escaped}\n\n"
+            async for chunk_type, text in chat_stream(stream_db, conversation_id, req.message, req.model):
+                payload = json.dumps({"type": chunk_type, "text": text})
+                yield f"data: {payload}\n\n"
             yield "data: [DONE]\n\n"
         except Exception as e:
             logger.error(f"Stream error: {e}")
-            yield f"data: [ERROR] {e}\n\n"
+            err_payload = json.dumps({"type": "error", "text": str(e)})
+            yield f"data: {err_payload}\n\n"
         finally:
             stream_db.close()
 

@@ -428,6 +428,7 @@ async function sendMessage() {
     const reader  = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer    = "";
+    let thinkingText = "";
 
     while (true) {
       if (!state.isGenerating) break;
@@ -440,16 +441,45 @@ async function sendMessage() {
 
       for (const line of lines) {
         if (!line.startsWith("data: ")) continue;
-        const data = line.slice(6);
-        if (data === "[DONE]") { state.isGenerating = false; break; }
-        if (data.startsWith("[ERROR]")) {
-          toast(data.slice(7).trim(), "error");
+        const rawData = line.slice(6).trim();
+        if (rawData === "[DONE]") { state.isGenerating = false; break; }
+
+        let payload = null;
+        try {
+          payload = JSON.parse(rawData);
+        } catch (e) {
+          // fallback for legacy string streams
+          if (rawData.startsWith("[ERROR]")) {
+            toast(rawData.slice(7).trim(), "error");
+            state.isGenerating = false;
+            break;
+          }
+          fullText += rawData.replace(/\\n/g, "\n");
+          contentEl.innerHTML = renderMarkdown(fullText);
+          scrollToBottom();
+          continue;
+        }
+
+        if (payload.type === "error") {
+          toast(payload.text, "error");
           state.isGenerating = false;
           break;
+        } else if (payload.type === "thinking") {
+          thinkingText += payload.text;
+          const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
+          contentEl.innerHTML = `
+            <div class="thinking-box" style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);opacity:0.8;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.05);border-left:2px solid var(--cyan);">
+              <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
+              ANALYZING: ${escHtml(snippet)}...
+            </div>
+            ${fullText ? renderMarkdown(fullText) : ""}
+          `;
+          scrollToBottom();
+        } else if (payload.type === "content") {
+          fullText += payload.text;
+          contentEl.innerHTML = renderMarkdown(fullText);
+          scrollToBottom();
         }
-        fullText += data.replace(/\\n/g, "\n");
-        contentEl.innerHTML = renderMarkdown(fullText);
-        scrollToBottom();
       }
     }
     reader.cancel();

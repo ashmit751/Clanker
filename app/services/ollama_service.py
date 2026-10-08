@@ -55,10 +55,12 @@ class OllamaService:
         self,
         model: str,
         messages: list[dict],
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[tuple[str, str]]:
         """
         Stream a chat completion from Ollama.
-        Yields text chunks as they arrive.
+        Yields (type, text) tuples:
+        - ("thinking", text): internal reasoning tokens
+        - ("content", text): actual response tokens
         """
         payload = {
             "model": model,
@@ -76,9 +78,13 @@ class OllamaService:
                             continue
                         try:
                             chunk = json.loads(line)
-                            text = chunk.get("message", {}).get("content", "")
-                            if text:
-                                yield text
+                            msg = chunk.get("message", {})
+                            thinking = msg.get("thinking", "")
+                            content = msg.get("content", "")
+                            if thinking:
+                                yield ("thinking", thinking)
+                            if content:
+                                yield ("content", content)
                             if chunk.get("done"):
                                 return
                         except json.JSONDecodeError:
