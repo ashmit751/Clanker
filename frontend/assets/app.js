@@ -1246,15 +1246,54 @@ function toggleVoiceReply() {
 async function speakText(rawText) {
   if (!state.voiceReplyEnabled) return;
 
-  // Clean markdown and code tags before speaking
+  // Clean markdown, code blocks, URLs, and tool markers before speaking
   const clean = rawText
-    .replace(/```[\s\S]*?```/g, "Code block omitted.")
+    .replace(/```[\s\S]*?```/g, "")
     .replace(/`([^`]+)`/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
     .replace(/[*#_~>]/g, "")
+    .replace(/<[^>]+>/g, "")
     .trim();
 
   if (!clean) return;
 
+  const waveform = document.getElementById("waveform");
+
+  // Prefer browser native speech synthesis for ZERO network delay and NO character truncation
+  if ("speechSynthesis" in window) {
+    try {
+      window.speechSynthesis.cancel(); // Stop any currently playing audio
+
+      const utterance = new SpeechSynthesisUtterance(clean);
+      utterance.rate = 1.2; // 20% faster, crisp pace
+      utterance.pitch = 1.0;
+
+      // Select a natural English voice if available
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = voices.find(v => v.lang.startsWith("en") && (v.name.includes("Natural") || v.name.includes("Google") || v.name.includes("Microsoft") || v.name.includes("David"))) || voices.find(v => v.lang.startsWith("en"));
+      if (preferred) {
+        utterance.voice = preferred;
+      }
+
+      if (waveform) waveform.classList.add("pulsing");
+
+      utterance.onend = () => {
+        if (waveform) waveform.classList.remove("pulsing");
+      };
+
+      utterance.onerror = (e) => {
+        console.warn("Native speech error:", e);
+        if (waveform) waveform.classList.remove("pulsing");
+      };
+
+      window.speechSynthesis.speak(utterance);
+      return;
+    } catch (e) {
+      console.warn("Native speech synthesis fallback to API:", e);
+    }
+  }
+
+  // Fallback: Edge-TTS backend endpoint without hard 500 character truncation
   try {
     if (state.activeAudio) {
       state.activeAudio.pause();
@@ -1264,7 +1303,7 @@ async function speakText(rawText) {
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean.slice(0, 500) }),
+      body: JSON.stringify({ text: clean.slice(0, 4000), rate: "+20%" }),
     });
 
     if (!res.ok) throw new Error("TTS generation failed");
@@ -1274,7 +1313,6 @@ async function speakText(rawText) {
     const audio = new Audio(audioUrl);
     state.activeAudio = audio;
 
-    const waveform = document.getElementById("waveform");
     if (waveform) waveform.classList.add("pulsing");
 
     audio.onended = () => {
@@ -1285,6 +1323,7 @@ async function speakText(rawText) {
     await audio.play();
   } catch (err) {
     console.warn("TTS playback error:", err);
+    if (waveform) waveform.classList.remove("pulsing");
   }
 }
 
