@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.database import get_db
+from app.models.conversation import Message
 from app.services.conversation_service import conversation_service
 from app.ai.chat_engine import chat_stream
 from app.core.logging import get_logger
@@ -30,6 +31,16 @@ class PinConversationRequest(BaseModel):
 
 
 class SendMessageRequest(BaseModel):
+    message: str
+    model: Optional[str] = None
+
+
+class RegenerateRequest(BaseModel):
+    model: Optional[str] = None
+
+
+class EditAndSendRequest(BaseModel):
+    message_id: int
     message: str
     model: Optional[str] = None
 
@@ -149,6 +160,116 @@ async def send_message(
             yield "data: [DONE]\n\n"
         except Exception as e:
             logger.error(f"Stream error: {e}")
+            err_payload = json.dumps({"type": "error", "text": str(e)})
+            yield f"data: {err_payload}\n\n"
+        finally:
+            stream_db.close()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/conversations/{conversation_id}/regenerate")
+async def regenerate_last_message(
+    conversation_id: int,
+    req: Optional[RegenerateRequest] = None,
+    db: Session = Depends(get_db),
+):
+    """Regenerate the last assistant response."""
+    conv = conversation_service.get_conversation(db, conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    messages = conversation_service.get_messages(db, conversation_id)
+    if not messages:
+        raise HTTPException(status_code=400, detail="No messages in conversation to regenerate")
+
+    # If the last message is assistant, delete it
+    if messages[-1].role == "assistant":
+        conversation_service.delete_last_assistant_message(db, conversation_id)
+        messages = conversation_service.get_messages(db, conversation_id)
+
+    # Find the latest user message
+    user_msgs = [m for m in messages if m.role == "user"]
+    if not user_msgs:
+        raise HTTPException(status_code=400, detail="No user message found to retry")
+
+    last_user_message = user_msgs[-1]
+    model_name = req.model if req else None
+
+    async def event_generator():
+        import json
+        from app.core.database import SessionLocal
+        stream_db = SessionLocal()
+        try:
+            async for chunk_type, text in chat_stream(
+                stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False
+            ):
+                payload = json.dumps({"type": chunk_type, "text": text})
+                yield f"data: {payload}\n\n"
+            yield "data: [DONE]\n\n"
+        except Exception as e:
+            logger.error(f"Stream error on regenerate: {e}")
+            err_payload = json.dumps({"type": "error", "text": str(e)})
+            yield f"data: {err_payload}\n\n"
+        finally:
+            stream_db.close()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/conversations/{conversation_id}/edit-and-send")
+async def edit_and_send(
+    conversation_id: int,
+    req: EditAndSendRequest,
+    db: Session = Depends(get_db),
+):
+    """Edit a user prompt, prune subsequent messages, and stream a fresh response."""
+    conv = conversation_service.get_conversation(db, conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+
+    target_msg = db.get(Message, req.message_id)
+    if not target_msg or target_msg.conversation_id != conversation_id:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    if target_msg.role != "user":
+        raise HTTPException(status_code=400, detail="Only user messages can be edited and re-sent")
+
+    # Delete all subsequent messages strictly after this message
+    conversation_service.delete_messages_after(db, conversation_id, req.message_id)
+    # Update the target user message's content
+    conversation_service.update_message(db, req.message_id, req.message.strip())
+
+    async def event_generator():
+        import json
+        from app.core.database import SessionLocal
+        stream_db = SessionLocal()
+        try:
+            async for chunk_type, text in chat_stream(
+                stream_db, conversation_id, req.message.strip(), req.model, save_user_message=False
+            ):
+                payload = json.dumps({"type": chunk_type, "text": text})
+                yield f"data: {payload}\n\n"
+            yield "data: [DONE]\n\n"
+        except Exception as e:
+            logger.error(f"Stream error on edit-and-send: {e}")
             err_payload = json.dumps({"type": "error", "text": str(e)})
             yield f"data: {err_payload}\n\n"
         finally:

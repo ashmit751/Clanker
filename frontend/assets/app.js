@@ -246,6 +246,7 @@ async function openConversation(id) {
 }
 
 function renderMessages(messages) {
+  state.currentMessages = messages || [];
   const container = document.getElementById("messages-container");
   const welcome   = document.getElementById("welcome-screen");
 
@@ -262,16 +263,18 @@ function renderMessages(messages) {
   // Hide welcome screen — keep it in the DOM so getElementById never returns null
   if (welcome) welcome.style.display = "none";
 
-  messages.forEach(m => {
+  const lastAssistantIdx = messages.map(m => m.role).lastIndexOf("assistant");
+
+  messages.forEach((m, idx) => {
     const div = document.createElement("div");
-    div.innerHTML = renderMessageHTML(m);
+    div.innerHTML = renderMessageHTML(m, idx === lastAssistantIdx);
     if (div.firstElementChild) container.appendChild(div.firstElementChild);
   });
 
-  scrollToBottom();
+  scrollToBottom(true);
 }
 
-function renderMessageHTML(msg) {
+function renderMessageHTML(msg, isLastAssistant = false) {
   const isUser = msg.role === "user";
   const tag    = isUser ? "[ ASHMIT ]" : "[ CLANKER ]";
   const time   = msg.created_at
@@ -281,17 +284,28 @@ function renderMessageHTML(msg) {
     ? escHtml(msg.content).replace(/\n/g, "<br>")
     : renderMarkdown(msg.content);
 
+  const userActions = `
+    <div class="message-actions user-actions">
+      <button class="icon-btn edit-msg-btn" style="font-size:9px;padding:3px 8px;letter-spacing:1px" onclick="startEditMessage(${msg.id})" title="Edit prompt and re-submit">✏ EDIT</button>
+      <button class="icon-btn" style="font-size:9px;padding:3px 8px;letter-spacing:1px" onclick="copyText(this, \`${escJs(msg.content)}\`)">COPY</button>
+    </div>
+  `;
+
+  const assistantActions = `
+    <div class="message-actions">
+      <button class="icon-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="copyText(this, \`${escJs(msg.content)}\`)">COPY</button>
+      ${isLastAssistant ? `<button class="icon-btn retry-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>` : ""}
+    </div>
+  `;
+
   return `
-    <div class="message ${msg.role}" id="msg-${msg.id || Date.now()}">
+    <div class="message ${msg.role}" id="msg-${msg.id || Date.now()}" data-msg-id="${msg.id || ''}">
       <div class="message-header">
         <span class="msg-tag">${tag}</span>
         <span class="msg-time">${time}</span>
       </div>
-      <div class="message-bubble">${content}</div>
-      ${!isUser ? `
-      <div class="message-actions">
-        <button class="icon-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="copyText(this, \`${escJs(msg.content)}\`)">COPY</button>
-      </div>` : ""}
+      <div class="message-bubble" id="msg-bubble-${msg.id || Date.now()}">${content}</div>
+      ${isUser ? userActions : assistantActions}
     </div>
   `;
 }
@@ -423,24 +437,7 @@ async function confirmRenameConversation() {
 
 // ─── Chat / Streaming ─────────────────────────────────────────────────────
 
-async function sendMessage() {
-  if (state.isGenerating) {
-    state.isGenerating = false;
-    setSendButtonState("idle");
-    return;
-  }
-
-  const input = document.getElementById("chat-input");
-  const text  = input.value.trim();
-  if (!text) return;
-
-  if (!state.currentConversationId) await newConversation();
-
-  appendMessage({role: "user", content: text, created_at: new Date().toISOString()});
-  input.value = "";
-  input.style.height = "auto";
-  scrollToBottom();
-
+async function executeChatStream(url, payload) {
   const typingId = showTypingIndicator();
   setSendButtonState("stop");
   state.isGenerating = true;
@@ -461,15 +458,14 @@ async function sendMessage() {
   const contentEl = document.getElementById(`${assistantMsgId}-content`);
 
   try {
-    const model    = document.getElementById("model-selector").value || state.activeModel;
-    const response = await fetch(`/api/chat/conversations/${state.currentConversationId}/send`, {
+    const response = await fetch(url, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({message: text, model}),
+      body: JSON.stringify(payload),
     });
 
     if (!response.ok) {
-      const err = await response.json().catch(() => ({detail: "Unknown error"}));
+      const err = await response.json().catch(() => ({detail: "Stream error"}));
       throw new Error(err.detail || "Stream error");
     }
 
@@ -492,11 +488,10 @@ async function sendMessage() {
         const rawData = line.slice(6).trim();
         if (rawData === "[DONE]") { state.isGenerating = false; break; }
 
-        let payload = null;
+        let payloadData = null;
         try {
-          payload = JSON.parse(rawData);
+          payloadData = JSON.parse(rawData);
         } catch (e) {
-          // fallback for legacy string streams
           if (rawData.startsWith("[ERROR]")) {
             toast(rawData.slice(7).trim(), "error");
             state.isGenerating = false;
@@ -508,12 +503,12 @@ async function sendMessage() {
           continue;
         }
 
-        if (payload.type === "error") {
-          toast(payload.text, "error");
+        if (payloadData.type === "error") {
+          toast(payloadData.text, "error");
           state.isGenerating = false;
           break;
-        } else if (payload.type === "thinking") {
-          thinkingText += payload.text;
+        } else if (payloadData.type === "thinking") {
+          thinkingText += payloadData.text;
           const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
           contentEl.innerHTML = `
             <div class="thinking-box" style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);opacity:0.8;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.05);border-left:2px solid var(--cyan);">
@@ -523,8 +518,8 @@ async function sendMessage() {
             ${fullText ? renderMarkdown(fullText) : ""}
           `;
           scrollToBottom();
-        } else if (payload.type === "content") {
-          fullText += payload.text;
+        } else if (payloadData.type === "content") {
+          fullText += payloadData.text;
           contentEl.innerHTML = renderMarkdown(fullText);
           scrollToBottom();
         }
@@ -549,6 +544,7 @@ async function sendMessage() {
     <div class="message-bubble">${renderMarkdown(fullText)}</div>
     <div class="message-actions">
       <button class="icon-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="copyText(this, \`${escJs(fullText)}\`)">COPY</button>
+      <button class="icon-btn retry-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>
     </div>
   `;
   scrollToBottom();
@@ -558,6 +554,132 @@ async function sendMessage() {
   }
 
   await loadConversations();
+  // Sync messages from server to keep message IDs updated
+  if (state.currentConversationId) {
+    try {
+      const conv = await API.get(`/api/chat/conversations/${state.currentConversationId}`);
+      if (conv && conv.messages) {
+        state.currentMessages = conv.messages;
+        renderMessages(conv.messages);
+      }
+    } catch (_) {}
+  }
+}
+
+async function sendMessage() {
+  if (state.isGenerating) {
+    state.isGenerating = false;
+    setSendButtonState("idle");
+    return;
+  }
+
+  const input = document.getElementById("chat-input");
+  const text  = input.value.trim();
+  if (!text) return;
+
+  if (!state.currentConversationId) await newConversation();
+
+  appendMessage({role: "user", content: text, created_at: new Date().toISOString()});
+  input.value = "";
+  input.style.height = "auto";
+  scrollToBottom();
+
+  const model = document.getElementById("model-selector").value || state.activeModel;
+  await executeChatStream(
+    `/api/chat/conversations/${state.currentConversationId}/send`,
+    { message: text, model }
+  );
+}
+
+async function retryLastResponse() {
+  if (state.isGenerating || !state.currentConversationId) return;
+
+  const container = document.getElementById("messages-container");
+  const assistantMsgs = container.querySelectorAll(".message.assistant:not(#welcome-screen)");
+  if (assistantMsgs.length) {
+    assistantMsgs[assistantMsgs.length - 1].remove();
+  }
+
+  const model = document.getElementById("model-selector").value || state.activeModel;
+  toast("Regenerating response...", "info");
+  await executeChatStream(
+    `/api/chat/conversations/${state.currentConversationId}/regenerate`,
+    { model }
+  );
+}
+
+function startEditMessage(messageId) {
+  if (state.isGenerating) return;
+  const bubble = document.getElementById(`msg-bubble-${messageId}`);
+  if (!bubble) return;
+
+  const msgObj = state.currentMessages?.find(m => m.id === messageId);
+  const rawText = msgObj ? msgObj.content : bubble.innerText;
+
+  bubble.dataset.originalContent = bubble.innerHTML;
+  bubble.innerHTML = `
+    <div class="inline-edit-box">
+      <textarea class="form-input inline-edit-textarea" id="edit-textarea-${messageId}">${escHtml(rawText)}</textarea>
+      <div class="inline-edit-actions">
+        <button class="btn btn-primary btn-sm" onclick="saveAndResendMessage(${messageId})">▶ SAVE & SUBMIT</button>
+        <button class="btn btn-ghost btn-sm" onclick="cancelEditMessage(${messageId})">CANCEL</button>
+      </div>
+    </div>
+  `;
+
+  const textarea = document.getElementById(`edit-textarea-${messageId}`);
+  if (textarea) {
+    textarea.focus();
+    autoResizeTextarea(textarea);
+    textarea.addEventListener("input", () => autoResizeTextarea(textarea));
+    textarea.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        saveAndResendMessage(messageId);
+      } else if (e.key === "Escape") {
+        cancelEditMessage(messageId);
+      }
+    });
+  }
+}
+
+function cancelEditMessage(messageId) {
+  const bubble = document.getElementById(`msg-bubble-${messageId}`);
+  if (bubble && bubble.dataset.originalContent) {
+    bubble.innerHTML = bubble.dataset.originalContent;
+    delete bubble.dataset.originalContent;
+  }
+}
+
+async function saveAndResendMessage(messageId) {
+  if (state.isGenerating) return;
+  const textarea = document.getElementById(`edit-textarea-${messageId}`);
+  if (!textarea) return;
+  const newText = textarea.value.trim();
+  if (!newText) return;
+
+  const msgEl = document.getElementById(`msg-${messageId}`);
+  if (!msgEl) return;
+
+  // Prune any messages that appear in the DOM after this edited message
+  let next = msgEl.nextElementSibling;
+  while (next) {
+    const toRemove = next;
+    next = next.nextElementSibling;
+    toRemove.remove();
+  }
+
+  // Update bubble text with edited text
+  const bubble = document.getElementById(`msg-bubble-${messageId}`);
+  bubble.innerHTML = escHtml(newText).replace(/\n/g, "<br>");
+  delete bubble.dataset.originalContent;
+
+  const model = document.getElementById("model-selector").value || state.activeModel;
+  toast("Updating prompt and regenerating...", "info");
+  await executeChatStream(
+    `/api/chat/conversations/${state.currentConversationId}/edit-and-send`,
+    { message_id: messageId, message: newText, model }
+  );
 }
 
 function appendMessage(msg) {

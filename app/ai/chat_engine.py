@@ -21,28 +21,30 @@ async def chat_stream(
     conversation_id: int,
     user_message: str,
     model: str | None = None,
+    save_user_message: bool = True,
 ) -> AsyncIterator[str]:
     """
     Full chat pipeline with streaming.
-    1. Save user message
+    1. Save user message (if not already saved, e.g. on retry/edit)
     2. Build context
     3. Stream from Ollama
     4. Detect and execute tool calls mid-stream
-    5. If tools were called, do a follow-up non-streaming call
+    5. If tools were called, stream follow-up response
     6. Save assistant response
     7. Auto-title the conversation if needed
     8. Yield text chunks to caller
     """
     model = model or settings.OLLAMA_MODEL
 
-    # Save user message
-    conversation_service.add_message(db, conversation_id, "user", user_message)
+    # Save user message if this is a fresh transmission
+    if save_user_message:
+        conversation_service.add_message(db, conversation_id, "user", user_message)
 
-    # Get conversation history (excluding the message we just added)
+    # Get conversation history (excluding the user message we are answering)
     messages = conversation_service.get_messages(db, conversation_id)
     history = [
         {"role": m.role, "content": m.content}
-        for m in messages[:-1]  # exclude the just-added user message
+        for m in messages[:-1]  # exclude the current user message at the tail
     ]
 
     # Build full message list with context

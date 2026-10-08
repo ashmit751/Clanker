@@ -92,5 +92,53 @@ class ConversationService:
         db.commit()
         return True
 
+    def delete_message(self, db: Session, message_id: int) -> bool:
+        msg = db.get(Message, message_id)
+        if msg:
+            db.delete(msg)
+            db.commit()
+            return True
+        return False
+
+    def delete_messages_after(self, db: Session, conversation_id: int, message_id: int) -> int:
+        """Delete all messages in a conversation strictly after message_id."""
+        from sqlalchemy import delete
+        stmt = delete(Message).where(
+            Message.conversation_id == conversation_id,
+            Message.id > message_id,
+        )
+        res = db.execute(stmt)
+        conv = db.get(Conversation, conversation_id)
+        if conv:
+            conv.updated_at = datetime.utcnow()
+        db.commit()
+        return res.rowcount
+
+    def update_message(self, db: Session, message_id: int, content: str) -> Message | None:
+        """Update content of a message and refresh conversation timestamp."""
+        msg = db.get(Message, message_id)
+        if msg:
+            msg.content = content
+            msg.created_at = datetime.utcnow()
+            conv = db.get(Conversation, msg.conversation_id)
+            if conv:
+                conv.updated_at = datetime.utcnow()
+            db.commit()
+            db.refresh(msg)
+        return msg
+
+    def delete_last_assistant_message(self, db: Session, conversation_id: int) -> Message | None:
+        """Delete the latest message if its role is assistant."""
+        messages = self.get_messages(db, conversation_id)
+        if messages and messages[-1].role == "assistant":
+            last_msg = messages[-1]
+            db.delete(last_msg)
+            conv = db.get(Conversation, conversation_id)
+            if conv:
+                conv.updated_at = datetime.utcnow()
+            db.commit()
+            return last_msg
+        return None
+
 
 conversation_service = ConversationService()
