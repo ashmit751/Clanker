@@ -1334,6 +1334,29 @@ body::after {
   box-shadow: 0 0 8px rgba(0, 212, 255, 0.15);
 }
 
+.control-chip-select {
+  display: inline-flex;
+  align-items: center;
+  height: 23px;
+  padding: 1px 6px;
+  background: rgba(0, 212, 255, 0.08);
+  border: 1px solid var(--cyan-dim);
+  color: var(--cyan);
+  font-family: var(--font-hud);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  cursor: pointer;
+  border-radius: 2px;
+  outline: none;
+  transition: all var(--transition);
+}
+.control-chip-select:focus, .control-chip-select:hover {
+  border-color: var(--cyan);
+  box-shadow: 0 0 8px rgba(0, 212, 255, 0.2);
+}
+
 .chat-controls-right {
   display: flex;
   align-items: center;

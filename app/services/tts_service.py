@@ -8,27 +8,28 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Default voices (e.g. en-US-ChristopherNeural or en-US-GuyNeural, or en-GB-RyanNeural)
-DEFAULT_VOICE = "en-US-ChristopherNeural"
+# Premium neural female voices (e.g. en-US-AvaNeural, en-US-JennyNeural, en-US-AriaNeural, en-GB-SoniaNeural)
+DEFAULT_VOICE = "en-US-AvaNeural"
+DEFAULT_RATE = "+10%"
 
 
 class TTSService:
     def __init__(self, voice: str = DEFAULT_VOICE):
         self.voice = voice
 
-    async def stream_chunks(self, text: str, voice: str | None = None, rate: str = "+20%"):
+    async def stream_chunks(self, text: str, voice: str | None = None, rate: str = DEFAULT_RATE):
         """Yield MP3 audio chunks in real time as they arrive from edge-tts."""
         v = voice or self.voice
-        communicate = edge_tts.Communicate(text, v, rate=rate)
+        communicate = edge_tts.Communicate(text, v, rate=rate or DEFAULT_RATE)
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":
                 yield chunk["data"]
 
-    async def synthesize(self, text: str, voice: str | None = None, rate: str = "+20%") -> bytes:
+    async def synthesize(self, text: str, voice: str | None = None, rate: str = DEFAULT_RATE) -> bytes:
         """Synthesize text into MP3 audio bytes with adjusted speaking rate."""
         v = voice or self.voice
         try:
-            communicate = edge_tts.Communicate(text, v, rate=rate)
+            communicate = edge_tts.Communicate(text, v, rate=rate or DEFAULT_RATE)
             buffer = io.BytesIO()
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":

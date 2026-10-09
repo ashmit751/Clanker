@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#010610" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="stylesheet" href="/assets/style.css?v=4.3" />
+  <link rel="stylesheet" href="/assets/style.css?v=4.4" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
 </head>
 <body>
@@ -225,6 +225,12 @@
                 <button class="control-chip-btn active" id="voice-toggle-btn" title="Toggle Audio Responses (TTS)" onclick="toggleVoiceReply()">
                   <span class="chip-icon">🔊</span><span class="chip-label">VOICE: ON</span>
                 </button>
+                <select class="control-chip-select" id="voice-selector" title="Switch AI Voice" onchange="changeVoice(this.value)">
+                  <option value="en-US-AvaNeural" selected>AVA (FEMALE)</option>
+                  <option value="en-US-JennyNeural">JENNY (FEMALE)</option>
+                  <option value="en-US-AriaNeural">ARIA (FEMALE)</option>
+                  <option value="en-GB-SoniaNeural">SONIA (BRITISH)</option>
+                </select>
                 <button class="control-chip-btn active" id="auto-send-btn" title="Voice Pipeline: Automatically submit spoken prompt" onclick="toggleVoiceAutoSend()">
                   <span class="chip-icon">⚡</span><span class="chip-label">AUTO-SEND: ON</span>
                 </button>
@@ -509,6 +515,6 @@
 <!-- Toast container -->
 <div class="toast-container" id="toast-container"></div>
 
-<script src="/assets/app.js?v=4.3"></script>
+<script src="/assets/app.js?v=4.4"></script>
 </body>
 </html>

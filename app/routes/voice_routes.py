@@ -15,21 +15,35 @@ router = APIRouter(prefix="/api/voice", tags=["voice"])
 class SpeakRequest(BaseModel):
     text: str
     voice: str | None = None
-    rate: str | None = "+20%"
+    rate: str | None = "+10%"
+
+
+@router.get("/voices")
+async def get_available_voices():
+    """Return top premium neural female assistant voices."""
+    return {
+        "current": tts_service.voice,
+        "voices": [
+            {"id": "en-US-AvaNeural", "name": "Ava (Neural, Smooth & Natural)", "gender": "Female"},
+            {"id": "en-US-JennyNeural", "name": "Jenny (Neural, Clear & Expressive)", "gender": "Female"},
+            {"id": "en-US-AriaNeural", "name": "Aria (Neural, Crisp Assistant)", "gender": "Female"},
+            {"id": "en-GB-SoniaNeural", "name": "Sonia (Neural, British English)", "gender": "Female"},
+        ],
+    }
 
 
 @router.get("/stream")
 async def stream_voice_get(
     text: str = Query(...),
     voice: str | None = Query(None),
-    rate: str = Query("+20%"),
+    rate: str = Query("+10%"),
 ):
     """Stream audio response directly in real time using chunked transfer."""
     if not text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty")
 
     return StreamingResponse(
-        tts_service.stream_chunks(text, voice, rate=rate or "+20%"),
+        tts_service.stream_chunks(text, voice, rate=rate or "+10%"),
         media_type="audio/mpeg",
         headers={
             "Cache-Control": "no-cache",
@@ -46,7 +60,7 @@ async def stream_voice_post(req: SpeakRequest):
         raise HTTPException(status_code=400, detail="Text cannot be empty")
 
     return StreamingResponse(
-        tts_service.stream_chunks(req.text, req.voice, rate=req.rate or "+20%"),
+        tts_service.stream_chunks(req.text, req.voice, rate=req.rate or "+10%"),
         media_type="audio/mpeg",
         headers={
             "Cache-Control": "no-cache",
@@ -62,7 +76,7 @@ async def speak(req: SpeakRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty")
     try:
-        audio_bytes = await tts_service.synthesize(req.text, req.voice, rate=req.rate or "+20%")
+        audio_bytes = await tts_service.synthesize(req.text, req.voice, rate=req.rate or "+10%")
         return Response(content=audio_bytes, media_type="audio/mpeg")
     except Exception as e:
         logger.error(f"Voice generation failed: {e}")

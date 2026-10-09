@@ -49,6 +49,7 @@ const state = {
   taskFilter: "all",
   voiceReplyEnabled: true,
   voiceAutoSend: true,
+  selectedVoice: localStorage.getItem("clanker_voice") || "en-US-AvaNeural",
   isRecording: false,
   isSpeaking: false,
   recognition: null,
@@ -1521,6 +1522,11 @@ async function init() {
   await Promise.all([loadModels(), checkOllamaStatus(), loadConversations()]);
   clearInterval(bootInterval);
 
+  const voiceSel = document.getElementById("voice-selector");
+  if (voiceSel && state.selectedVoice) {
+    voiceSel.value = state.selectedVoice;
+  }
+
   loadDashboard();
   setInterval(checkOllamaStatus, 30000);
   setInterval(pollNotifications, 10000); // Check scheduled reminders
@@ -1745,19 +1751,28 @@ function cleanTextForSpeech(rawText) {
     .trim();
 }
 
+function changeVoice(voiceName) {
+  state.selectedVoice = voiceName;
+  localStorage.setItem("clanker_voice", voiceName);
+  const friendly = voiceName.replace("en-US-","").replace("en-GB-","").replace("Neural","");
+  toast(`AI Voice set to: ${friendly}`, "info", 2000);
+}
+
 function speakWithBrowserTTS(text) {
   if (!window.speechSynthesis) return;
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.15;
-    utterance.pitch = 0.98;
+    utterance.rate = 1.05;
+    utterance.pitch = 1.05;
 
     const voices = window.speechSynthesis.getVoices();
-    const preferredVoice =
-      voices.find(v => v.lang.startsWith("en") && (v.name.includes("Natural") || v.name.includes("Google") || v.name.includes("Christopher") || v.name.includes("Guy") || v.name.includes("David"))) ||
-      voices.find(v => v.lang.startsWith("en"));
-    if (preferredVoice) utterance.voice = preferredVoice;
+    // Prioritize natural female assistant voices
+    const femaleVoice =
+      voices.find(v => v.lang.startsWith("en") && (v.name.includes("Ava") || v.name.includes("Jenny") || v.name.includes("Aria") || v.name.includes("Zira") || v.name.includes("Samantha") || v.name.includes("Victoria") || v.name.includes("Karen") || v.name.toLowerCase().includes("female"))) ||
+      voices.find(v => v.lang.startsWith("en") && !v.name.includes("David") && !v.name.includes("Mark") && !v.name.includes("Guy") && !v.name.includes("George")) ||
+      voices[0];
+    if (femaleVoice) utterance.voice = femaleVoice;
 
     const waveform = document.getElementById("waveform");
     utterance.onstart = () => {
@@ -1805,11 +1820,12 @@ async function speakText(rawText, forceSpeak = false) {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000); // 7s timeout fallback
+    const chosenVoice = state.selectedVoice || "en-US-AvaNeural";
 
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean, rate: "+20%" }),
+      body: JSON.stringify({ text: clean, rate: "+10%", voice: chosenVoice }),
       signal: controller.signal,
     });
     clearTimeout(timer);
