@@ -102,6 +102,15 @@ const pageSubs = {
   settings: "SYSTEM PARAMETERS & CONFIG",
 };
 
+function toggleMobileSidebar(force) {
+  const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("sidebar-backdrop");
+  if (!sidebar) return;
+  const isOpen = force !== undefined ? force : !sidebar.classList.contains("open");
+  sidebar.classList.toggle("open", isOpen);
+  backdrop?.classList.toggle("active", isOpen);
+}
+
 function showPage(name) {
   document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
   document.querySelectorAll(".nav-item").forEach(n => n.classList.remove("active"));
@@ -115,6 +124,10 @@ function showPage(name) {
   document.getElementById("chat-actions").classList.toggle("hidden", name !== "chat");
 
   state.currentPage = name;
+
+  if (window.innerWidth <= 768) {
+    toggleMobileSidebar(false);
+  }
 
   if (name === "dashboard") loadDashboard();
   if (name === "tasks")     loadTasks();

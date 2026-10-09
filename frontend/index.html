@@ -5,17 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CLANKER // LOCAL AI SYSTEM</title>
   <meta name="description" content="Clanker: Advanced Local AI Desktop Interface" />
-  <link rel="stylesheet" href="/assets/style.css?v=2.5" />
+  <link rel="manifest" href="/assets/manifest.json" />
+  <meta name="theme-color" content="#010610" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="stylesheet" href="/assets/style.css?v=3.5" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
 </head>
 <body>
 <div id="app">
   <div class="app-shell">
+    <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="toggleMobileSidebar(false)"></div>
 
     <!-- ═══════════════════════════════════════════════════
          SIDEBAR — NAVIGATION MODULE
     ═══════════════════════════════════════════════════ -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
 
       <!-- Logo -->
       <div class="sidebar-header">
@@ -81,6 +86,7 @@
       <!-- Top Bar -->
       <div class="topbar">
         <div class="topbar-left">
+          <button class="mobile-toggle-btn" id="mobile-toggle-btn" onclick="toggleMobileSidebar()" aria-label="Toggle navigation">☰</button>
           <div class="topbar-label" id="topbar-title">SYSTEM DASHBOARD</div>
           <span class="topbar-sep">//</span>
           <div class="topbar-sub" id="topbar-sub">CLANKER v1.0 — LOCAL INFERENCE</div>

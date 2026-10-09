@@ -137,9 +137,19 @@ python run.py
 
 Then open **http://localhost:7842** in your browser.
 
-### Windows Quick Start
+### Windows Quick Start & Deployment Options
 
-Double-click `start.bat` — it opens the browser and starts the server automatically.
+| Launcher Script | What it does |
+|---|---|
+| `start.bat` | Standard launcher: starts Ollama GPU engine, binds to `0.0.0.0`, opens browser, and displays local + Wi-Fi network endpoints. |
+| `start.bat --tunnel` or `tunnel.bat` | **Instant Global Remote Access**: Automatically sets up a secure HTTPS tunnel via Cloudflare Quick Tunnels (`https://*.trycloudflare.com`) so you can access Clanker from your phone anywhere in the world on cellular data. |
+| `install_autostart.bat` | Sets up Clanker to boot silently in the background whenever Windows starts. |
+| `uninstall_autostart.bat` | Removes Clanker from Windows Startup. |
+
+### Mobile & Remote Access (PWA)
+1. Ensure your phone is connected to the same Wi-Fi network as your PC (or use `tunnel.bat`).
+2. Open the URL shown in the console (`http://<YOUR_IP>:7842` or your Cloudflare tunnel link) in Safari (iOS) or Chrome (Android).
+3. Tap **Share / Menu** → **Add to Home Screen** to use Clanker as a standalone full-screen web app.
 
 ---
 
@@ -148,12 +158,12 @@ Double-click `start.bat` — it opens the browser and starts the server automati
 Edit `.env` to configure:
 
 ```env
-OLLAMA_HOST=http://localhost:11434   # Ollama API location
-OLLAMA_MODEL=qwen3:8b               # Default model
-OLLAMA_TIMEOUT=120                  # Request timeout in seconds
+OLLAMA_HOST=http://127.0.0.1:11434  # Ollama API location
+OLLAMA_MODEL=qwen3:8b              # Default model
+OLLAMA_TIMEOUT=120                 # Request timeout in seconds
 
-APP_HOST=127.0.0.1                  # Bind address
-APP_PORT=7842                       # Port
+APP_HOST=0.0.0.0                   # Bind to all interfaces (LAN & tunnel ready)
+APP_PORT=7842                      # Port
 
 DATABASE_URL=sqlite:///./data/clanker.db
 SYSTEM_PROMPT_FILE=config/system_prompt.txt

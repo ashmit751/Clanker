@@ -1889,3 +1889,155 @@ body::after {
 }
 
 .blink { animation: ticker 1.5s ease-in-out infinite; }
+
+/* ─── Mobile Responsiveness & Drawer Navigation ───────────────── */
+.mobile-toggle-btn {
+  display: none;
+  background: transparent;
+  border: 1px solid var(--border-mid);
+  color: var(--cyan);
+  font-size: 15px;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  margin-right: 8px;
+  transition: all var(--transition);
+  flex-shrink: 0;
+}
+.mobile-toggle-btn:hover {
+  background: var(--cyan-pulse);
+  box-shadow: var(--glow-sm);
+}
+
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(1, 6, 16, 0.78);
+  backdrop-filter: blur(4px);
+  z-index: 998;
+}
+.sidebar-backdrop.active {
+  display: block;
+}
+
+@media (max-width: 900px) {
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
+@media (max-width: 768px) {
+  .mobile-toggle-btn {
+    display: inline-flex;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: -290px;
+    width: 270px;
+    min-width: 270px;
+    z-index: 999;
+    box-shadow: 6px 0 30px rgba(0, 0, 0, 0.9);
+    transition: left 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .sidebar.open {
+    left: 0;
+  }
+
+  .topbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .topbar-sub, .topbar-sep {
+    display: none;
+  }
+
+  .topbar-label {
+    font-size: 11px;
+    max-width: 130px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .model-selector {
+    max-width: 105px;
+    font-size: 10px;
+    padding: 3px 5px;
+  }
+
+  .status-pill {
+    padding: 3px 6px;
+    font-size: 9px;
+  }
+
+  #chat-actions {
+    gap: 3px;
+  }
+
+  .icon-btn {
+    padding: 3px 6px;
+    font-size: 9px;
+  }
+
+  .dashboard-scroll, .page {
+    padding: 10px;
+  }
+
+  .dashboard-header {
+    padding: 14px 10px;
+  }
+
+  .hud-greeting {
+    font-size: 18px;
+  }
+
+  .messages-container {
+    padding: 10px 8px;
+  }
+
+  .message-bubble {
+    max-width: 96%;
+    font-size: 13px;
+  }
+
+  .input-bar {
+    padding: 8px 10px;
+  }
+
+  .input-row {
+    gap: 6px;
+  }
+
+  .voice-btn, .send-btn {
+    padding: 6px 10px;
+    font-size: 10px;
+  }
+
+  .tasks-grid, .memories-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .status-pill {
+    display: none;
+  }
+
+  .topbar-label {
+    max-width: 100px;
+  }
+
+  .model-selector {
+    max-width: 90px;
+  }
+}
+

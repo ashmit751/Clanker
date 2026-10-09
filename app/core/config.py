@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     OLLAMA_TIMEOUT: int = 120
 
     # Application
-    APP_HOST: str = "127.0.0.1"
+    APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 7842
     APP_DEBUG: bool = False
     APP_LOG_LEVEL: str = "INFO"

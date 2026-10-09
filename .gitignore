@@ -65,3 +65,4 @@ config.local.*
 build/
 dist/
 *.egg-info/
+bin/
