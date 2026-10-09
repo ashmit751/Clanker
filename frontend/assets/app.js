@@ -53,6 +53,7 @@ const state = {
   isSpeaking: false,
   recognition: null,
   activeAudio: null,
+  currentAbortController: null,
 };
 
 // ─── Toast ───────────────────────────────────────────────────────────────────
@@ -389,11 +390,11 @@ function updateChatActionsPinState(isPinned) {
   const pinBtn = document.getElementById("btn-pin-chat");
   if (!pinBtn) return;
   if (isPinned) {
-    pinBtn.innerHTML = "📌 PINNED";
+    pinBtn.innerHTML = '<span class="btn-icon">📌</span><span class="btn-text"> PINNED</span>';
     pinBtn.classList.add("active");
     pinBtn.title = "Unpin session from top";
   } else {
-    pinBtn.innerHTML = "📌 PIN";
+    pinBtn.innerHTML = '<span class="btn-icon">📌</span><span class="btn-text"> PIN</span>';
     pinBtn.classList.remove("active");
     pinBtn.title = "Pin session to always stay on top";
   }
@@ -453,10 +454,37 @@ async function confirmRenameConversation() {
 
 // ─── Chat / Streaming ─────────────────────────────────────────────────────
 
+function stopGeneration() {
+  if (!state.isGenerating) return;
+  state.isGenerating = false;
+
+  if (state.currentAbortController) {
+    try {
+      state.currentAbortController.abort();
+    } catch (_) {}
+    state.currentAbortController = null;
+  }
+
+  if (window.speechSynthesis) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+  if (state.activeAudio) {
+    try { state.activeAudio.pause(); } catch (_) {}
+    state.activeAudio = null;
+  }
+
+  setSendButtonState("idle");
+  toast("Transmission halted", "info");
+}
+
 async function executeChatStream(url, payload) {
   const typingId = showTypingIndicator();
   setSendButtonState("stop");
   state.isGenerating = true;
+
+  const abortController = new AbortController();
+  state.currentAbortController = abortController;
+  let wasAborted = false;
 
   const assistantMsgId = `streaming-${Date.now()}`;
   const placeholder = document.createElement("div");
@@ -478,6 +506,7 @@ async function executeChatStream(url, payload) {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(payload),
+      signal: abortController.signal,
     });
 
     if (!response.ok) {
@@ -491,7 +520,11 @@ async function executeChatStream(url, payload) {
     let thinkingText = "";
 
     while (true) {
-      if (!state.isGenerating) break;
+      if (!state.isGenerating) {
+        wasAborted = true;
+        try { await reader.cancel(); } catch (_) {}
+        break;
+      }
       const {done, value} = await reader.read();
       if (done) break;
 
@@ -541,15 +574,23 @@ async function executeChatStream(url, payload) {
         }
       }
     }
-    reader.cancel();
+    try { await reader.cancel(); } catch (_) {}
   } catch (e) {
-    toast(`TRANSMISSION ERROR: ${e.message}`, "error");
-    fullText = `⚠ SYSTEM ERROR: ${e.message}`;
-    if (contentEl) contentEl.textContent = fullText;
+    if (e.name === "AbortError") {
+      wasAborted = true;
+      if (!fullText.trim()) {
+        fullText = '<span style="color:var(--text-muted);font-style:italic">// TRANSMISSION HALTED BY OPERATOR</span>';
+      }
+    } else {
+      toast(`TRANSMISSION ERROR: ${e.message}`, "error");
+      fullText = `⚠ SYSTEM ERROR: ${e.message}`;
+    }
+    if (contentEl) contentEl.innerHTML = renderMarkdown(fullText);
+  } finally {
+    state.isGenerating = false;
+    state.currentAbortController = null;
+    setSendButtonState("idle");
   }
-
-  state.isGenerating = false;
-  setSendButtonState("idle");
 
   const now = new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
   placeholder.innerHTML = `
@@ -565,7 +606,7 @@ async function executeChatStream(url, payload) {
   `;
   scrollToBottom();
 
-  if (state.voiceReplyEnabled && fullText.trim()) {
+  if (!wasAborted && state.voiceReplyEnabled && fullText.trim()) {
     speakText(fullText);
   }
 
@@ -585,8 +626,7 @@ async function executeChatStream(url, payload) {
 
 async function sendMessage() {
   if (state.isGenerating) {
-    state.isGenerating = false;
-    setSendButtonState("idle");
+    stopGeneration();
     return;
   }
 
@@ -732,16 +772,26 @@ function removeTypingIndicator(id) { document.getElementById(id)?.remove(); }
 
 function setSendButtonState(st) {
   const btn = document.getElementById("send-btn");
+  if (!btn) return;
   if (st === "stop") {
-    btn.innerHTML = "STOP ■";
+    btn.innerHTML = '<span class="send-text">STOP</span><span class="send-icon">■</span>';
     btn.classList.add("stop");
+    btn.setAttribute("title", "Stop transmission (Esc)");
+    btn.setAttribute("aria-label", "Stop transmission");
   } else {
-    btn.innerHTML = "SEND ▶";
+    btn.innerHTML = '<span class="send-text">SEND</span><span class="send-icon">▶</span>';
     btn.classList.remove("stop");
+    btn.setAttribute("title", "Transmit message (Enter)");
+    btn.setAttribute("aria-label", "Transmit message");
   }
 }
 
 function handleInputKeydown(e) {
+  if (e.key === "Escape" && state.isGenerating) {
+    e.preventDefault();
+    stopGeneration();
+    return;
+  }
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
 }
 
@@ -1386,15 +1436,11 @@ async function startSpeechRecognition() {
       if (micBtn) {
         micBtn.classList.add("mic-btn-recording");
         micBtn.innerHTML = `
-          <span>RECORDING</span>
-          <span class="rec-waves">
-            <span class="rec-wave-bar"></span>
-            <span class="rec-wave-bar"></span>
-            <span class="rec-wave-bar"></span>
-            <span class="rec-wave-bar"></span>
-          </span>
+          <span class="mic-icon">🔴</span><span class="mic-text">REC...</span>
         `;
       }
+      const pill = document.getElementById("voice-status-pill");
+      if (pill) { pill.textContent = "LISTENING"; pill.classList.add("listening"); }
       if (hintEl) {
         hintEl.textContent = state.voiceAutoSend
           ? "[ 🎙️ LISTENING ] SPEAK YOUR TRANSMISSION — AUTO-TRANSMITS ON PAUSE"
@@ -1438,8 +1484,10 @@ async function startSpeechRecognition() {
       if (silenceTimer) clearTimeout(silenceTimer);
       if (micBtn) {
         micBtn.classList.remove("mic-btn-recording");
-        micBtn.innerHTML = "🎙️ REC";
+        micBtn.innerHTML = '<span class="mic-icon">🎙️</span><span class="mic-text">REC</span>';
       }
+      const pill = document.getElementById("voice-status-pill");
+      if (pill) { pill.textContent = "ONLINE"; pill.classList.remove("listening"); }
 
       const input = document.getElementById("chat-input");
       const hasText = input && input.value.trim().length > 0;
@@ -1489,8 +1537,10 @@ function toggleVoiceAutoSend() {
   const btn = document.getElementById("auto-send-btn");
   const hintEl = document.getElementById("voice-status-hint");
   if (btn) {
-    btn.textContent = state.voiceAutoSend ? "⚡ AUTO-SEND: ON" : "⚡ AUTO-SEND: OFF";
-    btn.style.color = state.voiceAutoSend ? "var(--cyan)" : "var(--text-muted)";
+    btn.innerHTML = state.voiceAutoSend
+      ? '<span class="chip-icon">⚡</span><span class="chip-label">AUTO-SEND: ON</span>'
+      : '<span class="chip-icon">⚡</span><span class="chip-label">AUTO-SEND: OFF</span>';
+    btn.classList.toggle("active", state.voiceAutoSend);
   }
   toast(`Voice Auto-Send: ${state.voiceAutoSend ? "ACTIVE (AUTO TRANSMIT)" : "MUTED (MANUAL SEND)"}`);
   if (hintEl) {
@@ -1506,8 +1556,10 @@ function toggleVoiceReply() {
   state.voiceReplyEnabled = !state.voiceReplyEnabled;
   const btn = document.getElementById("voice-toggle-btn");
   if (btn) {
-    btn.textContent = state.voiceReplyEnabled ? "🔊 ON" : "🔇 OFF";
-    btn.style.color = state.voiceReplyEnabled ? "var(--cyan)" : "var(--text-muted)";
+    btn.innerHTML = state.voiceReplyEnabled
+      ? '<span class="chip-icon">🔊</span><span class="chip-label">VOICE: ON</span>'
+      : '<span class="chip-icon">🔇</span><span class="chip-label">VOICE: OFF</span>';
+    btn.classList.toggle("active", state.voiceReplyEnabled);
   }
   toast(`Voice Response: ${state.voiceReplyEnabled ? "ACTIVE" : "MUTED"}`);
 }

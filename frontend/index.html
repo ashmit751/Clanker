@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#010610" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="stylesheet" href="/assets/style.css?v=3.5" />
+  <link rel="stylesheet" href="/assets/style.css?v=4.0" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
 </head>
 <body>
@@ -104,10 +104,16 @@
           </select>
 
           <!-- Chat-specific actions -->
-          <div id="chat-actions" class="hidden" style="display:flex;gap:6px;align-items:center">
-            <button class="icon-btn" id="btn-pin-chat" title="Pin session to always stay on top" onclick="togglePinCurrentConversation()">📌 PIN</button>
-            <button class="icon-btn" title="Clear messages" onclick="clearConversation()">CLR</button>
-            <button class="icon-btn" title="Rename session" onclick="renameConversation()">REN</button>
+          <div id="chat-actions" class="hidden">
+            <button class="icon-btn" id="btn-pin-chat" title="Pin session to always stay on top" onclick="togglePinCurrentConversation()">
+              <span class="btn-icon">📌</span><span class="btn-text"> PIN</span>
+            </button>
+            <button class="icon-btn" id="btn-rename-chat" title="Rename session" onclick="renameConversation()">
+              <span class="btn-icon">✏</span><span class="btn-text"> REN</span>
+            </button>
+            <button class="icon-btn" id="btn-clear-chat" title="Clear messages" onclick="clearConversation()">
+              <span class="btn-icon">🗑</span><span class="btn-text"> CLR</span>
+            </button>
           </div>
         </div>
       </div>
@@ -213,6 +219,22 @@
           </div>
 
           <div class="chat-input-area">
+            <!-- Secondary Controls Toolbar (Voice toggle & Auto-send chips) -->
+            <div class="chat-controls-bar">
+              <div class="chat-controls-left">
+                <button class="control-chip-btn active" id="voice-toggle-btn" title="Toggle Audio Responses (TTS)" onclick="toggleVoiceReply()">
+                  <span class="chip-icon">🔊</span><span class="chip-label">VOICE: ON</span>
+                </button>
+                <button class="control-chip-btn active" id="auto-send-btn" title="Voice Pipeline: Automatically submit spoken prompt" onclick="toggleVoiceAutoSend()">
+                  <span class="chip-icon">⚡</span><span class="chip-label">AUTO-SEND: ON</span>
+                </button>
+              </div>
+              <div class="chat-controls-right">
+                <span class="voice-status-pill" id="voice-status-pill">ONLINE</span>
+              </div>
+            </div>
+
+            <!-- Primary Message Input Row -->
             <div class="input-wrapper">
               <span class="input-prefix">&gt;_</span>
               <textarea
@@ -223,18 +245,14 @@
                 onkeydown="handleInputKeydown(event)"
                 oninput="autoResizeTextarea(this)"
               ></textarea>
-              <button class="icon-btn" id="voice-toggle-btn" title="Toggle Audio Responses (TTS)" onclick="toggleVoiceReply()" style="padding: 0 10px; font-size: 13px;">
-                🔊 ON
-              </button>
-              <button class="icon-btn" id="auto-send-btn" title="Voice Pipeline: Automatically submit spoken prompt" onclick="toggleVoiceAutoSend()" style="padding: 0 10px; font-size: 10px; font-family: var(--font-hud); letter-spacing: 1px; color: var(--cyan);">
-                ⚡ AUTO-SEND: ON
-              </button>
-              <button class="icon-btn" id="mic-btn" title="Push-to-Talk / Speech Input" onclick="toggleSpeechRecognition()" style="padding: 0 12px; font-size: 14px;">
-                🎙️ REC
-              </button>
-              <button class="send-btn" id="send-btn" onclick="sendMessage()">
-                SEND ▶
-              </button>
+              <div class="input-actions-group">
+                <button class="mic-btn" id="mic-btn" title="Push-to-Talk / Speech Input" onclick="toggleSpeechRecognition()">
+                  <span class="mic-icon">🎙️</span><span class="mic-text">REC</span>
+                </button>
+                <button class="send-btn" id="send-btn" onclick="sendMessage()">
+                  <span class="send-text">SEND</span><span class="send-icon">▶</span>
+                </button>
+              </div>
             </div>
             <div class="input-hint" id="voice-status-hint">[ SPACEBAR ] HOLD TO TALK &nbsp;·&nbsp; [ ENTER ] TRANSMIT &nbsp;·&nbsp; [ MIC ] CLICK FOR VOICE INPUT &nbsp;·&nbsp; [ ⚡ AUTO-SEND ] ACTIVE</div>
           </div>
@@ -491,6 +509,6 @@
 <!-- Toast container -->
 <div class="toast-container" id="toast-container"></div>
 
-<script src="/assets/app.js?v=3.4"></script>
+<script src="/assets/app.js?v=4.0"></script>
 </body>
 </html>
