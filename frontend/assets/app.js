@@ -521,6 +521,7 @@ async function executeChatStream(url, payload) {
     let buffer    = "";
     let thinkingText = "";
 
+    let streamDone = false;
     while (true) {
       if (!state.isGenerating) {
         wasAborted = true;
@@ -537,7 +538,10 @@ async function executeChatStream(url, payload) {
       for (const line of lines) {
         if (!line.startsWith("data: ")) continue;
         const rawData = line.slice(6).trim();
-        if (rawData === "[DONE]") { state.isGenerating = false; break; }
+        if (rawData === "[DONE]") {
+          streamDone = true;
+          break;
+        }
 
         let payloadData = null;
         try {
@@ -545,7 +549,7 @@ async function executeChatStream(url, payload) {
         } catch (e) {
           if (rawData.startsWith("[ERROR]")) {
             toast(rawData.slice(7).trim(), "error");
-            state.isGenerating = false;
+            streamDone = true;
             break;
           }
           fullText += rawData.replace(/\\n/g, "\n");
@@ -556,7 +560,7 @@ async function executeChatStream(url, payload) {
 
         if (payloadData.type === "error") {
           toast(payloadData.text, "error");
-          state.isGenerating = false;
+          streamDone = true;
           break;
         } else if (payloadData.type === "thinking") {
           thinkingText += payloadData.text;
@@ -575,6 +579,8 @@ async function executeChatStream(url, payload) {
           scrollToBottom();
         }
       }
+
+      if (streamDone) break;
     }
     try { await reader.cancel(); } catch (_) {}
   } catch (e) {
@@ -626,6 +632,7 @@ async function executeChatStream(url, payload) {
 }
 
 async function sendMessage() {
+  unlockAudio();
   if (state.isGenerating) {
     stopGeneration();
     return;
@@ -1523,13 +1530,27 @@ async function init() {
 
 let silenceTimer = null;
 
+function unlockAudio() {
+  if (state.audioUnlocked) return;
+  try {
+    const silent = new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA");
+    silent.play().then(() => { state.audioUnlocked = true; }).catch(() => {});
+  } catch (_) {}
+}
+
 async function startSpeechRecognition() {
+  unlockAudio();
   if (state.isRecording) return;
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRecognition) {
-    toast("Speech Recognition not supported in this browser. Please use Chrome or Edge.", "error");
+    toast("Speech Recognition not supported in this browser. Please use Chrome, Edge, or Safari.", "error", 5000);
     return;
+  }
+
+  const isLocal = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  if (!window.isSecureContext && !isLocal) {
+    toast("Microphone requires HTTPS or localhost. If on phone over LAN, use a tunnel or allow this IP in browser flags.", "warning", 6000);
   }
 
   // Interruption: if Clanker is speaking, stop playback so user can speak clearly
@@ -1542,6 +1563,9 @@ async function startSpeechRecognition() {
     state.isSpeaking = false;
     const waveform = document.getElementById("waveform");
     if (waveform) waveform.classList.remove("pulsing");
+  }
+  if (window.speechSynthesis) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
   }
 
   const micBtn = document.getElementById("mic-btn");
@@ -1608,7 +1632,7 @@ async function startSpeechRecognition() {
       if (silenceTimer) clearTimeout(silenceTimer);
       if (micBtn) {
         micBtn.classList.remove("mic-btn-recording");
-        micBtn.innerHTML = "🎙️ REC";
+        micBtn.innerHTML = '<span class="mic-icon">🎙️</span><span class="mic-text">REC</span>';
       }
       if (event.error === "not-allowed") {
         toast("Microphone access blocked. Click lock icon in browser URL bar to allow.", "error", 6000);
@@ -1666,6 +1690,7 @@ function stopSpeechRecognition(autoSend = false) {
 }
 
 function toggleSpeechRecognition() {
+  unlockAudio();
   if (state.isRecording) {
     stopSpeechRecognition();
   } else {
@@ -1720,77 +1745,106 @@ function cleanTextForSpeech(rawText) {
     .trim();
 }
 
-function speakText(rawText, forceSpeak = false) {
+function speakWithBrowserTTS(text) {
+  if (!window.speechSynthesis) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 1.15;
+    utterance.pitch = 0.98;
+
+    const voices = window.speechSynthesis.getVoices();
+    const preferredVoice =
+      voices.find(v => v.lang.startsWith("en") && (v.name.includes("Natural") || v.name.includes("Google") || v.name.includes("Christopher") || v.name.includes("Guy") || v.name.includes("David"))) ||
+      voices.find(v => v.lang.startsWith("en"));
+    if (preferredVoice) utterance.voice = preferredVoice;
+
+    const waveform = document.getElementById("waveform");
+    utterance.onstart = () => {
+      state.isSpeaking = true;
+      if (waveform) waveform.classList.add("pulsing");
+    };
+    utterance.onend = utterance.onerror = () => {
+      state.isSpeaking = false;
+      if (waveform) waveform.classList.remove("pulsing");
+    };
+
+    window.speechSynthesis.speak(utterance);
+  } catch (err) {
+    console.warn("Browser SpeechSynthesis error:", err);
+    state.isSpeaking = false;
+    const waveform = document.getElementById("waveform");
+    if (waveform) waveform.classList.remove("pulsing");
+  }
+}
+
+async function speakText(rawText, forceSpeak = false) {
   if (!state.voiceReplyEnabled && !forceSpeak) return;
 
   const clean = cleanTextForSpeech(rawText);
   if (!clean) return;
 
-  const waveform = document.getElementById("waveform");
-
-  try {
-    if (state.activeAudio) {
+  // Interrupt any ongoing audio or speech
+  if (state.activeAudio) {
+    try {
       state.activeAudio.pause();
       state.activeAudio.src = "";
-      state.activeAudio = null;
-    }
+    } catch (_) {}
+    state.activeAudio = null;
+  }
+  if (window.speechSynthesis) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
 
-    state.isSpeaking = true;
+  const waveform = document.getElementById("waveform");
+  state.isSpeaking = true;
+  if (waveform) waveform.classList.add("pulsing");
 
-    // Direct streaming URL — native browser Audio decodes and plays chunks on the fly without waiting for complete blob
-    const streamUrl = `/api/voice/stream?text=${encodeURIComponent(clean)}&rate=${encodeURIComponent("+20%")}&t=${Date.now()}`;
-    const audio = new Audio();
-    state.activeAudio = audio;
+  // Attempt backend neural Edge-TTS via POST /api/voice/speak with Blob
+  let playedSuccessfully = false;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000); // 7s timeout fallback
 
-    if (waveform) waveform.classList.add("pulsing");
-
-    audio.onended = () => {
-      state.isSpeaking = false;
-      if (waveform) waveform.classList.remove("pulsing");
-      if (state.activeAudio === audio) state.activeAudio = null;
-    };
-
-    audio.onerror = async (err) => {
-      console.warn("Direct audio stream error, falling back to POST /speak:", err);
-      if (waveform) waveform.classList.remove("pulsing");
-      try {
-        const res = await fetch("/api/voice/speak", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: clean, rate: "+20%" }),
-        });
-        if (res.ok) {
-          const blob = await res.blob();
-          const fallbackUrl = URL.createObjectURL(blob);
-          const fallbackAudio = new Audio(fallbackUrl);
-          state.activeAudio = fallbackAudio;
-          state.isSpeaking = true;
-          if (waveform) waveform.classList.add("pulsing");
-          fallbackAudio.onended = () => {
-            state.isSpeaking = false;
-            if (waveform) waveform.classList.remove("pulsing");
-            URL.revokeObjectURL(fallbackUrl);
-            if (state.activeAudio === fallbackAudio) state.activeAudio = null;
-          };
-          fallbackAudio.play().catch(() => { state.isSpeaking = false; });
-        } else {
-          state.isSpeaking = false;
-        }
-      } catch (_) {
-        state.isSpeaking = false;
-      }
-    };
-
-    audio.src = streamUrl;
-    audio.play().catch(e => {
-      console.warn("Audio playback interrupted or blocked:", e);
-      state.isSpeaking = false;
-      if (waveform) waveform.classList.remove("pulsing");
+    const res = await fetch("/api/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean, rate: "+20%" }),
+      signal: controller.signal,
     });
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const blob = await res.blob();
+      if (blob.size > 200) {
+        const audioUrl = URL.createObjectURL(blob);
+        const audio = new Audio(audioUrl);
+        state.activeAudio = audio;
+
+        audio.onended = () => {
+          state.isSpeaking = false;
+          if (waveform) waveform.classList.remove("pulsing");
+          URL.revokeObjectURL(audioUrl);
+          if (state.activeAudio === audio) state.activeAudio = null;
+        };
+
+        audio.onerror = () => {
+          URL.revokeObjectURL(audioUrl);
+          if (state.activeAudio === audio) state.activeAudio = null;
+          speakWithBrowserTTS(clean);
+        };
+
+        await audio.play();
+        playedSuccessfully = true;
+      }
+    }
   } catch (err) {
-    console.warn("TTS playback error:", err);
-    state.isSpeaking = false;
-    if (waveform) waveform.classList.remove("pulsing");
+    console.warn("Backend neural TTS unavailable or timed out, falling back to Web Speech API:", err);
+  }
+
+  // If server TTS was not played (network lag, edge-tts offline, or autoplay blocked), use native browser speech
+  if (!playedSuccessfully) {
+    speakWithBrowserTTS(clean);
   }
 }
 
