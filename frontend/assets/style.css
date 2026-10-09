@@ -1170,8 +1170,18 @@ body::after {
 }
 
 /* Message Actions */
-.message-actions { display: none; gap: 6px; padding: 0 2px; }
-.message:hover .message-actions { display: flex; }
+.message-actions {
+  display: flex;
+  opacity: 0;
+  gap: 6px;
+  padding: 3px 2px 1px;
+  transition: opacity 0.18s ease-in-out;
+  align-items: center;
+}
+.message:hover .message-actions,
+.message:focus-within .message-actions {
+  opacity: 1;
+}
 .message.user .message-actions { justify-content: flex-end; }
 
 .retry-btn {
@@ -2120,6 +2130,29 @@ body::after {
   .message-bubble h1 { font-size: 15px; margin: 10px 0 4px; }
   .message-bubble h2 { font-size: 13.5px; margin: 8px 0 4px; }
   .message-bubble h3 { font-size: 12.5px; margin: 6px 0 3px; }
+
+  /* Always visible message actions on mobile/touch */
+  .message-actions {
+    display: flex !important;
+    opacity: 0.88 !important;
+    padding: 3px 0 0 !important;
+    gap: 5px !important;
+  }
+  .message-actions .icon-btn {
+    font-size: 10px !important;
+    padding: 4px 8px !important;
+    min-height: 26px !important;
+    background: rgba(1, 15, 30, 0.7);
+  }
+
+  .inline-edit-box {
+    width: 100% !important;
+    min-width: 100% !important;
+  }
+  .inline-edit-textarea {
+    font-size: 14.5px !important;
+    min-height: 70px !important;
+  }
 
   /* Chat Input Area */
   .chat-input-area {

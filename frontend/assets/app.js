@@ -301,27 +301,29 @@ function renderMessageHTML(msg, isLastAssistant = false) {
     ? escHtml(msg.content).replace(/\n/g, "<br>")
     : renderMarkdown(msg.content);
 
+  const msgId = msg.id !== undefined && msg.id !== null ? msg.id : `tmp-${Date.now()}`;
+
   const userActions = `
     <div class="message-actions user-actions">
-      <button class="icon-btn edit-msg-btn" style="font-size:9px;padding:3px 8px;letter-spacing:1px" onclick="startEditMessage(${msg.id})" title="Edit prompt and re-submit">✏ EDIT</button>
-      <button class="icon-btn" style="font-size:9px;padding:3px 8px;letter-spacing:1px" onclick="copyText(this, \`${escJs(msg.content)}\`)">COPY</button>
+      <button class="icon-btn edit-msg-btn" style="font-size:9.5px;padding:3px 8px;letter-spacing:1px" onclick="startEditMessage('${msgId}')" title="Edit prompt and re-submit">✏ EDIT</button>
+      <button class="icon-btn" style="font-size:9.5px;padding:3px 8px;letter-spacing:1px" onclick="copyMessageBubble(this, '${msgId}')">COPY</button>
     </div>
   `;
 
   const assistantActions = `
     <div class="message-actions">
-      <button class="icon-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="copyText(this, \`${escJs(msg.content)}\`)">COPY</button>
-      ${isLastAssistant ? `<button class="icon-btn retry-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>` : ""}
+      <button class="icon-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="copyMessageBubble(this, '${msgId}')">COPY</button>
+      ${isLastAssistant ? `<button class="icon-btn retry-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>` : ""}
     </div>
   `;
 
   return `
-    <div class="message ${msg.role}" id="msg-${msg.id || Date.now()}" data-msg-id="${msg.id || ''}">
+    <div class="message ${msg.role}" id="msg-${msgId}" data-msg-id="${msg.id || ''}">
       <div class="message-header">
         <span class="msg-tag">${tag}</span>
         <span class="msg-time">${time}</span>
       </div>
-      <div class="message-bubble" id="msg-bubble-${msg.id || Date.now()}">${content}</div>
+      <div class="message-bubble" id="msg-bubble-${msgId}" data-raw-text="${escHtml(msg.content)}">${content}</div>
       ${isUser ? userActions : assistantActions}
     </div>
   `;
@@ -346,7 +348,7 @@ function renderMarkdown(text) {
         return `<pre>
           <div class="code-block-header">
             <span class="code-lang">// ${langLabel}</span>
-            <button class="copy-code-btn" onclick="copyCode(this, \`${escJs(rawCode)}\`)">[ COPY ]</button>
+            <button class="copy-code-btn" onclick="copyCodeBlock(this)">[ COPY ]</button>
           </div>
           <code class="language-${lang || ''}">${code}</code>
         </pre>`;
@@ -598,10 +600,10 @@ async function executeChatStream(url, payload) {
       <span class="msg-tag">[ CLANKER ]</span>
       <span class="msg-time">${now}</span>
     </div>
-    <div class="message-bubble">${renderMarkdown(fullText)}</div>
+    <div class="message-bubble" id="msg-bubble-${assistantMsgId}" data-raw-text="${escHtml(fullText)}">${renderMarkdown(fullText)}</div>
     <div class="message-actions">
-      <button class="icon-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="copyText(this, \`${escJs(fullText)}\`)">COPY</button>
-      <button class="icon-btn retry-btn" style="font-size:9px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>
+      <button class="icon-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="copyMessageBubble(this, '${assistantMsgId}')">COPY</button>
+      <button class="icon-btn retry-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>
     </div>
   `;
   scrollToBottom();
@@ -611,14 +613,13 @@ async function executeChatStream(url, payload) {
   }
 
   await loadConversations();
-  // Sync state messages without destroying active message in DOM
+  // Sync state messages and fully refresh DOM so all messages have persistent DB IDs
   if (state.currentConversationId) {
     try {
       const conv = await API.get(`/api/chat/conversations/${state.currentConversationId}`);
       if (conv && conv.messages) {
         state.currentMessages = conv.messages;
-        const lastMsg = conv.messages[conv.messages.length - 1];
-        if (lastMsg) placeholder.id = `msg-${lastMsg.id}`;
+        renderMessages(conv.messages);
       }
     } catch (_) {}
   }
@@ -667,24 +668,41 @@ async function retryLastResponse() {
 
 function startEditMessage(messageId) {
   if (state.isGenerating) return;
-  const bubble = document.getElementById(`msg-bubble-${messageId}`);
-  if (!bubble) return;
 
-  const msgObj = state.currentMessages?.find(m => m.id === messageId);
-  const rawText = msgObj ? msgObj.content : bubble.innerText;
+  // If messageId is missing or temporary string, resolve to the most recent user message
+  let resolvedId = messageId;
+  const numericId = parseInt(messageId);
+  if (isNaN(numericId) || !messageId) {
+    const lastUser = [...(state.currentMessages || [])].reverse().find(m => m.role === "user");
+    if (lastUser) resolvedId = lastUser.id;
+  }
+
+  let bubble = document.getElementById(`msg-bubble-${resolvedId}`) || document.getElementById(`msg-bubble-${messageId}`);
+  if (!bubble) {
+    const msgEl = document.querySelector(`.message.user[data-msg-id="${resolvedId}"]`) || document.querySelector(`.message.user[id="msg-${messageId}"]`);
+    if (msgEl) bubble = msgEl.querySelector(".message-bubble");
+  }
+
+  if (!bubble) {
+    toast("Target message not found for editing", "error");
+    return;
+  }
+
+  const msgObj = state.currentMessages?.find(m => String(m.id) === String(resolvedId));
+  const rawText = msgObj ? msgObj.content : (bubble.dataset.rawText || bubble.innerText);
 
   bubble.dataset.originalContent = bubble.innerHTML;
   bubble.innerHTML = `
     <div class="inline-edit-box">
-      <textarea class="form-input inline-edit-textarea" id="edit-textarea-${messageId}">${escHtml(rawText)}</textarea>
+      <textarea class="form-input inline-edit-textarea" id="edit-textarea-${resolvedId}">${escHtml(rawText)}</textarea>
       <div class="inline-edit-actions">
-        <button class="btn btn-primary btn-sm" onclick="saveAndResendMessage(${messageId})">▶ SAVE & SUBMIT</button>
-        <button class="btn btn-ghost btn-sm" onclick="cancelEditMessage(${messageId})">CANCEL</button>
+        <button class="btn btn-primary btn-sm" onclick="saveAndResendMessage('${resolvedId}')">▶ SAVE & SUBMIT</button>
+        <button class="btn btn-ghost btn-sm" onclick="cancelEditMessage('${resolvedId}')">CANCEL</button>
       </div>
     </div>
   `;
 
-  const textarea = document.getElementById(`edit-textarea-${messageId}`);
+  const textarea = document.getElementById(`edit-textarea-${resolvedId}`);
   if (textarea) {
     textarea.focus();
     autoResizeTextarea(textarea);
@@ -692,16 +710,16 @@ function startEditMessage(messageId) {
     textarea.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        saveAndResendMessage(messageId);
+        saveAndResendMessage(resolvedId);
       } else if (e.key === "Escape") {
-        cancelEditMessage(messageId);
+        cancelEditMessage(resolvedId);
       }
     });
   }
 }
 
 function cancelEditMessage(messageId) {
-  const bubble = document.getElementById(`msg-bubble-${messageId}`);
+  const bubble = document.getElementById(`msg-bubble-${messageId}`) || document.querySelector(`.message-bubble[data-original-content]`);
   if (bubble && bubble.dataset.originalContent) {
     bubble.innerHTML = bubble.dataset.originalContent;
     delete bubble.dataset.originalContent;
@@ -710,36 +728,57 @@ function cancelEditMessage(messageId) {
 
 async function saveAndResendMessage(messageId) {
   if (state.isGenerating) return;
-  const textarea = document.getElementById(`edit-textarea-${messageId}`);
+  const textarea = document.getElementById(`edit-textarea-${messageId}`) || document.querySelector(".inline-edit-textarea");
   if (!textarea) return;
   const newText = textarea.value.trim();
   if (!newText) return;
 
-  const msgEl = document.getElementById(`msg-${messageId}`);
-  if (!msgEl) return;
-
-  // Prune any messages that appear in the DOM after this edited message
-  let next = msgEl.nextElementSibling;
-  while (next) {
-    const toRemove = next;
-    next = next.nextElementSibling;
-    toRemove.remove();
+  // Resolve true numeric message id for backend
+  let numericId = parseInt(messageId);
+  if (isNaN(numericId)) {
+    if (state.currentConversationId) {
+      try {
+        const conv = await API.get(`/api/chat/conversations/${state.currentConversationId}`);
+        if (conv && conv.messages) state.currentMessages = conv.messages;
+      } catch (_) {}
+    }
+    const lastUser = [...(state.currentMessages || [])].reverse().find(m => m.role === "user");
+    if (lastUser) numericId = lastUser.id;
   }
 
-  // Update bubble text with edited text
-  const bubble = document.getElementById(`msg-bubble-${messageId}`);
-  bubble.innerHTML = escHtml(newText).replace(/\n/g, "<br>");
-  delete bubble.dataset.originalContent;
+  if (!numericId) {
+    toast("Could not identify message to edit", "error");
+    return;
+  }
+
+  const msgEl = document.getElementById(`msg-${messageId}`) || document.getElementById(`msg-${numericId}`) || textarea.closest(".message");
+  if (msgEl) {
+    let next = msgEl.nextElementSibling;
+    while (next) {
+      const toRemove = next;
+      next = next.nextElementSibling;
+      toRemove.remove();
+    }
+  }
+
+  const bubble = document.getElementById(`msg-bubble-${messageId}`) || document.getElementById(`msg-bubble-${numericId}`) || textarea.closest(".message-bubble");
+  if (bubble) {
+    bubble.innerHTML = escHtml(newText).replace(/\n/g, "<br>");
+    delete bubble.dataset.originalContent;
+    bubble.dataset.rawText = escHtml(newText);
+  }
 
   const model = document.getElementById("model-selector").value || state.activeModel;
-  toast("Updating prompt and regenerating...", "info");
+  toast("Updating prompt & regenerating...", "info");
   await executeChatStream(
     `/api/chat/conversations/${state.currentConversationId}/edit-and-send`,
-    { message_id: messageId, message: newText, model }
+    { message_id: numericId, message: newText, model }
   );
 }
 
 function appendMessage(msg) {
+  if (!state.currentMessages) state.currentMessages = [];
+  state.currentMessages.push(msg);
   const welcome = document.getElementById("welcome-screen");
   if (welcome) welcome.style.display = "none";
   const container = document.getElementById("messages-container");
@@ -1337,22 +1376,124 @@ function escJs(str) {
     .replace(/\\/g,"\\\\").replace(/`/g,"\\`").replace(/\$/g,"\\$");
 }
 
-async function copyText(btn, text) {
+async function copyToClipboard(text) {
+  if (!text) return false;
+  // 1. Try modern async Clipboard API if available and secure
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+  }
+  // 2. Cross-browser fallback (supports iOS Safari & Android on non-HTTPS LAN)
   try {
-    await navigator.clipboard.writeText(text);
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.all = "unset";
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.left = "0";
+    ta.style.width = "1px";
+    ta.style.height = "1px";
+    ta.style.padding = "0";
+    ta.style.margin = "0";
+    ta.style.border = "none";
+    ta.style.outline = "none";
+    ta.style.boxShadow = "none";
+    ta.style.background = "transparent";
+    ta.style.opacity = "0.01";
+    ta.style.zIndex = "-1";
+    document.body.appendChild(ta);
+
+    // iOS Safari requires range selection
+    if (navigator.userAgent.match(/ipad|ipod|iphone/i)) {
+      const range = document.createRange();
+      range.selectNodeContents(ta);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      ta.setSelectionRange(0, 999999);
+    } else {
+      ta.focus();
+      ta.select();
+    }
+
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    if (ok) return true;
+  } catch (err) {
+    console.warn("Fallback execCommand copy failed:", err);
+  }
+  return false;
+}
+
+async function copyMessageBubble(btn, msgId) {
+  let bubble = document.getElementById(`msg-bubble-${msgId}`);
+  if (!bubble) {
+    const msgEl = btn.closest(".message");
+    if (msgEl) bubble = msgEl.querySelector(".message-bubble");
+  }
+  if (!bubble) return;
+
+  const msgObj = state.currentMessages?.find(m => String(m.id) === String(msgId));
+  const rawText = msgObj?.content || (bubble.dataset.rawText !== undefined ? bubble.dataset.rawText : bubble.innerText);
+  const ok = await copyToClipboard(rawText);
+  if (ok) {
+    const orig = btn.innerHTML;
+    btn.innerHTML = "✓ COPIED";
+    btn.style.color = "var(--green)";
+    setTimeout(() => {
+      btn.innerHTML = orig;
+      btn.style.color = "";
+    }, 2000);
+    toast("Copied to clipboard", "success", 1800);
+  } else {
+    toast("Copy failed", "error");
+  }
+}
+
+async function copyCodeBlock(btn) {
+  const pre = btn.closest("pre");
+  const code = pre?.querySelector("code");
+  const text = code ? code.innerText : "";
+  const ok = await copyToClipboard(text);
+  if (ok) {
+    const orig = btn.textContent;
+    btn.textContent = "[ COPIED ]";
+    btn.style.color = "var(--green)";
+    setTimeout(() => {
+      btn.textContent = orig;
+      btn.style.color = "";
+    }, 2000);
+  } else {
+    toast("Copy failed", "error");
+  }
+}
+
+async function copyText(btn, text) {
+  const ok = await copyToClipboard(text);
+  if (ok) {
     const orig = btn.textContent;
     btn.textContent = "COPIED";
     btn.style.color = "var(--green)";
     setTimeout(() => { btn.textContent = orig; btn.style.color = ""; }, 2000);
-  } catch { toast("Copy failed", "error"); }
+    toast("Copied to clipboard", "success", 1800);
+  } else {
+    toast("Copy failed", "error");
+  }
 }
 
 async function copyCode(btn, text) {
-  try {
-    await navigator.clipboard.writeText(text);
+  const ok = await copyToClipboard(text);
+  if (ok) {
+    const orig = btn.textContent;
     btn.textContent = "[ COPIED ]";
+    btn.style.color = "var(--green)";
     setTimeout(() => btn.textContent = "[ COPY ]", 2000);
-  } catch { toast("Copy failed", "error"); }
+  } else {
+    toast("Copy failed", "error");
+  }
 }
 
 // ─── Boot ──────────────────────────────────────────────────────────────────
