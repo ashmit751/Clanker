@@ -1728,6 +1728,8 @@ function toggleVoiceAutoSend() {
       ? "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] ACTIVE"
       : "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] OFF";
   }
+}
+
 function toggleDeliberationMode() {
   state.deliberationMode = !state.deliberationMode;
   localStorage.setItem("clanker_deliberation", state.deliberationMode);
