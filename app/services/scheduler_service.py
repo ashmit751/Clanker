@@ -83,15 +83,47 @@ def check_reminders():
         db.close()
 
 
+def process_scheduled_posts():
+    """Check database for approved scheduled posts that are due for publishing."""
+    from app.models.scheduled_post import ScheduledPost
+    from app.services.publishing_service import publishing_service
+    db = SessionLocal()
+    try:
+        now = datetime.utcnow()
+        # Posts must be explicitly approved by user
+        due_posts = (
+            db.query(ScheduledPost)
+            .filter(
+                ScheduledPost.status == "approved",
+                ScheduledPost.approved_by_user == True,
+                (ScheduledPost.scheduled_time.is_(None)) | (ScheduledPost.scheduled_time <= now),
+            )
+            .all()
+        )
+        for post in due_posts:
+            logger.info(f"Processing scheduled post #{post.id} ('{post.title}') for {post.channel_name}")
+            res = publishing_service.execute_publish(db, post.id)
+            if res.get("success"):
+                logger.info(f"Successfully published post #{post.id} ({post.platform}): {res.get('platform_post_url')}")
+            else:
+                logger.error(f"Failed to publish post #{post.id}: {res.get('error')}")
+    except Exception as e:
+        logger.error(f"Error processing scheduled posts: {e}")
+    finally:
+        db.close()
+
+
 class SchedulerService:
     def __init__(self):
         self.scheduler = AsyncIOScheduler()
 
     def start(self):
-        # Run check every 15 seconds
+        # Run reminders check every 15 seconds
         self.scheduler.add_job(check_reminders, "interval", seconds=15, id="check_reminders")
+        # Run scheduled post queue every 30 seconds
+        self.scheduler.add_job(process_scheduled_posts, "interval", seconds=30, id="process_scheduled_posts")
         self.scheduler.start()
-        logger.info("Reminder scheduler started (polling every 15s)")
+        logger.info("Scheduler started (reminders every 15s, post queue every 30s)")
 
     def stop(self):
         if self.scheduler.running:
@@ -99,3 +131,4 @@ class SchedulerService:
 
 
 scheduler_service = SchedulerService()
+
