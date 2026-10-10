@@ -60,9 +60,20 @@ async def chat_stream(
         yield ("thinking", "👥 [DUAL-MIND PROTOCOL] Initializing two-agent collaboration (Qwen3:8b Prime & Critic)...\n")
         yield ("thinking", "👥 [AGENT 1 - LEAD ARCHITECT] Formulating primary proposal...\n")
 
+        agent1_messages = list(ollama_messages)
+        agent1_messages.append({
+            "role": "user",
+            "content": (
+                "[System Protocol: You are Agent 1 (Lead Architect) in a dual-mind deliberation. "
+                "Draft your comprehensive proposal or solution directly in clear, detailed text. "
+                "A secondary instance of Qwen3:8b will review and stress-test your proposal in the next turn before consensus is finalized. "
+                "If you need external real-time data, use web_search. Otherwise, provide your full technical draft.]"
+            ),
+        })
+
         agent1_response = ""
         try:
-            async for chunk_type, chunk in ollama_service.chat_stream(model, ollama_messages):
+            async for chunk_type, chunk in ollama_service.chat_stream(model, agent1_messages):
                 if chunk_type == "content":
                     agent1_response += chunk
                 elif chunk_type == "thinking":

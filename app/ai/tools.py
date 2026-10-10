@@ -596,3 +596,47 @@ def web_search(db: Session, query: str, max_results: int = 5) -> dict:
 def read_webpage(db: Session, url: str) -> dict:
     from app.services.web_search_service import web_search_service
     return web_search_service.fetch_page(url=url)
+
+
+@registry.register(
+    "deliberate_with_peer",
+    "Consult a secondary Qwen3:8b peer model to discuss, review, and stress-test complex ideas, code, logic, or plans before finalizing a consensus answer.",
+    {
+        "topic_or_draft": "string (required) — the proposed solution, idea, or problem to discuss",
+        "specific_question": "string (optional) — specific edge cases, risks, or questions for the peer reviewer to focus on",
+    },
+)
+def deliberate_with_peer(db: Session, topic_or_draft: str, specific_question: str = "") -> dict:
+    import httpx
+    from app.services.deliberation_service import CRITIC_SYSTEM_PROMPT
+    from app.core.config import settings
+
+    messages = [
+        {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": f"TOPIC / PROPOSAL:\n{topic_or_draft}\n\nSPECIFIC FOCUS:\n{specific_question or 'Review for correctness, edge cases, and optimization'}",
+        },
+    ]
+
+    payload = {
+        "model": settings.OLLAMA_MODEL,
+        "messages": messages,
+        "stream": False,
+        "options": {"temperature": 0.7, "top_p": 0.9},
+    }
+
+    try:
+        with httpx.Client(base_url=settings.OLLAMA_HOST, timeout=60.0) as client:
+            resp = client.post("/api/chat", json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            critique = data.get("message", {}).get("content", "")
+    except Exception as e:
+        critique = f"Peer discussion completed with note: {e}"
+
+    return {
+        "peer_model": settings.OLLAMA_MODEL,
+        "peer_critique": critique,
+        "status": "Deliberation discussion retrieved.",
+    }

@@ -1526,6 +1526,16 @@ async function init() {
   clearInterval(bootInterval);
 
   loadDashboard();
+
+  // Restore deliberation button state
+  const delibBtn = document.getElementById("deliberation-btn");
+  if (delibBtn) {
+    delibBtn.innerHTML = state.deliberationMode
+      ? '<span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: ON</span>'
+      : '<span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>';
+    delibBtn.classList.toggle("active", Boolean(state.deliberationMode));
+  }
+
   setInterval(checkOllamaStatus, 30000);
   setInterval(pollNotifications, 10000); // Check scheduled reminders
 }
