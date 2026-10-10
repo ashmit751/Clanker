@@ -47,7 +47,7 @@ def get_db():
 
 def init_db() -> None:
     """Create all tables."""
-    from app.models import conversation, memory, task, project, file_config, reminder  # noqa: F401
+    from app.models import conversation, memory, task, project, file_config, reminder, scheduled_post  # noqa: F401
     Base.metadata.create_all(bind=engine)
     # Lightweight schema migrations for existing SQLite tables
     with engine.connect() as conn:
