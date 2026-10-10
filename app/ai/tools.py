@@ -640,3 +640,260 @@ def deliberate_with_peer(db: Session, topic_or_draft: str, specific_question: st
         "peer_critique": critique,
         "status": "Deliberation discussion retrieved.",
     }
+
+
+# ─── Creator Automation & Social Media Content Tools ─────────────────────────
+
+@registry.register(
+    "list_content_channels",
+    "List all creator content channels configured for this workstation (No Conclusions Today, Unstable Conclusions, Ashmit Exists), including their purpose, tone, target platforms, and media directories.",
+    {},
+)
+def list_content_channels(db: Session) -> dict:
+    from app.services.content_library_service import content_library_service
+    channels = content_library_service.list_channels()
+    return {
+        "channels": [
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "purpose": c["purpose"],
+                "tone": c["tone"],
+                "default_platforms": c.get("default_platforms", []),
+                "allowed_directories": list(c.get("paths", {}).values()),
+                "default_hashtags": c.get("default_hashtags", []),
+            }
+            for c in channels
+        ],
+        "count": len(channels),
+    }
+
+
+@registry.register(
+    "find_latest_channel_content",
+    "Locate the most recently rendered or modified video reel/asset for a specific creator channel (e.g. 'Ashmit Exists', 'No Conclusions Today', 'Unstable Conclusions') by inspecting authorized local directories (E:\\output, E:\\obs).",
+    {
+        "channel": "string (required) — channel name or query (e.g. 'Ashmit Exists', 'Unstable Conclusions', 'No Conclusions Today')",
+        "asset_type": "string (optional, default: 'finished_reels') — 'finished_reels' or 'obs_footage'",
+    },
+)
+def find_latest_channel_content(db: Session, channel: str, asset_type: str = "finished_reels") -> dict:
+    from app.services.content_library_service import content_library_service
+    channel_obj = content_library_service.resolve_channel(channel)
+    if not channel_obj:
+        available = [c["name"] for c in content_library_service.list_channels()]
+        return {"error": f"Unknown channel '{channel}'. Available channels: {', '.join(available)}"}
+    return content_library_service.find_latest_asset(channel_obj["id"], asset_type=asset_type)
+
+
+@registry.register(
+    "draft_channel_post",
+    "Prepare a channel-tailored social post draft (hook title, engaging caption, channel-specific hashtags, and preview card) for YouTube Shorts or Instagram Reels. NEVER publishes automatically; generates a draft pending user review.",
+    {
+        "channel": "string (required) — target channel name ('Ashmit Exists', 'No Conclusions Today', or 'Unstable Conclusions')",
+        "platform": "string (optional, default: 'both') — 'youtube_shorts', 'instagram_reels', or 'both'",
+        "topic": "string (optional) — specific topic, hook, or context notes for the reel",
+        "file_path": "string (optional) — absolute path to the video file. If omitted, automatically locates the latest finished reel.",
+    },
+)
+def draft_channel_post(db: Session, channel: str, platform: str = "both", topic: str = "", file_path: str = "") -> dict:
+    import os
+    from app.services.content_draft_service import content_draft_service
+    from app.services.publishing_service import compute_file_hash
+    from app.models.scheduled_post import ScheduledPost
+
+    result = content_draft_service.generate_post_draft(
+        channel_query=channel,
+        platform=platform,
+        topic_or_context=topic,
+        file_path=file_path,
+    )
+    if not result.get("success"):
+        return result
+
+    media_path = result.get("file", {}).get("path", "")
+    media_hash = ""
+    if media_path and os.path.exists(media_path):
+        try:
+            media_hash = compute_file_hash(media_path)
+        except Exception as e:
+            logger.warning(f"Failed to compute media hash: {e}")
+
+    # Check for duplicate post
+    duplicate_warning = None
+    if media_hash:
+        existing = (
+            db.query(ScheduledPost)
+            .filter(
+                ScheduledPost.media_hash == media_hash,
+                ScheduledPost.platform == result.get("platform", "both"),
+                ScheduledPost.status.in_(["scheduled", "completed", "running"])
+            )
+            .first()
+        )
+        if existing:
+            duplicate_warning = f"Notice: This media file was already scheduled/published on {existing.executed_at or existing.created_at} (ID: #{existing.id})."
+
+    post_record = ScheduledPost(
+        draft_id=result["draft_id"],
+        channel_id=result["channel"]["id"],
+        channel_name=result["channel"]["name"],
+        platform=result["platform"],
+        media_path=media_path,
+        media_filename=result.get("file", {}).get("name", ""),
+        media_size_bytes=result.get("file", {}).get("size_bytes", 0),
+        media_hash=media_hash,
+        title=result["draft"]["title"],
+        caption=result["draft"]["caption"],
+        hashtags=result["draft"]["hashtags"],
+        description=result["draft"].get("notes", ""),
+        status="draft",
+        approved_by_user=False,
+    )
+    db.add(post_record)
+    db.commit()
+    db.refresh(post_record)
+
+    return {
+        "status": "DRAFT_PENDING_APPROVAL",
+        "draft_id": result["draft_id"],
+        "post_id": post_record.id,
+        "channel": result["channel"]["name"],
+        "platform": result["platform"],
+        "file_path": media_path,
+        "title": result["draft"]["title"],
+        "caption": result["draft"]["caption"],
+        "hashtags": result["draft"]["hashtags"],
+        "preview_markdown": result["preview_markdown"],
+        "duplicate_warning": duplicate_warning,
+        "instruction": "Present the preview markdown to the user and ask for explicit approval before publishing or scheduling.",
+    }
+
+
+@registry.register(
+    "approve_and_schedule_post",
+    "Approve a previously drafted post and either publish it immediately or schedule it for a future timestamp. REQUIRES prior user confirmation.",
+    {
+        "draft_id": "string (required) — draft ID (e.g. 'draft_ashmit_exists_1728559000') or database post ID",
+        "scheduled_time": "string (optional) — scheduled publication datetime in ISO format 'YYYY-MM-DD HH:MM:SS' (Asia/Kolkata reference). Leave empty if publish_now is true.",
+        "publish_now": "boolean (optional, default: false) — publish immediately upon approval",
+    },
+)
+def approve_and_schedule_post(db: Session, draft_id: str, scheduled_time: str = "", publish_now: bool = False) -> dict:
+    from datetime import datetime
+    from app.models.scheduled_post import ScheduledPost
+    from app.services.publishing_service import publishing_service
+
+    post = None
+    if str(draft_id).isdigit():
+        post = db.query(ScheduledPost).filter(ScheduledPost.id == int(draft_id)).first()
+    if not post:
+        post = db.query(ScheduledPost).filter(ScheduledPost.draft_id == str(draft_id)).first()
+
+    if not post:
+        return {"error": f"No post found for draft ID '{draft_id}'. Please check list_scheduled_posts."}
+
+    post.approved_by_user = True
+    post.approved_at = datetime.utcnow()
+
+    sched_dt = None
+    if scheduled_time:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+            try:
+                sched_dt = datetime.strptime(scheduled_time.strip(), fmt)
+                break
+            except ValueError:
+                pass
+        if not sched_dt:
+            return {"error": f"Invalid scheduled_time format '{scheduled_time}'. Expected 'YYYY-MM-DD HH:MM:SS'."}
+
+    if publish_now or not sched_dt:
+        post.status = "approved"
+        db.commit()
+        res = publishing_service.execute_publish(db, post.id)
+        return {
+            "status": "published" if res.get("success") else "failed",
+            "post_id": post.id,
+            "draft_id": post.draft_id,
+            "channel": post.channel_name,
+            "platform": post.platform,
+            "result": res,
+        }
+    else:
+        post.scheduled_time = sched_dt
+        post.status = "approved"
+        db.commit()
+        return {
+            "status": "scheduled",
+            "post_id": post.id,
+            "draft_id": post.draft_id,
+            "channel": post.channel_name,
+            "platform": post.platform,
+            "scheduled_time": sched_dt.isoformat(),
+            "message": f"Post approved and scheduled for {scheduled_time} (Asia/Kolkata). Will be published automatically by the queue worker.",
+        }
+
+
+@registry.register(
+    "list_scheduled_posts",
+    "List social media drafts, scheduled queue items, and publication history across all channels.",
+    {
+        "status": "string (optional, default: 'all') — filter by 'all', 'draft', 'approved', 'completed', 'failed', 'cancelled'",
+    },
+)
+def list_scheduled_posts(db: Session, status: str = "all") -> dict:
+    from app.models.scheduled_post import ScheduledPost
+
+    query = db.query(ScheduledPost)
+    if status != "all":
+        query = query.filter(ScheduledPost.status == status.lower().strip())
+    posts = query.order_by(ScheduledPost.id.desc()).limit(20).all()
+
+    items = []
+    for p in posts:
+        items.append({
+            "id": p.id,
+            "draft_id": p.draft_id,
+            "channel": p.channel_name,
+            "platform": p.platform,
+            "title": p.title,
+            "status": p.status,
+            "approved_by_user": p.approved_by_user,
+            "scheduled_time": p.scheduled_time.isoformat() if p.scheduled_time else None,
+            "executed_at": p.executed_at.isoformat() if p.executed_at else None,
+            "platform_post_url": p.platform_post_url,
+            "error_message": p.error_message,
+        })
+    return {"posts": items, "count": len(items)}
+
+
+@registry.register(
+    "cancel_scheduled_post",
+    "Cancel a drafted or scheduled social post before publication.",
+    {
+        "draft_id": "string (required) — draft ID or numeric database post ID to cancel",
+    },
+)
+def cancel_scheduled_post(db: Session, draft_id: str) -> dict:
+    from app.models.scheduled_post import ScheduledPost
+
+    post = None
+    if str(draft_id).isdigit():
+        post = db.query(ScheduledPost).filter(ScheduledPost.id == int(draft_id)).first()
+    if not post:
+        post = db.query(ScheduledPost).filter(ScheduledPost.draft_id == str(draft_id)).first()
+
+    if not post:
+        return {"error": f"No post found for draft ID '{draft_id}'."}
+
+    if post.status == "completed":
+        return {"error": "Cannot cancel: Post has already been published."}
+
+    post.status = "cancelled"
+    db.commit()
+    return {
+        "status": "cancelled",
+        "draft_id": post.draft_id,
+        "message": f"Successfully cancelled post #{post.id} ('{post.title}').",
+    }
+

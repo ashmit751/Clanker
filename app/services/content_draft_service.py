@@ -34,7 +34,7 @@ PLATFORM_CONSTRAINTS = {
 
 
 class ContentDraftService:
-    async def generate_post_draft(
+    def generate_post_draft(
         self,
         channel_query: str,
         platform: str = "both",
@@ -104,7 +104,19 @@ class ContentDraftService:
 
         logger.info(f"Generating post draft for {channel['name']} on {platform_clean} via {model}")
         try:
-            raw_response = await ollama_service.chat_complete(model, messages)
+            import httpx
+            with httpx.Client(base_url=settings.OLLAMA_HOST, timeout=60.0) as client:
+                resp = client.post(
+                    "/api/chat",
+                    json={
+                        "model": model,
+                        "messages": messages,
+                        "stream": False,
+                        "options": {"temperature": 0.7, "top_p": 0.9},
+                    },
+                )
+                resp.raise_for_status()
+                raw_response = resp.json().get("message", {}).get("content", "")
         except Exception as e:
             logger.error(f"Failed to generate draft: {e}")
             return {"success": False, "error": f"AI generation failed: {str(e)}"}
