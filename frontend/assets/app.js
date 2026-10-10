@@ -783,7 +783,7 @@ async function saveAndResendMessage(messageId) {
   toast("Updating prompt & regenerating...", "info");
   await executeChatStream(
     `/api/chat/conversations/${state.currentConversationId}/edit-and-send`,
-    { message_id: numericId, message: newText, model }
+    { message_id: numericId, message: newText, model, deliberate: Boolean(state.deliberationMode) }
   );
 }
 
