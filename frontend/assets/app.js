@@ -139,7 +139,10 @@ function showPage(name) {
   if (name === "memory")    loadMemories();
   if (name === "settings")  loadSettings();
   if (name === "chat")      scrollToBottom(true);
-  if (name === "ide")       initIde();
+  if (name === "ide") {
+    initIde();
+    setTimeout(() => { if (ideState.monacoEditor) ideState.monacoEditor.layout(); }, 120);
+  }
 }
 
 // ─── Ollama Status ─────────────────────────────────────────────────────────
@@ -1544,8 +1547,13 @@ async function init() {
     const sb = document.getElementById("sidebar");
     if (sb) sb.classList.add("rail-mode");
     const btn = document.getElementById("sidebar-rail-btn");
-    if (btn) btn.textContent = "▶";
+    if (btn) {
+      btn.textContent = "▶";
+      btn.title = "Expand Navigation Column";
+    }
   }
+
+  setupAllResizers();
 
   setInterval(checkOllamaStatus, 30000);
   setInterval(pollNotifications, 10000); // Check scheduled reminders
@@ -2038,6 +2046,9 @@ function setupIdeShortcuts() {
       saveActiveFile();
     }
   });
+  window.addEventListener("resize", () => {
+    if (ideState.monacoEditor) ideState.monacoEditor.layout();
+  });
 }
 
 function setupMonaco() {
@@ -2466,19 +2477,26 @@ function toggleIdePanel(panelName) {
   const ast = document.getElementById("ide-assistant-panel");
   const drw = document.getElementById("ide-bottom-drawer");
 
+  const resExp = document.getElementById("resizer-explorer");
+  const resAst = document.getElementById("resizer-assistant");
+  const resDrw = document.getElementById("resizer-drawer");
+
   const btnExp = document.getElementById("toggle-explorer-btn");
   const btnAst = document.getElementById("toggle-assistant-btn");
   const btnTrm = document.getElementById("toggle-terminal-btn");
 
   if (panelName === "explorer") {
-    exp.classList.toggle("collapsed");
-    btnExp.classList.toggle("active", !exp.classList.contains("collapsed"));
+    const isCollapsed = exp.classList.toggle("collapsed");
+    btnExp.classList.toggle("active", !isCollapsed);
+    if (resExp) resExp.style.display = isCollapsed ? "none" : "";
   } else if (panelName === "assistant") {
-    ast.classList.toggle("collapsed");
-    btnAst.classList.toggle("active", !ast.classList.contains("collapsed"));
+    const isCollapsed = ast.classList.toggle("collapsed");
+    btnAst.classList.toggle("active", !isCollapsed);
+    if (resAst) resAst.style.display = isCollapsed ? "none" : "";
   } else if (panelName === "terminal") {
-    drw.classList.toggle("collapsed");
-    btnTrm.classList.toggle("active", !drw.classList.contains("collapsed"));
+    const isCollapsed = drw.classList.toggle("collapsed");
+    btnTrm.classList.toggle("active", !isCollapsed);
+    if (resDrw) resDrw.style.display = isCollapsed ? "none" : "";
   }
 
   if (ideState.monacoEditor) {
@@ -2738,6 +2756,187 @@ function openNewWorkspacePrompt() {
   const path = prompt("Enter local project folder path to open in IDE:", ideState.activeWorkspace || "");
   if (!path) return;
   switchWorkspace(path, true);
+}
+
+// ─── Sidebar Rail & Draggable Resizers ──────────────────────────────────────
+
+function toggleSidebarRail() {
+  const sb = document.getElementById("sidebar");
+  if (!sb) return;
+  const isRail = sb.classList.toggle("rail-mode");
+  const btn = document.getElementById("sidebar-rail-btn");
+  if (btn) {
+    btn.textContent = isRail ? "▶" : "◀";
+    btn.title = isRail ? "Expand Navigation Column" : "Minimize to Icon Rail";
+  }
+  localStorage.setItem("clanker_sidebar_rail", isRail ? "true" : "false");
+  if (ideState.monacoEditor) {
+    setTimeout(() => ideState.monacoEditor.layout(), 250);
+  }
+}
+
+function setupAllResizers() {
+  // Restore persisted dimensions
+  const savedSidebarW = localStorage.getItem("clanker_sidebar_w");
+  if (savedSidebarW && localStorage.getItem("clanker_sidebar_rail") !== "true") {
+    const sb = document.getElementById("sidebar");
+    if (sb) {
+      sb.style.width = `${savedSidebarW}px`;
+      sb.style.minWidth = `${savedSidebarW}px`;
+    }
+  }
+
+  const savedExplorerW = localStorage.getItem("clanker_ide_explorer_w");
+  if (savedExplorerW) {
+    const exp = document.getElementById("ide-explorer-panel");
+    if (exp) {
+      exp.style.width = `${savedExplorerW}px`;
+      exp.style.minWidth = `${savedExplorerW}px`;
+    }
+  }
+
+  const savedAssistantW = localStorage.getItem("clanker_ide_assistant_w");
+  if (savedAssistantW) {
+    const ast = document.getElementById("ide-assistant-panel");
+    if (ast) {
+      ast.style.width = `${savedAssistantW}px`;
+      ast.style.minWidth = `${savedAssistantW}px`;
+    }
+  }
+
+  const savedDrawerH = localStorage.getItem("clanker_ide_drawer_h");
+  if (savedDrawerH) {
+    const drw = document.getElementById("ide-bottom-drawer");
+    if (drw) {
+      drw.style.height = `${savedDrawerH}px`;
+    }
+  }
+
+  let activeResizer = null;
+  let startX = 0, startY = 0;
+  let startDim = 0;
+
+  function onMouseDown(e, type) {
+    e.preventDefault();
+    activeResizer = type;
+    document.body.classList.add(type === "drawer" ? "resizing-y" : "resizing-x");
+
+    if (type === "sidebar") {
+      const sb = document.getElementById("sidebar");
+      sb?.classList.add("resizing");
+      document.getElementById("resizer-sidebar")?.classList.add("is-dragging");
+      startX = e.clientX;
+      startDim = sb ? sb.getBoundingClientRect().width : 260;
+    } else if (type === "explorer") {
+      const exp = document.getElementById("ide-explorer-panel");
+      exp?.classList.add("resizing");
+      document.getElementById("resizer-explorer")?.classList.add("is-dragging");
+      startX = e.clientX;
+      startDim = exp ? exp.getBoundingClientRect().width : 260;
+    } else if (type === "assistant") {
+      const ast = document.getElementById("ide-assistant-panel");
+      ast?.classList.add("resizing");
+      document.getElementById("resizer-assistant")?.classList.add("is-dragging");
+      startX = e.clientX;
+      startDim = ast ? ast.getBoundingClientRect().width : 360;
+    } else if (type === "drawer") {
+      const drw = document.getElementById("ide-bottom-drawer");
+      drw?.classList.add("resizing");
+      document.getElementById("resizer-drawer")?.classList.add("is-dragging");
+      startY = e.clientY;
+      startDim = drw ? drw.getBoundingClientRect().height : 180;
+    }
+  }
+
+  function onMouseMove(e) {
+    if (!activeResizer) return;
+
+    if (activeResizer === "sidebar") {
+      const sb = document.getElementById("sidebar");
+      if (!sb) return;
+      const delta = e.clientX - startX;
+      let newW = Math.round(startDim + delta);
+
+      if (newW < 95) {
+        if (!sb.classList.contains("rail-mode")) {
+          sb.classList.add("rail-mode");
+          const btn = document.getElementById("sidebar-rail-btn");
+          if (btn) {
+            btn.textContent = "▶";
+            btn.title = "Expand Navigation Column";
+          }
+          localStorage.setItem("clanker_sidebar_rail", "true");
+        }
+      } else {
+        if (sb.classList.contains("rail-mode")) {
+          sb.classList.remove("rail-mode");
+          const btn = document.getElementById("sidebar-rail-btn");
+          if (btn) {
+            btn.textContent = "◀";
+            btn.title = "Minimize to Icon Rail";
+          }
+          localStorage.setItem("clanker_sidebar_rail", "false");
+        }
+        newW = Math.max(140, Math.min(550, newW));
+        sb.style.width = `${newW}px`;
+        sb.style.minWidth = `${newW}px`;
+        localStorage.setItem("clanker_sidebar_w", newW);
+      }
+      if (ideState.monacoEditor) ideState.monacoEditor.layout();
+    } else if (activeResizer === "explorer") {
+      const exp = document.getElementById("ide-explorer-panel");
+      if (!exp) return;
+      const delta = e.clientX - startX;
+      const newW = Math.max(120, Math.min(750, Math.round(startDim + delta)));
+      exp.style.width = `${newW}px`;
+      exp.style.minWidth = `${newW}px`;
+      localStorage.setItem("clanker_ide_explorer_w", newW);
+      if (ideState.monacoEditor) ideState.monacoEditor.layout();
+    } else if (activeResizer === "assistant") {
+      const ast = document.getElementById("ide-assistant-panel");
+      if (!ast) return;
+      // Assistant is on the right, dragging left increases width
+      const delta = startX - e.clientX;
+      const newW = Math.max(200, Math.min(850, Math.round(startDim + delta)));
+      ast.style.width = `${newW}px`;
+      ast.style.minWidth = `${newW}px`;
+      localStorage.setItem("clanker_ide_assistant_w", newW);
+      if (ideState.monacoEditor) ideState.monacoEditor.layout();
+    } else if (activeResizer === "drawer") {
+      const drw = document.getElementById("ide-bottom-drawer");
+      if (!drw) return;
+      // Drawer is on the bottom, dragging UP increases height
+      const delta = startY - e.clientY;
+      const maxH = Math.round(window.innerHeight * 0.85);
+      const newH = Math.max(48, Math.min(maxH, Math.round(startDim + delta)));
+      drw.style.height = `${newH}px`;
+      localStorage.setItem("clanker_ide_drawer_h", newH);
+      if (ideState.monacoEditor) ideState.monacoEditor.layout();
+    }
+  }
+
+  function onMouseUp() {
+    if (!activeResizer) return;
+    document.body.classList.remove("resizing-x", "resizing-y");
+    document.querySelectorAll(".ide-resizer").forEach(el => el.classList.remove("is-dragging"));
+    document.getElementById("sidebar")?.classList.remove("resizing");
+    document.getElementById("ide-explorer-panel")?.classList.remove("resizing");
+    document.getElementById("ide-assistant-panel")?.classList.remove("resizing");
+    document.getElementById("ide-bottom-drawer")?.classList.remove("resizing");
+
+    activeResizer = null;
+    if (ideState.monacoEditor) {
+      setTimeout(() => ideState.monacoEditor.layout(), 50);
+    }
+  }
+
+  document.getElementById("resizer-sidebar")?.addEventListener("mousedown", (e) => onMouseDown(e, "sidebar"));
+  document.getElementById("resizer-explorer")?.addEventListener("mousedown", (e) => onMouseDown(e, "explorer"));
+  document.getElementById("resizer-assistant")?.addEventListener("mousedown", (e) => onMouseDown(e, "assistant"));
+  document.getElementById("resizer-drawer")?.addEventListener("mousedown", (e) => onMouseDown(e, "drawer"));
+
+  window.addEventListener("mousemove", onMouseMove);
+  window.addEventListener("mouseup", onMouseUp);
 }
 
 init();
