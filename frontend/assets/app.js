@@ -1539,6 +1539,14 @@ async function init() {
     delibBtn.classList.toggle("active", Boolean(state.deliberationMode));
   }
 
+  // Restore sidebar rail mode
+  if (localStorage.getItem("clanker_sidebar_rail") === "true") {
+    const sb = document.getElementById("sidebar");
+    if (sb) sb.classList.add("rail-mode");
+    const btn = document.getElementById("sidebar-rail-btn");
+    if (btn) btn.textContent = "▶";
+  }
+
   setInterval(checkOllamaStatus, 30000);
   setInterval(pollNotifications, 10000); // Check scheduled reminders
 }

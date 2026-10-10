@@ -32,6 +32,7 @@
             <div class="logo-name">CLANKER</div>
             <div class="logo-sub">ADVANCED AI INTERFACE</div>
           </div>
+          <button class="sidebar-rail-btn" id="sidebar-rail-btn" onclick="toggleSidebarRail()" title="Minimize to icon rail">◀</button>
         </div>
         <div class="status-line">
           <div class="pulse-dot" id="sidebar-pulse"></div>
@@ -42,23 +43,23 @@
       <!-- Navigation -->
       <nav class="sidebar-nav">
         <div class="nav-section-label">:: NAVIGATION</div>
-        <button class="nav-item active" id="nav-dashboard" onclick="showPage('dashboard')">
-          <span class="nav-icon">◈</span> Dashboard
+        <button class="nav-item active" id="nav-dashboard" onclick="showPage('dashboard')" title="Dashboard">
+          <span class="nav-icon">◈</span> <span class="nav-text">Dashboard</span>
         </button>
-        <button class="nav-item" id="nav-chat" onclick="showPage('chat')">
-          <span class="nav-icon">◉</span> Comms Interface
+        <button class="nav-item" id="nav-chat" onclick="showPage('chat')" title="Comms Interface">
+          <span class="nav-icon">◉</span> <span class="nav-text">Comms Interface</span>
         </button>
-        <button class="nav-item" id="nav-ide" onclick="showPage('ide')">
-          <span class="nav-icon">⌨</span> IDE [DEV CORE]
+        <button class="nav-item" id="nav-ide" onclick="showPage('ide')" title="IDE [DEV CORE]">
+          <span class="nav-icon">⌨</span> <span class="nav-text">IDE [DEV CORE]</span>
         </button>
-        <button class="nav-item" id="nav-tasks" onclick="showPage('tasks')">
-          <span class="nav-icon">◫</span> Task Registry
+        <button class="nav-item" id="nav-tasks" onclick="showPage('tasks')" title="Task Registry">
+          <span class="nav-icon">◫</span> <span class="nav-text">Task Registry</span>
         </button>
-        <button class="nav-item" id="nav-memory" onclick="showPage('memory')">
-          <span class="nav-icon">◬</span> Memory Bank
+        <button class="nav-item" id="nav-memory" onclick="showPage('memory')" title="Memory Bank">
+          <span class="nav-icon">◬</span> <span class="nav-text">Memory Bank</span>
         </button>
-        <button class="nav-item" id="nav-settings" onclick="showPage('settings')">
-          <span class="nav-icon">◧</span> System Config
+        <button class="nav-item" id="nav-settings" onclick="showPage('settings')" title="System Config">
+          <span class="nav-icon">◧</span> <span class="nav-text">System Config</span>
         </button>
       </nav>
 
@@ -311,7 +312,10 @@
             <aside class="ide-panel ide-explorer-panel" id="ide-explorer-panel">
               <div class="ide-panel-header">
                 <span class="ide-panel-title">◈ PROJECT EXPLORER</span>
-                <span class="ide-item-count" id="ide-files-count">0 items</span>
+                <div class="ide-panel-header-actions">
+                  <span class="ide-item-count" id="ide-files-count">0 items</span>
+                  <button class="ide-mini-icon-btn" onclick="toggleIdePanel('explorer')" title="Minimize Project Explorer">◀</button>
+                </div>
               </div>
               <div class="ide-explorer-search">
                 <input type="text" class="ide-search-input" id="ide-tree-search" placeholder="Filter files (e.g. .py, app)..." oninput="filterFileTree(this.value)" />
@@ -320,6 +324,9 @@
                 <div class="empty-state">SELECT A WORKSPACE TO BEGIN</div>
               </div>
             </aside>
+
+            <!-- RESIZER: Explorer <-> Editor -->
+            <div class="ide-resizer ide-resizer-x" id="resizer-explorer" title="Drag to resize Project Explorer"></div>
 
             <!-- CENTER PANEL: Code Editor Area -->
             <section class="ide-editor-panel" id="ide-editor-panel">
@@ -350,14 +357,20 @@
               </div>
             </section>
 
+            <!-- RESIZER: Editor <-> Assistant -->
+            <div class="ide-resizer ide-resizer-x" id="resizer-assistant" title="Drag to resize AI Assistant"></div>
+
             <!-- RIGHT PANEL: Clanker Coding Assistant -->
             <aside class="ide-panel ide-assistant-panel" id="ide-assistant-panel">
               <div class="ide-panel-header">
                 <div class="ide-assistant-title-row">
                   <span class="ide-panel-title">⚡ CLANKER // DEV AGENT</span>
-                  <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model">
-                    <option value="">LOADING MODELS...</option>
-                  </select>
+                  <div class="ide-assistant-header-right">
+                    <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model">
+                      <option value="">LOADING MODELS...</option>
+                    </select>
+                    <button class="ide-mini-icon-btn" onclick="toggleIdePanel('assistant')" title="Minimize AI Assistant">▶</button>
+                  </div>
                 </div>
               </div>
 
@@ -400,6 +413,9 @@
             </aside>
 
           </div><!-- /ide-workspace-body -->
+
+          <!-- RESIZER: Workspace Body <-> Bottom Drawer -->
+          <div class="ide-resizer ide-resizer-y" id="resizer-drawer" title="Drag to resize Terminal Drawer"></div>
 
           <!-- BOTTOM PANEL: Terminal / Output Console Drawer -->
           <div class="ide-bottom-drawer" id="ide-bottom-drawer">
