@@ -1718,6 +1718,17 @@ function toggleVoiceAutoSend() {
       ? "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] ACTIVE"
       : "[ SPACEBAR ] HOLD TO TALK · [ ENTER ] TRANSMIT · [ ⚡ AUTO-SEND ] OFF";
   }
+function toggleDeliberationMode() {
+  state.deliberationMode = !state.deliberationMode;
+  localStorage.setItem("clanker_deliberation", state.deliberationMode);
+  const btn = document.getElementById("deliberation-btn");
+  if (btn) {
+    btn.innerHTML = state.deliberationMode
+      ? '<span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: ON</span>'
+      : '<span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>';
+    btn.classList.toggle("active", state.deliberationMode);
+  }
+  toast(`Dual-Mind Deliberation: ${state.deliberationMode ? "ACTIVE (Two Qwen Agents Review & Finalize)" : "STANDARD (Single Agent)"}`);
 }
 
 // ─── Audio Output (TTS) ────────────────────────────────────────────────────
