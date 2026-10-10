@@ -22,17 +22,11 @@ async def chat_stream(
     user_message: str,
     model: str | None = None,
     save_user_message: bool = True,
-) -> AsyncIterator[str]:
+    deliberate: bool = False,
+) -> AsyncIterator[tuple[str, str]]:
     """
     Full chat pipeline with streaming.
-    1. Save user message (if not already saved, e.g. on retry/edit)
-    2. Build context
-    3. Stream from Ollama
-    4. Detect and execute tool calls mid-stream
-    5. If tools were called, stream follow-up response
-    6. Save assistant response
-    7. Auto-title the conversation if needed
-    8. Yield text chunks to caller
+    Supports single-turn direct response, tool execution, and dual-LLM deliberation.
     """
     model = model or settings.OLLAMA_MODEL
 
@@ -49,6 +43,113 @@ async def chat_stream(
 
     # Build full message list with context
     ollama_messages = build_messages(db, history, user_message)
+
+    # ── Check for Dual-Mind Deliberation Intent ────────────────────────────────
+    deliberation_triggers = (
+        "both llms", "both the llms", "both models", "second model", "second llm",
+        "peer review", "dual mind", "dual model", "deliberate",
+        "two models", "two llms", "discuss with your model", "discuss with each other",
+        "council of models", "cross check each other", "discuss some work",
+        "discuss this work", "finalized by both", "both of the llms",
+    )
+    is_deliberation = bool(deliberate) or any(t in user_message.lower() for t in deliberation_triggers)
+
+    if is_deliberation:
+        from app.services.deliberation_service import CRITIC_SYSTEM_PROMPT, CONSENSUS_SYSTEM_PROMPT
+
+        yield ("thinking", "👥 [DUAL-MIND PROTOCOL] Initializing two-agent collaboration (Qwen3:8b Prime & Critic)...\n")
+        yield ("thinking", "👥 [AGENT 1 - LEAD ARCHITECT] Formulating primary proposal...\n")
+
+        agent1_response = ""
+        try:
+            async for chunk_type, chunk in ollama_service.chat_stream(model, ollama_messages):
+                if chunk_type == "content":
+                    agent1_response += chunk
+                elif chunk_type == "thinking":
+                    yield ("thinking", chunk)
+        except OllamaError as e:
+            error_msg = f"⚠️ Primary agent error: {e}"
+            conversation_service.add_message(db, conversation_id, "assistant", error_msg)
+            yield ("content", f"\n\n{error_msg}")
+            return
+
+        # Check if Agent 1 requested tools (e.g. web_search)
+        tool_calls = extract_tool_calls(agent1_response)
+        tool_results_text = ""
+        if tool_calls:
+            tool_results = []
+            for call in tool_calls:
+                t_name = call.get("tool", "")
+                t_args = call.get("args", {})
+                if t_name == "web_search":
+                    yield ("thinking", f"Searching the web for: \"{t_args.get('query')}\"...\n")
+                elif t_name == "read_webpage":
+                    yield ("thinking", f"Reading webpage: {t_args.get('url', '')[:60]}...\n")
+                else:
+                    yield ("thinking", f"Executing tool: {t_name}...\n")
+                res = registry.execute(t_name, t_args, db)
+                tool_results.append({"tool": t_name, "result": res})
+            tool_results_text = json.dumps(tool_results, indent=2)
+
+        # Agent 2: Peer Reviewer Critic
+        yield ("thinking", "\n👥 [AGENT 2 - SENIOR CRITIC] Rigorously stress-testing proposal & checking edge cases...\n")
+        clean_proposal = strip_tool_calls(agent1_response).strip() or "Standard proposal"
+        critic_messages = [
+            {"role": "system", "content": CRITIC_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"USER REQUEST:\n{user_message}\n\n"
+                    f"PRIMARY AGENT PROPOSAL:\n{clean_proposal}\n\n"
+                    f"{'RETRIEVED DATA:' + tool_results_text if tool_results_text else ''}\n\n"
+                    "Perform your critical evaluation, challenge weak assumptions, identify bugs/edge cases, and suggest concrete refinements."
+                ),
+            },
+        ]
+        try:
+            peer_critique = await ollama_service.chat_complete(model, critic_messages)
+        except Exception as e:
+            logger.warning(f"Peer critic failed: {e}")
+            peer_critique = "Proposal is functionally sound. Ensure clean edge case handling."
+
+        # Consensus Synthesizer
+        yield ("thinking", "\n👥 [CONSENSUS SYNTHESIZER] Converging findings into finalized response agreed upon by both models...\n")
+        consensus_messages = [
+            {"role": "system", "content": CONSENSUS_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"ORIGINAL USER INQUIRY:\n{user_message}\n\n"
+                    f"PRIMARY AGENT PROPOSAL:\n{clean_proposal}\n\n"
+                    f"PEER REVIEWER CRITIQUE & IMPROVEMENTS:\n{peer_critique}\n\n"
+                    f"{'RETRIEVED DATA:' + tool_results_text if tool_results_text else ''}\n\n"
+                    "Deliver the finalized response agreed upon by both LLMs."
+                ),
+            },
+        ]
+
+        final_response = ""
+        try:
+            async for c_type, c_chunk in ollama_service.chat_stream(model, consensus_messages):
+                if c_type == "content":
+                    final_response += c_chunk
+                yield (c_type, c_chunk)
+        except Exception as e:
+            logger.error(f"Consensus stream failed: {e}")
+            fallback = f"{clean_proposal}\n\n*(Peer critique: {peer_critique[:200]}...)*"
+            yield ("content", fallback)
+            final_response = fallback
+
+        clean_final = strip_tool_calls(final_response).strip() or "Deliberation complete."
+        conversation_service.add_message(db, conversation_id, "assistant", clean_final)
+
+        all_messages = conversation_service.get_messages(db, conversation_id)
+        msg_count = len(all_messages)
+        should_title = (msg_count == 2) or (msg_count > 2 and msg_count % 6 == 0)
+        if should_title:
+            import asyncio
+            asyncio.create_task(_auto_title(conversation_id, all_messages, model))
+        return
 
     full_response = ""
     is_tool_mode = False

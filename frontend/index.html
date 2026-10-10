@@ -234,6 +234,9 @@
                 <button class="control-chip-btn active" id="auto-send-btn" title="Voice Pipeline: Automatically submit spoken prompt" onclick="toggleVoiceAutoSend()">
                   <span class="chip-icon">⚡</span><span class="chip-label">AUTO-SEND: ON</span>
                 </button>
+                <button class="control-chip-btn" id="deliberation-btn" title="Toggle Dual-LLM Deliberation (Two Qwen instances discuss & stress-test work to finalize response)" onclick="toggleDeliberationMode()">
+                  <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
+                </button>
               </div>
               <div class="chat-controls-right">
                 <span class="voice-status-pill" id="voice-status-pill">ONLINE</span>

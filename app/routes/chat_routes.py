@@ -33,16 +33,19 @@ class PinConversationRequest(BaseModel):
 class SendMessageRequest(BaseModel):
     message: str
     model: Optional[str] = None
+    deliberate: Optional[bool] = False
 
 
 class RegenerateRequest(BaseModel):
     model: Optional[str] = None
+    deliberate: Optional[bool] = False
 
 
 class EditAndSendRequest(BaseModel):
     message_id: int
     message: str
     model: Optional[str] = None
+    deliberate: Optional[bool] = False
 
 
 @router.get("/conversations")
@@ -154,7 +157,7 @@ async def send_message(
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
         try:
-            async for chunk_type, text in chat_stream(stream_db, conversation_id, req.message, req.model):
+            async for chunk_type, text in chat_stream(stream_db, conversation_id, req.message, req.model, deliberate=bool(req.deliberate)):
                 payload = json.dumps({"type": chunk_type, "text": text})
                 yield f"data: {payload}\n\n"
             yield "data: [DONE]\n\n"
@@ -202,6 +205,7 @@ async def regenerate_last_message(
 
     last_user_message = user_msgs[-1]
     model_name = req.model if req else None
+    deliberate_flag = bool(req.deliberate) if req else False
 
     async def event_generator():
         import json
@@ -209,7 +213,7 @@ async def regenerate_last_message(
         stream_db = SessionLocal()
         try:
             async for chunk_type, text in chat_stream(
-                stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False
+                stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False, deliberate=deliberate_flag
             ):
                 payload = json.dumps({"type": chunk_type, "text": text})
                 yield f"data: {payload}\n\n"
@@ -263,7 +267,7 @@ async def edit_and_send(
         stream_db = SessionLocal()
         try:
             async for chunk_type, text in chat_stream(
-                stream_db, conversation_id, req.message.strip(), req.model, save_user_message=False
+                stream_db, conversation_id, req.message.strip(), req.model, save_user_message=False, deliberate=bool(req.deliberate)
             ):
                 payload = json.dumps({"type": chunk_type, "text": text})
                 yield f"data: {payload}\n\n"

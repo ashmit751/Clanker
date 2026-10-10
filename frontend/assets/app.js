@@ -49,6 +49,7 @@ const state = {
   taskFilter: "all",
   voiceReplyEnabled: true,
   voiceAutoSend: true,
+  deliberationMode: localStorage.getItem("clanker_deliberation") === "true",
   selectedVoice: localStorage.getItem("clanker_voice") || "en-US-AvaNeural",
   isRecording: false,
   isSpeaking: false,
@@ -655,7 +656,7 @@ async function sendMessage() {
   const model = document.getElementById("model-selector").value || state.activeModel;
   await executeChatStream(
     `/api/chat/conversations/${state.currentConversationId}/send`,
-    { message: text, model }
+    { message: text, model, deliberate: Boolean(state.deliberationMode) }
   );
 }
 
@@ -672,7 +673,7 @@ async function retryLastResponse() {
   toast("Regenerating response...", "info");
   await executeChatStream(
     `/api/chat/conversations/${state.currentConversationId}/regenerate`,
-    { model }
+    { model, deliberate: Boolean(state.deliberationMode) }
   );
 }
 
