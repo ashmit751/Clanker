@@ -1337,7 +1337,8 @@ body::after {
 .control-chip-select {
   display: inline-flex;
   align-items: center;
-  height: 23px;
+  height: 24px;
+  max-width: 175px;
   padding: 1px 6px;
   background: rgba(0, 212, 255, 0.08);
   border: 1px solid var(--cyan-dim);
@@ -1355,6 +1356,19 @@ body::after {
 .control-chip-select:focus, .control-chip-select:hover {
   border-color: var(--cyan);
   box-shadow: 0 0 8px rgba(0, 212, 255, 0.2);
+}
+.control-chip-select optgroup {
+  background: #020b18;
+  color: var(--cyan);
+  font-weight: 700;
+  font-size: 9.5px;
+  padding: 4px 2px;
+}
+.control-chip-select option {
+  background: #010610;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 .chat-controls-right {

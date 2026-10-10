@@ -1519,13 +1519,8 @@ async function init() {
     }
   }, 200);
 
-  await Promise.all([loadModels(), checkOllamaStatus(), loadConversations()]);
+  await Promise.all([loadModels(), checkOllamaStatus(), loadConversations(), loadVoices()]);
   clearInterval(bootInterval);
-
-  const voiceSel = document.getElementById("voice-selector");
-  if (voiceSel && state.selectedVoice) {
-    voiceSel.value = state.selectedVoice;
-  }
 
   loadDashboard();
   setInterval(checkOllamaStatus, 30000);
@@ -1749,6 +1744,52 @@ function cleanTextForSpeech(rawText) {
     .replace(/\[\s*(?:CLANKER|ASHMIT|DAILY MORNING|TIMED ALERT|ROUTINE|ALLOWANCE)\b[^\]]*\]/gi, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+async function loadVoices() {
+  const select = document.getElementById("voice-selector");
+  if (!select) return;
+
+  try {
+    const data = await API.get("/api/voice/voices");
+    if (!data || !data.voices || data.voices.length === 0) return;
+
+    const currentVoice = state.selectedVoice || data.current || "en-US-AvaNeural";
+    select.innerHTML = "";
+
+    const recommended = data.voices.filter(v => v.is_recommended);
+    const enFemale = data.voices.filter(v => !v.is_recommended && v.locale.startsWith("en-") && v.gender === "Female");
+    const enMale = data.voices.filter(v => !v.is_recommended && v.locale.startsWith("en-") && v.gender === "Male");
+    const international = data.voices.filter(v => !v.is_recommended && !v.locale.startsWith("en-"));
+
+    const createGroup = (label, list) => {
+      if (!list.length) return;
+      const group = document.createElement("optgroup");
+      group.label = label;
+      list.forEach(v => {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        const namePart = v.id.split("-").slice(-1)[0].replace("Neural", "");
+        const locPart = v.locale;
+        const genderIcon = v.gender === "Female" ? "♀" : (v.gender === "Male" ? "♂" : "◈");
+        opt.textContent = `${namePart} (${locPart} ${genderIcon})`;
+        if (v.id === currentVoice) opt.selected = true;
+        group.appendChild(opt);
+      });
+      select.appendChild(group);
+    };
+
+    createGroup("⭐ RECOMMENDED", recommended);
+    createGroup("♀ ENGLISH (FEMALE)", enFemale);
+    createGroup("♂ ENGLISH (MALE)", enMale);
+    if (international.length > 0) {
+      createGroup("🌍 INTERNATIONAL & MULTILINGUAL", international);
+    }
+
+    select.value = currentVoice;
+  } catch (err) {
+    console.warn("Could not load dynamic voices:", err);
+  }
 }
 
 function changeVoice(voiceName) {

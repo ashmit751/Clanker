@@ -20,15 +20,11 @@ class SpeakRequest(BaseModel):
 
 @router.get("/voices")
 async def get_available_voices():
-    """Return top premium neural female assistant voices."""
+    """Return all available neural voices categorized for selection."""
+    voices = await tts_service.get_all_voices()
     return {
         "current": tts_service.voice,
-        "voices": [
-            {"id": "en-US-AvaNeural", "name": "Ava (Neural, Smooth & Natural)", "gender": "Female"},
-            {"id": "en-US-JennyNeural", "name": "Jenny (Neural, Clear & Expressive)", "gender": "Female"},
-            {"id": "en-US-AriaNeural", "name": "Aria (Neural, Crisp Assistant)", "gender": "Female"},
-            {"id": "en-GB-SoniaNeural", "name": "Sonia (Neural, British English)", "gender": "Female"},
-        ],
+        "voices": voices,
     }
 
 
