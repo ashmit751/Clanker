@@ -92,7 +92,7 @@ function buildWaveform() {
 const pageLabels = {
   dashboard: "SYSTEM DASHBOARD",
   chat: "COMMS INTERFACE",
-  ide: "DEV CORE // IDE",
+  ide: "CLANKER CODE",
   tasks: "TASK REGISTRY",
   memory: "MEMORY BANK",
   settings: "SYSTEM CONFIGURATION",
@@ -1994,7 +1994,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// ─── CLANKER IDE / DEV CORE MODULE ──────────────────────────────────────────
+// ─── CLANKER CODE MODULE ──────────────────────────────────────────────────
 
 const ideState = {
   initialized: false,
@@ -2612,7 +2612,7 @@ async function sendIdeMessage() {
   if (!ideState.conversationId) {
     try {
       const conv = await API.post("/api/chat/conversations", {
-        title: `IDE: ${ideState.activeWorkspace ? ideState.activeWorkspace.split("\\").pop() : "Coding"}`,
+        title: `CLANKER CODE: ${ideState.activeWorkspace ? ideState.activeWorkspace.split("\\").pop() : "Coding"}`,
       });
       ideState.conversationId = conv.id;
     } catch (err) {

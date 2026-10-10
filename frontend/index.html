@@ -49,8 +49,8 @@
         <button class="nav-item" id="nav-chat" onclick="showPage('chat')" title="Comms Interface">
           <span class="nav-icon">◉</span> <span class="nav-text">Comms Interface</span>
         </button>
-        <button class="nav-item" id="nav-ide" onclick="showPage('ide')" title="IDE [DEV CORE]">
-          <span class="nav-icon">⌨</span> <span class="nav-text">IDE [DEV CORE]</span>
+        <button class="nav-item" id="nav-ide" onclick="showPage('ide')" title="CLANKER CODE">
+          <span class="nav-icon">⌨</span> <span class="nav-text">CLANKER CODE</span>
         </button>
         <button class="nav-item" id="nav-tasks" onclick="showPage('tasks')" title="Task Registry">
           <span class="nav-icon">◫</span> <span class="nav-text">Task Registry</span>
@@ -276,7 +276,7 @@
         </div>
       </div><!-- /chat -->
 
-      <!-- ─── IDE [DEV CORE] ────────────────────────── -->
+      <!-- ─── CLANKER CODE ────────────────────────── -->
       <div class="page" id="page-ide">
         <div class="ide-container">
 
@@ -284,7 +284,7 @@
           <div class="ide-toolbar">
             <div class="ide-toolbar-left">
               <span class="ide-brand-icon">⚡</span>
-              <span class="ide-brand-tag">DEV CORE //</span>
+              <span class="ide-brand-tag">CLANKER CODE //</span>
               <div class="ide-workspace-select-wrapper">
                 <select class="ide-select" id="ide-workspace-select" onchange="switchWorkspace(this.value)" title="Select Active Project Workspace">
                   <option value="">LOADING WORKSPACES...</option>
@@ -440,7 +440,7 @@
                   <input type="text" class="ide-cmd-input" id="ide-terminal-cmd-input" placeholder="Execute project command (e.g. git status, npm test, pytest)..." onkeydown="handleIdeTerminalCommand(event)" />
                   <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
                 </div>
-                <pre class="ide-terminal-log" id="ide-terminal-log">[DEV CORE] Workspace console initialized. Ready for project commands.</pre>
+                <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Workspace console initialized. Ready for project commands.</pre>
               </div>
               <div class="ide-drawer-view" id="drawer-view-git">
                 <div class="ide-git-summary-container" id="ide-git-summary-container">
