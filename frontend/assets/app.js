@@ -340,7 +340,9 @@ function renderMarkdown(text) {
   if (!text) return '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
 
   try {
-    const html = marked.parse(text, {breaks: true, gfm: true});
+    let html = marked.parse(text, {breaks: true, gfm: true});
+    // Ensure external links open in a new tab safely
+    html = html.replace(/<a\s+href=/gi, '<a target="_blank" rel="noopener noreferrer" href=');
     return html.replace(
       /<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g,
       (_, lang, code) => {
@@ -1738,6 +1740,7 @@ function cleanTextForSpeech(rawText) {
     .replace(/```[\s\S]*?```/g, "")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\{\s*"tool"[\s\S]*?(?:\}|$)/gi, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "")
     .replace(/[*#_~>|]/g, "")
     .replace(/<[^>]+>/g, "")

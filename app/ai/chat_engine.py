@@ -103,26 +103,51 @@ async def chat_stream(
     tool_calls = extract_tool_calls(full_response)
     if tool_calls:
         tool_results = []
+        research_tools = {"web_search", "read_webpage"}
+        has_research = any(call.get("tool") in research_tools for call in tool_calls)
+
         for call in tool_calls:
             tool_name = call.get("tool", "")
             tool_args = call.get("args", {})
+            if tool_name == "web_search":
+                q = tool_args.get("query", "")
+                yield ("thinking", f"Searching the web for: \"{q}\"...\n")
+            elif tool_name == "read_webpage":
+                u = tool_args.get("url", "")
+                yield ("thinking", f"Reading webpage: {u[:60]}...\n")
+            else:
+                yield ("thinking", f"Executing directive: {tool_name}...\n")
             logger.info(f"Executing tool: {tool_name} args={tool_args}")
             result = registry.execute(tool_name, tool_args, db)
             tool_results.append({"tool": tool_name, "result": result})
 
         # Format tool results for clean follow-up
         tool_result_text = json.dumps(tool_results, indent=2)
+
+        if has_research:
+            follow_up_instruction = (
+                f"[System: Web research results:\n{tool_result_text}\n\n"
+                "Instructions for your response:\n"
+                "- Synthesize and answer the user's inquiry thoroughly, accurately, and clearly using the research results.\n"
+                "- Include specific details, dates/timelines, and factual answers found in the results.\n"
+                "- If you need to read the full page of a specific result to answer thoroughly, you may call read_webpage.\n"
+                "- Provide clickable markdown links for all cited sources in the format [Source Title](URL).\n"
+                "- Distinguish between newer information from the web search and older knowledge.\n"
+                "- Keep your tone direct, intelligent, and capable — never say 'sir' or sound like a formal butler.\n"
+                "- Do NOT invent sources or URLs; only link to genuine URLs from the search results.\n"
+                "- Do NOT output any raw JSON, tool call tags, or code blocks for the response.]"
+            )
+        else:
+            follow_up_instruction = (
+                f"[System: Tool execution result:\n{tool_result_text}\n"
+                "Now reply directly to the user as Clanker. Keep it natural, casual, and concise (1-2 sentences). "
+                "Confirm what was done. Never say 'sir', 'certainly', or sound like a formal butler. "
+                "Do NOT output any JSON, code blocks, or tool tags.]"
+            )
+
         follow_up_messages = ollama_messages + [
             {"role": "assistant", "content": full_response},
-            {
-                "role": "user",
-                "content": (
-                    f"[System: Tool execution result:\n{tool_result_text}\n"
-                    "Now reply directly to the user as Clanker. Keep it natural, casual, and concise (1-2 sentences). "
-                    "Confirm what was done. Never say 'sir', 'certainly', or sound like a formal butler. "
-                    "Do NOT output any JSON, code blocks, or tool tags.]"
-                ),
-            },
+            {"role": "user", "content": follow_up_instruction},
         ]
 
         follow_up_text = ""
@@ -140,6 +165,40 @@ async def chat_stream(
                     yield ("content", follow_up_text)
             except Exception as e2:
                 logger.error(f"Fallback complete failed: {e2}")
+
+        # Check if the model made a secondary tool call (e.g. read_webpage after web_search)
+        second_tool_calls = extract_tool_calls(follow_up_text)
+        if second_tool_calls:
+            second_tool_results = []
+            for call in second_tool_calls:
+                t_name = call.get("tool", "")
+                t_args = call.get("args", {})
+                if t_name == "read_webpage":
+                    u = t_args.get("url", "")
+                    yield ("thinking", f"Reading article content: {u[:60]}...\n")
+                else:
+                    yield ("thinking", f"Executing directive: {t_name}...\n")
+                res = registry.execute(t_name, t_args, db)
+                second_tool_results.append({"tool": t_name, "result": res})
+
+            final_instruction = (
+                f"[System: Web page content result:\n{json.dumps(second_tool_results, indent=2)}\n\n"
+                "Synthesize everything and answer the user thoroughly with dates, details, and clickable markdown links [Title](URL). "
+                "Do NOT output any JSON or tool tags.]"
+            )
+            final_messages = follow_up_messages + [
+                {"role": "assistant", "content": follow_up_text},
+                {"role": "user", "content": final_instruction},
+            ]
+            final_follow_up_text = ""
+            try:
+                async for f_type, f_chunk in ollama_service.chat_stream(model, final_messages):
+                    if f_type == "content":
+                        final_follow_up_text += f_chunk
+                    yield (f_type, f_chunk)
+                follow_up_text = final_follow_up_text
+            except Exception as e3:
+                logger.error(f"Second follow-up streaming failed: {e3}")
 
         clean_follow_up = strip_tool_calls(follow_up_text).strip()
         final_text = clean_follow_up or strip_tool_calls(yielded_content).strip() or "Done."

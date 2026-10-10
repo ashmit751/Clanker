@@ -123,8 +123,10 @@ class ToolRegistry:
             "\nTo use a tool, output the tool call block in this format:\n"
             "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n\n"
             "CRITICAL INSTRUCTIONS FOR TOOLS:\n"
-            "- Only invoke tools when the user explicitly requests an action.\n"
-            "- If chatting, brainstorming, or answering questions, respond directly in natural speech without calling tools.\n"
+            "- When asked questions that require current information, live news, recent updates, web facts, or documentation outside your training cutoff, invoke web_search.\n"
+            "- When asked to read a specific website or inspect an article found in web_search, invoke read_webpage.\n"
+            "- When the user asks you to take a desktop action (reminders, tasks, memories, files), invoke the appropriate action tool.\n"
+            "- If general chatting or answering evergreen questions that do not need live data or actions, respond directly in natural speech without calling tools.\n"
             "- Never output raw JSON or tool syntax directly to the user as your response.\n"
             "- Always enclose any tool call in <TOOL_CALL> and </TOOL_CALL>."
         )
@@ -569,3 +571,28 @@ def open_action(db: Session, action_name: str) -> dict:
     if not action:
         return {"error": f"No action found matching '{action_name}'"}
     return pc_action_service.execute_action(db, action.id)
+
+
+@registry.register(
+    "web_search",
+    "Search the live internet for current information, recent news, live documentation, weather, software updates, or facts. Always use this when answering queries about recent events or external web knowledge.",
+    {
+        "query": "string (required) — concise search terms or questions to search the web for",
+        "max_results": "integer (optional, default: 5) — number of results to fetch (1-10)",
+    },
+)
+def web_search(db: Session, query: str, max_results: int = 5) -> dict:
+    from app.services.web_search_service import web_search_service
+    return web_search_service.search(query=query, max_results=max_results)
+
+
+@registry.register(
+    "read_webpage",
+    "Fetch and extract readable text from a specific webpage URL. Use this to read full articles, documentation pages, or references found via web_search.",
+    {
+        "url": "string (required) — full webpage URL starting with http:// or https://",
+    },
+)
+def read_webpage(db: Session, url: str) -> dict:
+    from app.services.web_search_service import web_search_service
+    return web_search_service.fetch_page(url=url)
