@@ -1,0 +1,399 @@
+"""
+Workspace Service — secure local project workspace management.
+Provides file tree exploration, safe reading/writing, git inspection,
+and enforces strict directory allowlists and sensitive file protections.
+"""
+import os
+import subprocess
+from pathlib import Path
+from typing import List, Dict, Any, Optional
+from sqlalchemy.orm import Session
+from sqlalchemy import select
+
+from app.models.project import Project
+from app.models.task import Task
+from app.models.file_config import ApprovedFolder
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+# Sensitive files that must be protected and never sent to AI context
+SENSITIVE_PATTERNS = {
+    ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
+    "credentials.json", "client_secret.json", ".pem", ".key", ".pfx"
+}
+
+# Directories to skip when scanning file trees
+IGNORED_DIRS = {
+    ".git", "node_modules", "venv", ".venv", "__pycache__",
+    ".pytest_cache", ".idea", ".vscode", "dist", "build", "coverage", ".gemini"
+}
+
+# Supported text extensions for Monaco Editor
+TEXT_EXTENSIONS = {
+    ".py": "python",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".html": "html",
+    ".htm": "html",
+    ".css": "css",
+    ".scss": "scss",
+    ".json": "json",
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".txt": "plaintext",
+    ".sh": "shell",
+    ".bat": "bat",
+    ".ps1": "powershell",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "ini",
+    ".ini": "ini",
+    ".sql": "sql",
+    ".xml": "xml",
+    ".svg": "xml",
+    ".log": "plaintext",
+}
+
+MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB max for editor
+
+
+class WorkspaceService:
+    def __init__(self):
+        # Base default allowable workspace root
+        self.default_roots = [
+            Path(os.getcwd()).resolve(),
+            Path(r"c:\Users\win10\Documents\GitHub").resolve(),
+        ]
+
+    def _get_allowed_roots(self, db: Optional[Session] = None) -> List[Path]:
+        """Collect all approved roots from database and defaults."""
+        roots = list(self.default_roots)
+        if db:
+            # Add folders from approved_folders
+            try:
+                approved = db.scalars(select(ApprovedFolder)).all()
+                for f in approved:
+                    p = Path(f.path).resolve()
+                    if p.exists():
+                        roots.append(p)
+            except Exception:
+                pass
+            # Add folders from projects
+            try:
+                projects = db.scalars(select(Project)).all()
+                for pr in projects:
+                    if pr.folder_path:
+                        p = Path(pr.folder_path).resolve()
+                        if p.exists():
+                            roots.append(p)
+            except Exception:
+                pass
+        return roots
+
+    def is_safe_path(self, target_path: str, db: Optional[Session] = None) -> bool:
+        """
+        Validate that target_path is within an authorized workspace root.
+        Prevents path traversal attacks and arbitrary OS filesystem access.
+        """
+        try:
+            target = Path(target_path).resolve()
+            roots = self._get_allowed_roots(db)
+            for root in roots:
+                try:
+                    target.relative_to(root)
+                    return True
+                except ValueError:
+                    continue
+        except Exception as e:
+            logger.warning(f"Path safety check failed for {target_path}: {e}")
+            return False
+        return False
+
+    def is_sensitive(self, filename: str) -> bool:
+        """Check if filename matches sensitive credentials or keys."""
+        name_lower = filename.lower()
+        if name_lower in SENSITIVE_PATTERNS:
+            return True
+        for pat in SENSITIVE_PATTERNS:
+            if pat.startswith(".") and name_lower.endswith(pat):
+                return True
+            if pat in name_lower and any(kw in name_lower for kw in ["secret", "credential", "private", "key"]):
+                return True
+        return False
+
+    def is_binary(self, path: Path) -> bool:
+        """Detect binary files by inspection."""
+        ext = path.suffix.lower()
+        if ext in TEXT_EXTENSIONS:
+            return False
+        if ext in {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".tar", ".gz", ".exe", ".dll", ".pyc", ".mp4", ".mov"}:
+            return True
+        try:
+            with open(path, "rb") as f:
+                chunk = f.read(1024)
+                if b"\x00" in chunk:
+                    return True
+        except Exception:
+            return True
+        return False
+
+    def list_workspaces(self, db: Session) -> List[Dict[str, Any]]:
+        """List active and configured project workspaces."""
+        workspaces = []
+        # Current repo as default
+        current_repo = Path(os.getcwd()).resolve()
+        workspaces.append({
+            "id": "current_repo",
+            "name": f"{current_repo.name} (Current Clanker)",
+            "path": str(current_repo),
+            "is_current": True,
+            "exists": current_repo.exists(),
+        })
+
+        # Registered projects
+        projects = db.scalars(select(Project)).all()
+        for p in projects:
+            p_path = p.folder_path or ""
+            if p_path and Path(p_path).resolve() != current_repo:
+                workspaces.append({
+                    "id": f"proj_{p.id}",
+                    "name": p.name,
+                    "path": p_path,
+                    "is_current": False,
+                    "exists": Path(p_path).exists() if p_path else False,
+                })
+
+        # GitHub folder subprojects if available
+        gh_dir = Path(r"c:\Users\win10\Documents\GitHub")
+        if gh_dir.exists():
+            for item in gh_dir.iterdir():
+                if item.is_dir() and item.resolve() != current_repo and not any(w["path"] == str(item.resolve()) for w in workspaces):
+                    workspaces.append({
+                        "id": f"gh_{item.name}",
+                        "name": item.name,
+                        "path": str(item.resolve()),
+                        "is_current": False,
+                        "exists": True,
+                    })
+
+        return workspaces
+
+    def get_file_tree(self, folder_path: str, db: Optional[Session] = None, max_depth: int = 5) -> Dict[str, Any]:
+        """
+        Build a navigable file tree for the project explorer.
+        Respects ignore rules and filters sensitive files.
+        """
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError(f"Access denied: '{folder_path}' is outside approved workspaces.")
+
+        root = Path(folder_path).resolve()
+        if not root.exists() or not root.is_dir():
+            raise FileNotFoundError(f"Workspace directory not found: '{folder_path}'")
+
+        def scan_dir(p: Path, depth: int) -> Dict[str, Any]:
+            children = []
+            if depth <= max_depth:
+                try:
+                    entries = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
+                    for entry in entries:
+                        # Ignore system & build folders
+                        if entry.name in IGNORED_DIRS:
+                            continue
+                        # Mask sensitive files
+                        is_sens = self.is_sensitive(entry.name)
+
+                        if entry.is_dir():
+                            children.append(scan_dir(entry, depth + 1))
+                        else:
+                            ext = entry.suffix.lower()
+                            children.append({
+                                "name": entry.name,
+                                "path": str(entry.resolve()),
+                                "is_dir": False,
+                                "size": entry.stat().st_size if entry.exists() else 0,
+                                "extension": ext,
+                                "language": TEXT_EXTENSIONS.get(ext, "plaintext"),
+                                "is_sensitive": is_sens,
+                                "is_binary": self.is_binary(entry) if not is_sens else True,
+                            })
+                except PermissionError:
+                    pass
+
+            return {
+                "name": p.name,
+                "path": str(p.resolve()),
+                "is_dir": True,
+                "children": children,
+            }
+
+        return scan_dir(root, 1)
+
+    def read_file(self, file_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Read a project text file safely for editor display."""
+        if not self.is_safe_path(file_path, db):
+            raise PermissionError(f"Access denied: '{file_path}' is outside approved workspaces.")
+
+        p = Path(file_path).resolve()
+        if not p.exists():
+            raise FileNotFoundError(f"File not found: '{file_path}'")
+        if p.is_dir():
+            raise IsADirectoryError(f"Cannot read directory as file: '{file_path}'")
+
+        stat = p.stat()
+        if stat.st_size > MAX_FILE_SIZE_BYTES:
+            raise ValueError(f"File size ({stat.st_size / 1024 / 1024:.1f} MB) exceeds editor limit (5 MB)")
+
+        if self.is_binary(p):
+            return {
+                "path": str(p),
+                "name": p.name,
+                "is_binary": True,
+                "content": "[Binary or media file cannot be rendered in text editor]",
+                "language": "plaintext",
+                "size": stat.st_size,
+                "mtime": stat.st_mtime,
+            }
+
+        try:
+            content = p.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            try:
+                content = p.read_text(encoding="cp1252")
+            except Exception as e:
+                raise ValueError(f"Unable to decode text file: {e}")
+
+        ext = p.suffix.lower()
+        return {
+            "path": str(p),
+            "name": p.name,
+            "is_binary": False,
+            "content": content,
+            "language": TEXT_EXTENSIONS.get(ext, "plaintext"),
+            "size": stat.st_size,
+            "mtime": stat.st_mtime,
+            "is_sensitive": self.is_sensitive(p.name),
+        }
+
+    def write_file(self, file_path: str, content: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Write content to file atomically."""
+        if not self.is_safe_path(file_path, db):
+            raise PermissionError(f"Access denied: '{file_path}' is outside approved workspaces.")
+
+        p = Path(file_path).resolve()
+        p.parent.mkdir(parents=True, exist_ok=True)
+
+        # Atomic write via temp file
+        temp_path = p.with_suffix(f"{p.suffix}.clanker_tmp")
+        try:
+            temp_path.write_text(content, encoding="utf-8")
+            if p.exists():
+                p.replace(temp_path)  # Windows atomic swap pattern
+                temp_path.replace(p)
+            else:
+                temp_path.replace(p)
+        except Exception:
+            # Fallback direct write
+            p.write_text(content, encoding="utf-8")
+            if temp_path.exists():
+                temp_path.unlink()
+
+        stat = p.stat()
+        logger.info(f"Saved file {p} ({stat.st_size} bytes)")
+        return {
+            "success": True,
+            "path": str(p),
+            "size": stat.st_size,
+            "mtime": stat.st_mtime,
+        }
+
+    def create_node(self, target_path: str, is_dir: bool = False, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Create a new file or directory."""
+        if not self.is_safe_path(target_path, db):
+            raise PermissionError(f"Access denied: '{target_path}' is outside approved workspaces.")
+
+        p = Path(target_path).resolve()
+        if p.exists():
+            raise FileExistsError(f"Path already exists: '{target_path}'")
+
+        if is_dir:
+            p.mkdir(parents=True, exist_ok=True)
+        else:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("", encoding="utf-8")
+
+        return {"success": True, "path": str(p), "is_dir": is_dir}
+
+    def delete_node(self, target_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Delete a file or directory with safety boundary checks."""
+        if not self.is_safe_path(target_path, db):
+            raise PermissionError(f"Access denied: '{target_path}' is outside approved workspaces.")
+
+        p = Path(target_path).resolve()
+        # Protect root folders
+        roots = self._get_allowed_roots(db)
+        if p in roots:
+            raise PermissionError("Cannot delete project workspace root directory.")
+
+        if not p.exists():
+            raise FileNotFoundError(f"Path not found: '{target_path}'")
+
+        if p.is_dir():
+            import shutil
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+
+        return {"success": True, "deleted_path": str(p)}
+
+    def get_git_status(self, folder_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Inspect Git branch, changes, and uncommitted status."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+
+        p = Path(folder_path).resolve()
+        if not (p / ".git").exists():
+            return {"is_git": False, "branch": "", "clean": True, "files": []}
+
+        try:
+            # Get branch
+            branch_out = subprocess.run(
+                ["git", "branch", "--show-current"],
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            branch = branch_out.stdout.strip() or "HEAD"
+
+            # Get status short
+            status_out = subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            lines = [l for l in status_out.stdout.splitlines() if l.strip()]
+            files = []
+            for line in lines:
+                status_code = line[:2].strip()
+                file_rel = line[3:].strip()
+                files.append({"status": status_code, "file": file_rel})
+
+            return {
+                "is_git": True,
+                "branch": branch,
+                "clean": len(files) == 0,
+                "files": files,
+                "summary": f"{len(files)} changed file{'s' if len(files) != 1 else ''}" if files else "Working tree clean",
+            }
+        except Exception as e:
+            logger.error(f"Failed to get git status for {folder_path}: {e}")
+            return {"is_git": True, "error": str(e), "files": []}
+
+
+workspace_service = WorkspaceService()

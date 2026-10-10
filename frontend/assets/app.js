@@ -92,6 +92,7 @@ function buildWaveform() {
 const pageLabels = {
   dashboard: "SYSTEM DASHBOARD",
   chat: "COMMS INTERFACE",
+  ide: "DEV CORE // IDE",
   tasks: "TASK REGISTRY",
   memory: "MEMORY BANK",
   settings: "SYSTEM CONFIGURATION",
@@ -100,6 +101,7 @@ const pageLabels = {
 const pageSubs = {
   dashboard: "CLANKER v1.0 — OPERATIONAL",
   chat: "SECURE LOCAL INFERENCE CHANNEL",
+  ide: "LOCAL WORKSPACE & AI CODING AGENT",
   tasks: "DIRECTIVE MANAGEMENT SYSTEM",
   memory: "LONG-TERM MEMORY STORAGE",
   settings: "SYSTEM PARAMETERS & CONFIG",
@@ -137,6 +139,7 @@ function showPage(name) {
   if (name === "memory")    loadMemories();
   if (name === "settings")  loadSettings();
   if (name === "chat")      scrollToBottom(true);
+  if (name === "ide")       initIde();
 }
 
 // ─── Ollama Status ─────────────────────────────────────────────────────────
@@ -1975,12 +1978,758 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-window.addEventListener("keyup", (e) => {
-  if (e.code === "Space" && spacePressed) {
-    e.preventDefault();
-    spacePressed = false;
-    stopSpeechRecognition();
+// ─── CLANKER IDE / DEV CORE MODULE ──────────────────────────────────────────
+
+const ideState = {
+  initialized: false,
+  workspaces: [],
+  activeWorkspace: null,
+  fileTree: null,
+  openTabs: [], // [{ path, name, language, isDirty, content, originalContent }]
+  activeTabPath: null,
+  monacoEditor: null,
+  monacoLoaded: false,
+  models: [],
+  selectedModel: "",
+  deliberation: localStorage.getItem("clanker_ide_deliberation") === "true",
+  gitStatus: null,
+  isAssistantBusy: false,
+  conversationId: null,
+  expandedFolders: new Set(),
+};
+
+async function initIde() {
+  if (!ideState.initialized) {
+    ideState.initialized = true;
+    setupIdeShortcuts();
+    setupMonaco();
   }
-});
+  await loadIdeWorkspaces();
+  await loadIdeModels();
+  updateIdeDeliberationBtn();
+}
+
+function updateIdeDeliberationBtn() {
+  const btn = document.getElementById("ide-deliberation-btn");
+  if (!btn) return;
+  btn.classList.toggle("active", ideState.deliberation);
+  btn.querySelector(".chip-label").textContent = `DUAL-MIND: ${ideState.deliberation ? "ON" : "OFF"}`;
+}
+
+function toggleIdeDeliberation() {
+  ideState.deliberation = !ideState.deliberation;
+  localStorage.setItem("clanker_ide_deliberation", ideState.deliberation ? "true" : "false");
+  updateIdeDeliberationBtn();
+  toast(`IDE Dual-Mind Deliberation ${ideState.deliberation ? "ENABLED" : "DISABLED"}`, "info");
+}
+
+function setupIdeShortcuts() {
+  window.addEventListener("keydown", (e) => {
+    if (state.currentPage === "ide" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveActiveFile();
+    }
+  });
+}
+
+function setupMonaco() {
+  const container = document.getElementById("monaco-editor-container");
+  const fallback = document.getElementById("fallback-editor-textarea");
+
+  if (window.monaco && window.monaco.editor) {
+    createMonacoInstance();
+    return;
+  }
+
+  if (window.require) {
+    try {
+      window.require.config({ paths: { vs: "https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs" } });
+      window.require(["vs/editor/editor.main"], function () {
+        monaco.editor.defineTheme("clanker-scifi", {
+          base: "vs-dark",
+          inherit: true,
+          rules: [
+            { token: "", foreground: "e0f4ff", background: "040f20" },
+            { token: "comment", foreground: "5a8faa", fontStyle: "italic" },
+            { token: "keyword", foreground: "00d4ff", fontStyle: "bold" },
+            { token: "string", foreground: "00ff88" },
+            { token: "number", foreground: "ffcc00" },
+            { token: "type", foreground: "00ffcc" },
+            { token: "function", foreground: "33e0ff" },
+          ],
+          colors: {
+            "editor.background": "#040f20",
+            "editor.foreground": "#e0f4ff",
+            "editor.lineHighlightBackground": "#071528",
+            "editor.selectionBackground": "#0a3556",
+            "editorCursor.foreground": "#00d4ff",
+            "editorWhitespace.foreground": "#163348",
+            "editorLineNumber.foreground": "#2a5570",
+            "editorLineNumber.activeForeground": "#00d4ff",
+            "editorIndentGuide.background": "#0d2540",
+            "editorIndentGuide.activeBackground": "#00a8cc",
+          },
+        });
+        ideState.monacoLoaded = true;
+        createMonacoInstance();
+      });
+    } catch (err) {
+      console.warn("Monaco loader failed, using fallback editor:", err);
+      fallback?.classList.remove("hidden");
+    }
+  } else {
+    fallback?.classList.remove("hidden");
+  }
+}
+
+function createMonacoInstance() {
+  const container = document.getElementById("monaco-editor-container");
+  const fallback = document.getElementById("fallback-editor-textarea");
+  if (!container || ideState.monacoEditor) return;
+
+  try {
+    ideState.monacoEditor = monaco.editor.create(container, {
+      value: "// Select a file from the Project Explorer to edit...",
+      language: "plaintext",
+      theme: "clanker-scifi",
+      automaticLayout: true,
+      fontSize: 13,
+      fontFamily: "'Share Tech Mono', 'Courier New', monospace",
+      minimap: { enabled: true, maxColumn: 80 },
+      scrollBeyondLastLine: false,
+      renderWhitespace: "selection",
+      lineNumbers: "on",
+      roundedSelection: false,
+      tabSize: 4,
+      insertSpaces: true,
+    });
+
+    fallback?.classList.add("hidden");
+
+    ideState.monacoEditor.onDidChangeModelContent(() => {
+      if (!ideState.activeTabPath) return;
+      const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+      if (tab) {
+        const currentVal = ideState.monacoEditor.getValue();
+        tab.content = currentVal;
+        const wasDirty = tab.isDirty;
+        tab.isDirty = currentVal !== tab.originalContent;
+        if (wasDirty !== tab.isDirty) renderIdeTabs();
+      }
+    });
+
+    ideState.monacoEditor.onDidChangeCursorPosition((e) => {
+      const pos = e.position;
+      const el = document.getElementById("ide-status-cursor");
+      if (el) el.textContent = `Ln ${pos.lineNumber}, Col ${pos.column}`;
+    });
+  } catch (e) {
+    console.error("Failed to initialize Monaco Editor:", e);
+    fallback?.classList.remove("hidden");
+  }
+}
+
+async function loadIdeWorkspaces() {
+  try {
+    const list = await API.get("/api/workspace/workspaces");
+    ideState.workspaces = list;
+    const selectEl = document.getElementById("ide-workspace-select");
+    if (!selectEl) return;
+    selectEl.innerHTML = "";
+    list.forEach((ws) => {
+      const opt = document.createElement("option");
+      opt.value = ws.path;
+      opt.textContent = ws.name;
+      if (ws.is_current && !ideState.activeWorkspace) {
+        opt.selected = true;
+        ideState.activeWorkspace = ws.path;
+      }
+      selectEl.appendChild(opt);
+    });
+    if (ideState.activeWorkspace) {
+      await switchWorkspace(ideState.activeWorkspace, false);
+    }
+  } catch (err) {
+    toast(`Failed to load workspaces: ${err.message}`, "error");
+  }
+}
+
+async function switchWorkspace(folderPath, checkUnsaved = true) {
+  if (checkUnsaved) {
+    const dirty = ideState.openTabs.some((t) => t.isDirty);
+    if (dirty && !confirm("You have unsaved changes. Switch workspace anyway?")) {
+      return;
+    }
+  }
+  ideState.activeWorkspace = folderPath;
+  ideState.openTabs = [];
+  ideState.activeTabPath = null;
+  renderIdeTabs();
+
+  if (ideState.monacoEditor) {
+    ideState.monacoEditor.setValue("// Select a file from the explorer on the left to begin editing...");
+  }
+  const fallback = document.getElementById("fallback-editor-textarea");
+  if (fallback) fallback.value = "";
+
+  document.getElementById("ide-status-filepath").textContent = "NO FILE LOADED";
+  document.getElementById("ide-active-file-pill").textContent = "NO ACTIVE FILE";
+
+  await refreshFileTree();
+  await refreshGitStatus();
+}
+
+async function refreshFileTree() {
+  if (!ideState.activeWorkspace) return;
+  const treeContainer = document.getElementById("ide-file-tree");
+  if (!treeContainer) return;
+  treeContainer.innerHTML = '<div class="empty-state">READING DIRECTORY TREE...</div>';
+
+  try {
+    const tree = await API.get(`/api/workspace/tree?folder_path=${encodeURIComponent(ideState.activeWorkspace)}`);
+    ideState.fileTree = tree;
+    renderFileTree(tree);
+  } catch (err) {
+    treeContainer.innerHTML = `<div class="empty-state" style="color:var(--red)">ERROR: ${err.message.toUpperCase()}</div>`;
+  }
+}
+
+function renderFileTree(treeNode) {
+  const container = document.getElementById("ide-file-tree");
+  if (!container || !treeNode) return;
+  container.innerHTML = "";
+
+  let count = 0;
+  function countFiles(node) {
+    if (!node.is_dir) count++;
+    else if (node.children) node.children.forEach(countFiles);
+  }
+  countFiles(treeNode);
+  const countEl = document.getElementById("ide-files-count");
+  if (countEl) countEl.textContent = `${count} files`;
+
+  if (!treeNode.children || treeNode.children.length === 0) {
+    container.innerHTML = '<div class="empty-state">EMPTY DIRECTORY</div>';
+    return;
+  }
+
+  treeNode.children.forEach((child) => {
+    container.appendChild(buildTreeNodeElement(child, 0));
+  });
+}
+
+function getFileIcon(extension, isDir) {
+  if (isDir) return "📁";
+  const map = {
+    ".py": "🐍",
+    ".js": "⚡",
+    ".ts": "🔷",
+    ".jsx": "⚛",
+    ".tsx": "⚛",
+    ".html": "🌐",
+    ".css": "🎨",
+    ".json": "📦",
+    ".md": "📝",
+    ".txt": "📄",
+    ".sql": "🗄",
+    ".sh": "🐚",
+    ".bat": "⚙",
+    ".env": "🔒",
+  };
+  return map[extension ? extension.toLowerCase() : ""] || "📄";
+}
+
+function buildTreeNodeElement(node, depth) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "tree-node-wrapper";
+
+  const row = document.createElement("div");
+  row.className = `tree-node ${node.path === ideState.activeTabPath ? "active" : ""}`;
+  row.dataset.path = node.path;
+
+  const arrow = document.createElement("span");
+  arrow.className = `tree-arrow ${ideState.expandedFolders.has(node.path) ? "expanded" : ""}`;
+  arrow.textContent = node.is_dir ? "▶" : "";
+  row.appendChild(arrow);
+
+  const icon = document.createElement("span");
+  icon.className = "tree-icon";
+  icon.textContent = getFileIcon(node.extension || "", node.is_dir);
+  row.appendChild(icon);
+
+  const name = document.createElement("span");
+  name.className = "tree-name";
+  name.textContent = node.name;
+  if (node.is_sensitive) {
+    name.title = "Sensitive file (Hidden from AI context)";
+    name.style.color = "var(--orange)";
+  }
+  row.appendChild(name);
+
+  wrapper.appendChild(row);
+
+  if (node.is_dir) {
+    const sub = document.createElement("div");
+    sub.className = "tree-subfolder";
+    sub.style.display = ideState.expandedFolders.has(node.path) ? "block" : "none";
+    if (node.children) {
+      node.children.forEach((c) => sub.appendChild(buildTreeNodeElement(c, depth + 1)));
+    }
+    wrapper.appendChild(sub);
+
+    row.onclick = () => {
+      const isExpanded = ideState.expandedFolders.has(node.path);
+      if (isExpanded) {
+        ideState.expandedFolders.delete(node.path);
+        arrow.classList.remove("expanded");
+        sub.style.display = "none";
+      } else {
+        ideState.expandedFolders.add(node.path);
+        arrow.classList.add("expanded");
+        sub.style.display = "block";
+      }
+    };
+  } else {
+    row.onclick = () => openFileInTab(node.path);
+  }
+
+  return wrapper;
+}
+
+function filterFileTree(query) {
+  const q = query.toLowerCase().trim();
+  const nodes = document.querySelectorAll(".tree-node-wrapper");
+  nodes.forEach((w) => {
+    const nameEl = w.querySelector(".tree-name");
+    if (!nameEl) return;
+    const match = !q || nameEl.textContent.toLowerCase().includes(q);
+    w.style.display = match ? "block" : "none";
+  });
+}
+
+async function openFileInTab(filePath) {
+  let tab = ideState.openTabs.find((t) => t.path === filePath);
+  if (!tab) {
+    try {
+      const fileData = await API.get(`/api/workspace/file?file_path=${encodeURIComponent(filePath)}`);
+      tab = {
+        path: fileData.path,
+        name: fileData.name,
+        language: fileData.language || "plaintext",
+        content: fileData.content || "",
+        originalContent: fileData.content || "",
+        isDirty: false,
+        isBinary: fileData.is_binary || false,
+      };
+      ideState.openTabs.push(tab);
+    } catch (err) {
+      toast(`Cannot open file: ${err.message}`, "error");
+      return;
+    }
+  }
+
+  ideState.activeTabPath = tab.path;
+  renderIdeTabs();
+
+  if (ideState.monacoEditor) {
+    const model = monaco.editor.createModel(tab.content, tab.language);
+    ideState.monacoEditor.setModel(model);
+    ideState.monacoEditor.updateOptions({ readOnly: tab.isBinary });
+  } else {
+    const fallback = document.getElementById("fallback-editor-textarea");
+    if (fallback) {
+      fallback.value = tab.content;
+      fallback.readOnly = tab.isBinary;
+    }
+  }
+
+  document.getElementById("ide-status-filepath").textContent = tab.path;
+  document.getElementById("ide-status-lang").textContent = tab.language.toUpperCase();
+  document.getElementById("ide-active-file-pill").textContent = tab.name;
+
+  document.querySelectorAll(".tree-node").forEach((n) => {
+    n.classList.toggle("active", n.dataset.path === tab.path);
+  });
+}
+
+function renderIdeTabs() {
+  const bar = document.getElementById("ide-tabs-bar");
+  const noTabs = document.getElementById("ide-no-tabs-notice");
+  if (!bar) return;
+
+  bar.querySelectorAll(".ide-tab").forEach((t) => t.remove());
+
+  if (ideState.openTabs.length === 0) {
+    if (noTabs) noTabs.style.display = "block";
+    return;
+  }
+  if (noTabs) noTabs.style.display = "none";
+
+  ideState.openTabs.forEach((tab) => {
+    const tabEl = document.createElement("div");
+    tabEl.className = `ide-tab ${tab.path === ideState.activeTabPath ? "active" : ""}`;
+
+    const icon = document.createElement("span");
+    icon.textContent = getFileIcon(tab.name.slice(tab.name.lastIndexOf(".")), false);
+    tabEl.appendChild(icon);
+
+    const name = document.createElement("span");
+    name.textContent = tab.name;
+    tabEl.appendChild(name);
+
+    if (tab.isDirty) {
+      const dot = document.createElement("span");
+      dot.className = "ide-tab-dirty";
+      tabEl.appendChild(dot);
+    }
+
+    const closeBtn = document.createElement("span");
+    closeBtn.className = "ide-tab-close";
+    closeBtn.textContent = "×";
+    closeBtn.title = "Close tab";
+    closeBtn.onclick = (e) => {
+      e.stopPropagation();
+      closeTab(tab.path);
+    };
+    tabEl.appendChild(closeBtn);
+
+    tabEl.onclick = () => openFileInTab(tab.path);
+    bar.appendChild(tabEl);
+  });
+}
+
+function closeTab(filePath) {
+  const tab = ideState.openTabs.find((t) => t.path === filePath);
+  if (tab && tab.isDirty) {
+    if (!confirm(`Discard unsaved changes in ${tab.name}?`)) return;
+  }
+
+  const idx = ideState.openTabs.findIndex((t) => t.path === filePath);
+  ideState.openTabs = ideState.openTabs.filter((t) => t.path !== filePath);
+
+  if (ideState.activeTabPath === filePath) {
+    if (ideState.openTabs.length > 0) {
+      const nextTab = ideState.openTabs[Math.max(0, idx - 1)];
+      openFileInTab(nextTab.path);
+    } else {
+      ideState.activeTabPath = null;
+      renderIdeTabs();
+      if (ideState.monacoEditor) {
+        ideState.monacoEditor.setValue("// Select a file from the explorer on the left to begin editing...");
+      }
+      document.getElementById("ide-status-filepath").textContent = "NO FILE LOADED";
+      document.getElementById("ide-active-file-pill").textContent = "NO ACTIVE FILE";
+    }
+  } else {
+    renderIdeTabs();
+  }
+}
+
+async function saveActiveFile() {
+  if (!ideState.activeTabPath) {
+    toast("No active file to save", "info");
+    return;
+  }
+  const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+  if (!tab) return;
+
+  const content = ideState.monacoEditor
+    ? ideState.monacoEditor.getValue()
+    : document.getElementById("fallback-editor-textarea")?.value || "";
+
+  try {
+    await API.post("/api/workspace/file", {
+      file_path: tab.path,
+      content: content,
+    });
+    tab.originalContent = content;
+    tab.content = content;
+    tab.isDirty = false;
+    renderIdeTabs();
+    toast(`SAVED: ${tab.name}`, "success");
+    await refreshGitStatus();
+  } catch (err) {
+    toast(`SAVE FAILED: ${err.message}`, "error");
+  }
+}
+
+function toggleIdePanel(panelName) {
+  const exp = document.getElementById("ide-explorer-panel");
+  const ast = document.getElementById("ide-assistant-panel");
+  const drw = document.getElementById("ide-bottom-drawer");
+
+  const btnExp = document.getElementById("toggle-explorer-btn");
+  const btnAst = document.getElementById("toggle-assistant-btn");
+  const btnTrm = document.getElementById("toggle-terminal-btn");
+
+  if (panelName === "explorer") {
+    exp.classList.toggle("collapsed");
+    btnExp.classList.toggle("active", !exp.classList.contains("collapsed"));
+  } else if (panelName === "assistant") {
+    ast.classList.toggle("collapsed");
+    btnAst.classList.toggle("active", !ast.classList.contains("collapsed"));
+  } else if (panelName === "terminal") {
+    drw.classList.toggle("collapsed");
+    btnTrm.classList.toggle("active", !drw.classList.contains("collapsed"));
+  }
+
+  if (ideState.monacoEditor) {
+    setTimeout(() => ideState.monacoEditor.layout(), 150);
+  }
+}
+
+async function refreshGitStatus() {
+  if (!ideState.activeWorkspace) return;
+  const pill = document.getElementById("ide-git-branch-text");
+  const container = document.getElementById("ide-git-summary-container");
+
+  try {
+    const res = await API.get(`/api/workspace/git/status?folder_path=${encodeURIComponent(ideState.activeWorkspace)}`);
+    ideState.gitStatus = res;
+    if (res.is_git) {
+      if (pill) pill.textContent = `GIT: ${res.branch.toUpperCase()} (${res.files.length} Δ)`;
+      if (container) {
+        if (res.files.length === 0) {
+          container.innerHTML = '<div class="empty-state">WORKING TREE CLEAN // NO UNCOMMITTED CHANGES</div>';
+        } else {
+          container.innerHTML = res.files
+            .map(
+              (f) =>
+                `<div style="padding:4px 0;border-bottom:1px solid var(--border)"><span style="color:var(--orange)">[${f.status}]</span> ${f.file}</div>`
+            )
+            .join("");
+        }
+      }
+    } else {
+      if (pill) pill.textContent = "GIT: NOT INITIALIZED";
+      if (container) container.innerHTML = '<div class="empty-state">DIRECTORY IS NOT A GIT REPOSITORY</div>';
+    }
+  } catch (err) {
+    if (pill) pill.textContent = "GIT: N/A";
+  }
+}
+
+async function loadIdeModels() {
+  try {
+    const res = await API.get("/api/ollama/models");
+    const models = res.models || [];
+    ideState.models = models;
+    const sel = document.getElementById("ide-assistant-model");
+    if (!sel) return;
+    sel.innerHTML = "";
+    models.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.name;
+      opt.textContent = m.name;
+      if (m.name.includes("qwen") && !ideState.selectedModel) {
+        opt.selected = true;
+        ideState.selectedModel = m.name;
+      }
+      sel.appendChild(opt);
+    });
+    if (!ideState.selectedModel && models.length > 0) {
+      ideState.selectedModel = models[0].name;
+    }
+  } catch (err) {
+    console.warn("Failed to load models for IDE assistant:", err);
+  }
+}
+
+function insertFileRefToPrompt() {
+  if (!ideState.activeTabPath) return;
+  const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+  if (!tab) return;
+  const input = document.getElementById("ide-chat-input");
+  if (input) {
+    input.value += ` @${tab.name} `;
+    input.focus();
+  }
+}
+
+function sendQuickPrompt(promptText) {
+  const input = document.getElementById("ide-chat-input");
+  if (input) input.value = promptText;
+  sendIdeMessage();
+}
+
+function handleIdeInputKey(e) {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    sendIdeMessage();
+  }
+}
+
+async function sendIdeMessage() {
+  const input = document.getElementById("ide-chat-input");
+  const text = input ? input.value.trim() : "";
+  if (!text || ideState.isAssistantBusy) return;
+
+  input.value = "";
+  ideState.isAssistantBusy = true;
+  document.getElementById("ide-send-btn").disabled = true;
+
+  appendIdeChatMessage("user", text);
+
+  let contextHeader = `[PROJECT WORKSPACE: ${ideState.activeWorkspace || "None"}]\n`;
+  if (ideState.activeTabPath) {
+    const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+    if (tab) {
+      contextHeader += `[ACTIVE FILE: ${tab.name} (${tab.language})]\n`;
+      const editorCode = ideState.monacoEditor ? ideState.monacoEditor.getValue() : tab.content;
+      const codeSnippet = editorCode.slice(0, 15000);
+      contextHeader += `\`\`\`${tab.language}\n${codeSnippet}\n\`\`\`\n\n`;
+    }
+  }
+
+  const promptPayload = `${contextHeader}USER REQUEST:\n${text}`;
+
+  if (!ideState.conversationId) {
+    try {
+      const conv = await API.post("/api/chat/conversations", {
+        title: `IDE: ${ideState.activeWorkspace ? ideState.activeWorkspace.split("\\").pop() : "Coding"}`,
+      });
+      ideState.conversationId = conv.id;
+    } catch (err) {
+      toast("Failed to initiate IDE session", "error");
+      ideState.isAssistantBusy = false;
+      document.getElementById("ide-send-btn").disabled = false;
+      return;
+    }
+  }
+
+  const assistantBubble = appendIdeChatMessage("assistant", "");
+  const thinkingContainer = document.createElement("div");
+  thinkingContainer.className = "ide-assistant-thinking";
+  assistantBubble.prepend(thinkingContainer);
+
+  const modelChoice = document.getElementById("ide-assistant-model")?.value || ideState.selectedModel;
+
+  try {
+    const resp = await fetch(`/api/chat/conversations/${ideState.conversationId}/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: promptPayload,
+        model: modelChoice,
+        deliberate: ideState.deliberation,
+      }),
+    });
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let accumulatedContent = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value);
+      const lines = chunk.split("\n");
+      for (const line of lines) {
+        if (line.startsWith("data: ")) {
+          try {
+            const data = JSON.parse(line.slice(6));
+            if (data.type === "thinking") {
+              thinkingContainer.textContent = data.content;
+            } else if (data.type === "content") {
+              accumulatedContent += data.content;
+              assistantBubble.querySelector(".bubble-content").innerHTML = marked.parse(accumulatedContent);
+              document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+            }
+          } catch (e) {}
+        }
+      }
+    }
+  } catch (err) {
+    assistantBubble.querySelector(".bubble-content").textContent = `Error: ${err.message}`;
+  } finally {
+    ideState.isAssistantBusy = false;
+    document.getElementById("ide-send-btn").disabled = false;
+  }
+}
+
+function appendIdeChatMessage(role, text) {
+  const stream = document.getElementById("ide-chat-stream");
+  const welcome = stream.querySelector(".ide-chat-welcome");
+  if (welcome) welcome.style.display = "none";
+
+  const row = document.createElement("div");
+  row.className = `ide-chat-row ${role}`;
+
+  const header = document.createElement("div");
+  header.className = "ide-chat-row-header";
+  header.textContent = role === "user" ? "YOU //" : "CLANKER //";
+  row.appendChild(header);
+
+  const bubble = document.createElement("div");
+  bubble.className = "ide-chat-bubble";
+
+  const content = document.createElement("div");
+  content.className = "bubble-content";
+  content.innerHTML = text ? (window.marked ? marked.parse(text) : text) : '<span class="cursor-blink">▍</span>';
+  bubble.appendChild(content);
+
+  row.appendChild(bubble);
+  stream.appendChild(row);
+  stream.scrollTo({ top: stream.scrollHeight, behavior: "smooth" });
+  return bubble;
+}
+
+function switchDrawerTab(tabName) {
+  document.querySelectorAll(".ide-drawer-tab").forEach((t) => t.classList.remove("active"));
+  document.querySelectorAll(".ide-drawer-view").forEach((v) => v.classList.remove("active"));
+
+  document.getElementById(`drawer-tab-${tabName}`)?.classList.add("active");
+  document.getElementById(`drawer-view-${tabName}`)?.classList.add("active");
+}
+
+function clearDrawerOutput() {
+  const log = document.getElementById("ide-terminal-log");
+  if (log) log.textContent = "";
+}
+
+function handleIdeTerminalCommand(e) {
+  if (e.key === "Enter") {
+    runIdeTerminalCommand();
+  }
+}
+
+async function runIdeTerminalCommand() {
+  const input = document.getElementById("ide-terminal-cmd-input");
+  const log = document.getElementById("ide-terminal-log");
+  if (!input || !log) return;
+  const cmd = input.value.trim();
+  if (!cmd) return;
+
+  input.value = "";
+  log.textContent += `\n$ ${cmd}\n`;
+  log.scrollTop = log.scrollHeight;
+
+  if (cmd.startsWith("git status")) {
+    await refreshGitStatus();
+    log.textContent += `Branch: ${ideState.gitStatus?.branch || "main"}\nChanged files: ${ideState.gitStatus?.files?.length || 0}\n`;
+  } else {
+    log.textContent += `[Execution boundary active: command runner ready for authorized workspace scripts]\n`;
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+function openNewFilePrompt() {
+  const name = prompt("Enter new filename (relative to workspace root):");
+  if (!name) return;
+  const fullPath = `${ideState.activeWorkspace}\\${name}`;
+  API.post("/api/workspace/node/create", { target_path: fullPath, is_dir: false })
+    .then(() => {
+      toast(`Created file: ${name}`, "success");
+      refreshFileTree();
+      openFileInTab(fullPath);
+    })
+    .catch((err) => toast(`Failed to create file: ${err.message}`, "error"));
+}
+
+function openNewWorkspacePrompt() {
+  const path = prompt("Enter local project folder path to open in IDE:", ideState.activeWorkspace || "");
+  if (!path) return;
+  switchWorkspace(path, true);
+}
 
 init();

@@ -48,6 +48,9 @@
         <button class="nav-item" id="nav-chat" onclick="showPage('chat')">
           <span class="nav-icon">◉</span> Comms Interface
         </button>
+        <button class="nav-item" id="nav-ide" onclick="showPage('ide')">
+          <span class="nav-icon">⌨</span> IDE [DEV CORE]
+        </button>
         <button class="nav-item" id="nav-tasks" onclick="showPage('tasks')">
           <span class="nav-icon">◫</span> Task Registry
         </button>
@@ -268,6 +271,171 @@
 
         </div>
       </div><!-- /chat -->
+
+      <!-- ─── IDE [DEV CORE] ────────────────────────── -->
+      <div class="page" id="page-ide">
+        <div class="ide-container">
+
+          <!-- IDE Sub-Toolbar -->
+          <div class="ide-toolbar">
+            <div class="ide-toolbar-left">
+              <span class="ide-brand-icon">⚡</span>
+              <span class="ide-brand-tag">DEV CORE //</span>
+              <div class="ide-workspace-select-wrapper">
+                <select class="ide-select" id="ide-workspace-select" onchange="switchWorkspace(this.value)" title="Select Active Project Workspace">
+                  <option value="">LOADING WORKSPACES...</option>
+                </select>
+              </div>
+              <button class="ide-tool-btn" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN FOLDER</button>
+              <button class="ide-tool-btn" onclick="refreshFileTree()" title="Refresh Explorer">🔄 REFRESH</button>
+              <div class="ide-git-pill" id="ide-git-status-pill" title="Git Branch and Status">
+                <span class="ide-git-dot"></span>
+                <span id="ide-git-branch-text">GIT: CHECKING...</span>
+              </div>
+            </div>
+
+            <div class="ide-toolbar-right">
+              <button class="ide-tool-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">💾 SAVE</button>
+              <button class="ide-tool-btn" onclick="openNewFilePrompt()" title="Create New File">+ NEW FILE</button>
+              <div class="ide-sep">|</div>
+              <button class="ide-tool-btn active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle File Tree">📁 EXPLORER</button>
+              <button class="ide-tool-btn" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal / Console">⌨ TERMINAL</button>
+              <button class="ide-tool-btn active-cyan active" id="toggle-assistant-btn" onclick="toggleIdePanel('assistant')" title="Toggle AI Coding Assistant">🤖 ASSISTANT</button>
+            </div>
+          </div>
+
+          <!-- IDE Main 3-Column Workspace Grid -->
+          <div class="ide-workspace-body" id="ide-workspace-body">
+
+            <!-- LEFT PANEL: Project Explorer -->
+            <aside class="ide-panel ide-explorer-panel" id="ide-explorer-panel">
+              <div class="ide-panel-header">
+                <span class="ide-panel-title">◈ PROJECT EXPLORER</span>
+                <span class="ide-item-count" id="ide-files-count">0 items</span>
+              </div>
+              <div class="ide-explorer-search">
+                <input type="text" class="ide-search-input" id="ide-tree-search" placeholder="Filter files (e.g. .py, app)..." oninput="filterFileTree(this.value)" />
+              </div>
+              <div class="ide-tree-container" id="ide-file-tree">
+                <div class="empty-state">SELECT A WORKSPACE TO BEGIN</div>
+              </div>
+            </aside>
+
+            <!-- CENTER PANEL: Code Editor Area -->
+            <section class="ide-editor-panel" id="ide-editor-panel">
+              <!-- Multi-file Tabs Bar -->
+              <div class="ide-tabs-bar" id="ide-tabs-bar">
+                <div class="ide-no-tabs-notice" id="ide-no-tabs-notice">NO FILE OPEN — SELECT A FILE FROM EXPLORER</div>
+              </div>
+
+              <!-- Editor Viewport Container -->
+              <div class="ide-editor-viewport" id="ide-editor-viewport">
+                <div id="monaco-editor-container" class="monaco-container"></div>
+                <!-- Fallback Editor if Monaco is loading or offline -->
+                <textarea id="fallback-editor-textarea" class="fallback-editor hidden" spellcheck="false" placeholder="// Select a file from the explorer on the left..."></textarea>
+              </div>
+
+              <!-- Editor Status Bar -->
+              <div class="ide-status-bar">
+                <div class="ide-status-left">
+                  <span id="ide-status-filepath">READY</span>
+                </div>
+                <div class="ide-status-right">
+                  <span id="ide-status-cursor">Ln 1, Col 1</span>
+                  <span class="ide-status-sep">//</span>
+                  <span id="ide-status-lang">PLAINTEXT</span>
+                  <span class="ide-status-sep">//</span>
+                  <span>UTF-8</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- RIGHT PANEL: Clanker Coding Assistant -->
+            <aside class="ide-panel ide-assistant-panel" id="ide-assistant-panel">
+              <div class="ide-panel-header">
+                <div class="ide-assistant-title-row">
+                  <span class="ide-panel-title">⚡ CLANKER // DEV AGENT</span>
+                  <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model">
+                    <option value="">LOADING MODELS...</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Context Reference Chip -->
+              <div class="ide-assistant-context-banner">
+                <span class="context-label">TARGET:</span>
+                <span class="context-pill" id="ide-active-file-pill" title="Click to insert reference in prompt" onclick="insertFileRefToPrompt()">NO ACTIVE FILE</span>
+              </div>
+
+              <!-- Quick Action Command Chips -->
+              <div class="ide-quick-chips">
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Explain this code and its architecture thoroughly.')">⚡ EXPLAIN</button>
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Find bugs, potential edge case failures, or logic issues in this code.')">🐞 FIND BUGS</button>
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Refactor this code for cleaner readability, performance, and best practices.')">♻ REFACTOR</button>
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Write comprehensive unit tests with edge cases for this file.')">🧪 TESTS</button>
+              </div>
+
+              <!-- Chat Message History -->
+              <div class="ide-chat-stream" id="ide-chat-stream">
+                <div class="ide-chat-welcome">
+                  <div class="ide-chat-welcome-icon">⚡</div>
+                  <div class="ide-chat-welcome-title">CLANKER DEV AGENT READY</div>
+                  <div class="ide-chat-welcome-sub">Ask questions about your project, propose refactors, or request full feature implementations using your local models.</div>
+                </div>
+              </div>
+
+              <!-- Chat Input Box -->
+              <div class="ide-chat-input-box">
+                <div class="ide-chat-options-row">
+                  <button class="control-chip-btn" id="ide-deliberation-btn" title="Toggle Dual-Mind Deliberation for Coding" onclick="toggleIdeDeliberation()">
+                    <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
+                  </button>
+                  <span class="ide-input-hint">CTRL+ENTER TO TRANSMIT</span>
+                </div>
+                <div class="ide-textarea-wrapper">
+                  <textarea class="ide-chat-textarea" id="ide-chat-input" placeholder="Ask Clanker to code, refactor, or debug..." rows="2" onkeydown="handleIdeInputKey(event)"></textarea>
+                  <button class="ide-send-btn" id="ide-send-btn" onclick="sendIdeMessage()" title="Send Prompt">▶</button>
+                </div>
+              </div>
+            </aside>
+
+          </div><!-- /ide-workspace-body -->
+
+          <!-- BOTTOM PANEL: Terminal / Output Console Drawer -->
+          <div class="ide-bottom-drawer" id="ide-bottom-drawer">
+            <div class="ide-drawer-header">
+              <div class="ide-drawer-tabs">
+                <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">TERMINAL / COMMANDS</button>
+                <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT CHANGES</button>
+                <button class="ide-drawer-tab" id="drawer-tab-diagnostics" onclick="switchDrawerTab('diagnostics')">DIAGNOSTICS</button>
+              </div>
+              <div class="ide-drawer-actions">
+                <button class="ide-drawer-tool-btn" onclick="clearDrawerOutput()" title="Clear Output">CLEAR</button>
+                <button class="ide-drawer-tool-btn" onclick="toggleIdePanel('terminal')" title="Minimize Drawer">▼ CLOSE</button>
+              </div>
+            </div>
+            <div class="ide-drawer-body">
+              <div class="ide-drawer-view active" id="drawer-view-output">
+                <div class="ide-command-runner-row">
+                  <span class="prompt-prefix">&gt;</span>
+                  <input type="text" class="ide-cmd-input" id="ide-terminal-cmd-input" placeholder="Execute project command (e.g. git status, npm test, pytest)..." onkeydown="handleIdeTerminalCommand(event)" />
+                  <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
+                </div>
+                <pre class="ide-terminal-log" id="ide-terminal-log">[DEV CORE] Workspace console initialized. Ready for project commands.</pre>
+              </div>
+              <div class="ide-drawer-view" id="drawer-view-git">
+                <div class="ide-git-summary-container" id="ide-git-summary-container">
+                  <div class="empty-state">NO GIT CHANGES DETECTED</div>
+                </div>
+              </div>
+              <div class="ide-drawer-view" id="drawer-view-diagnostics">
+                <pre class="ide-diagnostics-log" id="ide-diagnostics-log">No build or syntax diagnostics reported.</pre>
+              </div>
+            </div>
+          </div>
+
+        </div><!-- /ide-container -->
+      </div><!-- /ide -->
 
       <!-- ─── TASKS ──────────────────────────────────── -->
       <div class="page" id="page-tasks">
@@ -518,6 +686,8 @@
 <!-- Toast container -->
 <div class="toast-container" id="toast-container"></div>
 
-<script src="/assets/app.js?v=4.6"></script>
+<!-- Monaco Editor Loader -->
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+<script src="/assets/app.js?v=4.7"></script>
 </body>
 </html>
