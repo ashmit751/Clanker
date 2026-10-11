@@ -367,11 +367,12 @@
             <aside class="ide-panel ide-assistant-panel" id="ide-assistant-panel">
               <div class="ide-panel-header">
                 <div class="ide-assistant-title-row">
-                  <span class="ide-panel-title">⚡ CLANKER // DEV AGENT</span>
+                  <span class="ide-panel-title">⚡ CLANKER CODE</span>
                   <div class="ide-assistant-header-right">
                     <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model">
                       <option value="">LOADING MODELS...</option>
                     </select>
+                    <button class="ide-mini-btn" onclick="startNewIdeProjectChat()" title="Start New Chat Session for This Project">+ NEW</button>
                     <button class="ide-mini-icon-btn" onclick="toggleIdePanel('assistant')" title="Minimize AI Assistant">▶</button>
                   </div>
                 </div>
@@ -395,7 +396,7 @@
               <div class="ide-chat-stream" id="ide-chat-stream">
                 <div class="ide-chat-welcome">
                   <div class="ide-chat-welcome-icon">⚡</div>
-                  <div class="ide-chat-welcome-title">CLANKER DEV AGENT READY</div>
+                  <div class="ide-chat-welcome-title">CLANKER CODE READY</div>
                   <div class="ide-chat-welcome-sub">Ask questions about your project, propose refactors, or request full feature implementations using your local models.</div>
                 </div>
               </div>
@@ -406,7 +407,7 @@
                   <button class="control-chip-btn" id="ide-deliberation-btn" title="Toggle Dual-Mind Deliberation for Coding" onclick="toggleIdeDeliberation()">
                     <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
                   </button>
-                  <span class="ide-input-hint">CTRL+ENTER TO TRANSMIT</span>
+                  <span class="ide-input-hint">[ENTER] TRANSMIT &nbsp;·&nbsp; [SHIFT+ENTER] NEWLINE</span>
                 </div>
                 <div class="ide-textarea-wrapper">
                   <textarea class="ide-chat-textarea" id="ide-chat-input" placeholder="Ask Clanker to code, refactor, or debug..." rows="2" onkeydown="handleIdeInputKey(event)"></textarea>

@@ -366,6 +366,10 @@ async def _auto_title(conversation_id: int, messages: list, model: str) -> None:
         title = " ".join(words).strip(" .,!?:;-")
 
         if title:
+            conv = conversation_service.get_conversation(title_db, conversation_id)
+            if conv and conv.title.startswith("CLANKER CODE:"):
+                logger.info(f"Preserving dedicated project workflow title for conversation {conversation_id}: '{conv.title}'")
+                return
             conversation_service.rename_conversation(title_db, conversation_id, title)
             logger.info(f"Auto-titled conversation {conversation_id}: '{title}'")
 
