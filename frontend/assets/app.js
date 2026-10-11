@@ -2505,35 +2505,266 @@ function toggleIdePanel(panelName) {
   }
 }
 
+function switchDrawerTab(tabName) {
+  const tabs = ["output", "git", "diagnostics"];
+  tabs.forEach((t) => {
+    const tabEl = document.getElementById(`drawer-tab-${t}`);
+    const viewEl = document.getElementById(`drawer-view-${t}`);
+    if (tabEl) tabEl.classList.toggle("active", t === tabName);
+    if (viewEl) viewEl.classList.toggle("active", t === tabName);
+  });
+  const drw = document.getElementById("ide-bottom-drawer");
+  if (drw && drw.classList.contains("collapsed")) {
+    toggleIdePanel("terminal");
+  }
+  if (tabName === "git") {
+    refreshGitStatus();
+  }
+}
+
+function openGitDrawerTab() {
+  switchDrawerTab("git");
+}
+
+function clearDrawerOutput() {
+  const log = document.getElementById("ide-terminal-log");
+  if (log) log.textContent = "[Console cleared]\n";
+}
+
+let ideCmdHistory = [];
+let ideCmdHistoryIndex = -1;
+
+function handleIdeTerminalCommand(e) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    runIdeTerminalCommand();
+  } else if (e.key === "ArrowUp") {
+    if (ideCmdHistory.length > 0) {
+      if (ideCmdHistoryIndex === -1) ideCmdHistoryIndex = ideCmdHistory.length - 1;
+      else if (ideCmdHistoryIndex > 0) ideCmdHistoryIndex--;
+      e.target.value = ideCmdHistory[ideCmdHistoryIndex] || "";
+    }
+  } else if (e.key === "ArrowDown") {
+    if (ideCmdHistoryIndex !== -1) {
+      if (ideCmdHistoryIndex < ideCmdHistory.length - 1) {
+        ideCmdHistoryIndex++;
+        e.target.value = ideCmdHistory[ideCmdHistoryIndex] || "";
+      } else {
+        ideCmdHistoryIndex = -1;
+        e.target.value = "";
+      }
+    }
+  }
+}
+
+async function runIdeTerminalCommand() {
+  const input = document.getElementById("ide-terminal-cmd-input");
+  const log = document.getElementById("ide-terminal-log");
+  if (!input || !log) return;
+  const cmd = input.value.trim();
+  if (!cmd) return;
+
+  ideCmdHistory.push(cmd);
+  ideCmdHistoryIndex = -1;
+  input.value = "";
+
+  const timeStr = new Date().toLocaleTimeString();
+  log.textContent += `\n\n[${timeStr}] $ ${cmd}\n`;
+  log.scrollTop = log.scrollHeight;
+
+  try {
+    const res = await API.post("/api/workspace/terminal/run", {
+      folder_path: ideState.activeWorkspace || "",
+      command: cmd,
+    });
+    if (res.output) {
+      log.textContent += res.output;
+    } else if (res.error) {
+      log.textContent += `Error: ${res.error}`;
+    } else {
+      log.textContent += `(Exited with status code ${res.exit_code})`;
+    }
+    log.scrollTop = log.scrollHeight;
+
+    if (cmd.startsWith("git ") || cmd.startsWith("npm ") || cmd.startsWith("pip ")) {
+      refreshGitStatus();
+      refreshFileTree();
+    }
+  } catch (err) {
+    log.textContent += `Execution failed: ${err.message}`;
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
 async function refreshGitStatus() {
   if (!ideState.activeWorkspace) return;
   const pill = document.getElementById("ide-git-branch-text");
+  const badge = document.getElementById("ide-git-branch-badge");
   const container = document.getElementById("ide-git-summary-container");
 
   try {
     const res = await API.get(`/api/workspace/git/status?folder_path=${encodeURIComponent(ideState.activeWorkspace)}`);
     ideState.gitStatus = res;
     if (res.is_git) {
-      if (pill) pill.textContent = `GIT: ${res.branch.toUpperCase()} (${res.files.length} Δ)`;
+      const branchDisplay = res.branch.toUpperCase();
+      if (pill) pill.textContent = `GIT: ${branchDisplay} (${res.files.length} Δ)`;
+      if (badge) badge.textContent = branchDisplay;
       if (container) {
         if (res.files.length === 0) {
           container.innerHTML = '<div class="empty-state">WORKING TREE CLEAN // NO UNCOMMITTED CHANGES</div>';
         } else {
-          container.innerHTML = res.files
-            .map(
-              (f) =>
-                `<div style="padding:4px 0;border-bottom:1px solid var(--border)"><span style="color:var(--orange)">[${f.status}]</span> ${f.file}</div>`
-            )
-            .join("");
+          container.innerHTML = `
+            <div class="ide-git-file-list">
+              ${res.files
+                .map((f) => {
+                  const statusKey = f.status.charAt(0) || "M";
+                  const badgeClass = ["M", "A", "D"].includes(statusKey) ? statusKey : "U";
+                  return `
+                    <div class="ide-git-file-item">
+                      <div class="ide-git-file-left" onclick="openFileInTab('${escHtml(f.file)}')">
+                        <span class="ide-git-badge ${badgeClass}">[${escHtml(f.status)}]</span>
+                        <span>${escHtml(f.file)}</span>
+                      </div>
+                      <button class="ide-mini-btn" onclick="viewGitDiff('${escHtml(f.file)}')" title="View Diff">DIFF</button>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `;
         }
       }
     } else {
       if (pill) pill.textContent = "GIT: NOT INITIALIZED";
+      if (badge) badge.textContent = "NO REPO";
       if (container) container.innerHTML = '<div class="empty-state">DIRECTORY IS NOT A GIT REPOSITORY</div>';
     }
   } catch (err) {
     if (pill) pill.textContent = "GIT: N/A";
   }
+}
+
+async function viewGitDiff(filePath = "") {
+  if (!ideState.activeWorkspace) return;
+  const viewer = document.getElementById("ide-git-diff-viewer");
+  const diffContent = document.getElementById("ide-diff-content");
+  const diffTitle = document.getElementById("ide-git-diff-title");
+  if (!viewer || !diffContent) return;
+
+  viewer.style.display = "flex";
+  diffTitle.textContent = filePath ? `DIFF // ${filePath}` : "WORKING TREE DIFF";
+  diffContent.textContent = "Loading diff...";
+
+  try {
+    const url = `/api/workspace/git/diff?folder_path=${encodeURIComponent(ideState.activeWorkspace)}${filePath ? `&file_path=${encodeURIComponent(filePath)}` : ""}`;
+    const res = await API.get(url);
+    if (!res.diff || res.is_empty) {
+      diffContent.innerHTML = '<span style="color:var(--text-muted)">// No differences detected</span>';
+      return;
+    }
+    const lines = res.diff.split("\n");
+    const formatted = lines
+      .map((line) => {
+        const esc = escHtml(line);
+        if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-line-add">${esc}</span>`;
+        if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-line-del">${esc}</span>`;
+        if (line.startsWith("@@")) return `<span class="diff-line-hunk">${esc}</span>`;
+        return esc;
+      })
+      .join("\n");
+    diffContent.innerHTML = formatted;
+  } catch (err) {
+    diffContent.textContent = `Failed to load diff: ${err.message}`;
+  }
+}
+
+function closeGitDiff() {
+  const viewer = document.getElementById("ide-git-diff-viewer");
+  if (viewer) viewer.style.display = "none";
+}
+
+function handleGitCommitKey(e) {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    submitGitCommit();
+  }
+}
+
+function openGitCommitPrompt() {
+  switchDrawerTab("git");
+  setTimeout(() => {
+    document.getElementById("ide-git-commit-msg")?.focus();
+  }, 100);
+}
+
+async function submitGitCommit() {
+  if (!ideState.activeWorkspace) return;
+  const input = document.getElementById("ide-git-commit-msg");
+  const msg = input ? input.value.trim() : "";
+  if (!msg) {
+    toast("Please enter a commit message", "error");
+    input?.focus();
+    return;
+  }
+
+  try {
+    toast("Creating Git commit...", "info");
+    const res = await API.post("/api/workspace/git/commit", {
+      folder_path: ideState.activeWorkspace,
+      message: msg,
+    });
+    if (res.success) {
+      toast(`COMMITTED: [${res.commit_hash || "HEAD"}] ${msg}`, "success");
+      if (input) input.value = "";
+      closeGitDiff();
+      await refreshGitStatus();
+    } else {
+      toast(`Commit failed: ${res.error || res.output}`, "error");
+    }
+  } catch (err) {
+    toast(`Commit error: ${err.message}`, "error");
+  }
+}
+
+async function triggerGitPush() {
+  if (!ideState.activeWorkspace) return;
+  try {
+    toast("Pushing commits to remote...", "info");
+    const res = await API.post("/api/workspace/git/push", {
+      folder_path: ideState.activeWorkspace,
+    });
+    if (res.success) {
+      toast(res.message || "Pushed successfully to remote", "success");
+      await refreshGitStatus();
+    } else {
+      toast(`Push failed: ${res.output || res.error}`, "error");
+    }
+  } catch (err) {
+    toast(`Push error: ${err.message}`, "error");
+  }
+}
+
+async function triggerGitPull() {
+  if (!ideState.activeWorkspace) return;
+  try {
+    toast("Pulling changes from remote...", "info");
+    const res = await API.post("/api/workspace/git/pull", {
+      folder_path: ideState.activeWorkspace,
+    });
+    if (res.success) {
+      toast(res.message || "Pulled successfully", "success");
+      await refreshGitStatus();
+      await refreshFileTree();
+    } else {
+      toast(`Pull failed: ${res.output || res.error}`, "error");
+    }
+  } catch (err) {
+    toast(`Pull error: ${err.message}`, "error");
+  }
+}
+
+function promptCopilotCommit() {
+  sendQuickPrompt("Inspect our current uncommitted git changes, formulate a concise conventional commit message, commit the changes using git_commit, and push to remote using git_push.");
 }
 
 async function loadIdeModels() {
@@ -2643,6 +2874,19 @@ async function sendIdeMessage() {
     const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
     if (tab) {
       contextHeader += `[ACTIVE OPEN FILE: ${tab.name} (${tab.language}) | Path: ${tab.path}]\n`;
+
+      // Check for user-selected / highlighted code in Monaco Editor
+      if (ideState.monacoEditor) {
+        const selection = ideState.monacoEditor.getSelection();
+        if (selection && !selection.isEmpty()) {
+          const model = ideState.monacoEditor.getModel();
+          const selectedText = model ? model.getValueInRange(selection) : "";
+          if (selectedText.trim()) {
+            contextHeader += `[USER HIGHLIGHTED/SELECTED CODE (Lines ${selection.startLineNumber}-${selection.endLineNumber})]:\n\`\`\`${tab.language}\n${selectedText}\n\`\`\`\n\n`;
+          }
+        }
+      }
+
       const editorCode = ideState.monacoEditor ? ideState.monacoEditor.getValue() : tab.content;
       const codeSnippet = editorCode.slice(0, 15000);
       contextHeader += `\`\`\`${tab.language}\n${codeSnippet}\n\`\`\`\n\n`;

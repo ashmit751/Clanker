@@ -424,6 +424,228 @@ class WorkspaceService:
             logger.error(f"Failed to get git status for {folder_path}: {e}")
             return {"is_git": True, "error": str(e), "files": []}
 
+    def git_commit(
+        self,
+        folder_path: str,
+        message: str,
+        files: Optional[List[str]] = None,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """Stage files and commit in the workspace Git repository."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+
+        p = Path(folder_path).resolve()
+        if not (p / ".git").exists():
+            raise ValueError(f"Directory is not a Git repository: {folder_path}")
+
+        if not message or not message.strip():
+            raise ValueError("Commit message cannot be empty.")
+
+        try:
+            # Stage files
+            if files and len(files) > 0:
+                for f in files:
+                    subprocess.run(["git", "add", f], cwd=str(p), check=True, capture_output=True, text=True, timeout=10)
+            else:
+                subprocess.run(["git", "add", "."], cwd=str(p), check=True, capture_output=True, text=True, timeout=10)
+
+            commit_res = subprocess.run(
+                ["git", "commit", "-m", message.strip()],
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+
+            branch_res = subprocess.run(["git", "branch", "--show-current"], cwd=str(p), capture_output=True, text=True, timeout=5)
+            branch = branch_res.stdout.strip() or "HEAD"
+
+            log_res = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(p), capture_output=True, text=True, timeout=5)
+            commit_hash = log_res.stdout.strip()
+
+            return {
+                "success": commit_res.returncode == 0,
+                "exit_code": commit_res.returncode,
+                "commit_hash": commit_hash,
+                "branch": branch,
+                "message": message.strip(),
+                "output": commit_res.stdout.strip() or commit_res.stderr.strip(),
+            }
+        except subprocess.CalledProcessError as e:
+            return {"success": False, "error": e.stderr or str(e)}
+        except Exception as e:
+            logger.error(f"Git commit failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    def git_push(
+        self,
+        folder_path: str,
+        remote: str = "origin",
+        branch: Optional[str] = None,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """Push commits to remote Git repository."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+
+        p = Path(folder_path).resolve()
+        if not (p / ".git").exists():
+            raise ValueError(f"Directory is not a Git repository: {folder_path}")
+
+        try:
+            if not branch:
+                b_res = subprocess.run(["git", "branch", "--show-current"], cwd=str(p), capture_output=True, text=True, timeout=5)
+                branch = b_res.stdout.strip() or "main"
+
+            push_res = subprocess.run(
+                ["git", "push", "-u", remote, branch],
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                timeout=45,
+            )
+
+            success = push_res.returncode == 0
+            output = push_res.stdout.strip() or push_res.stderr.strip()
+            return {
+                "success": success,
+                "exit_code": push_res.returncode,
+                "remote": remote,
+                "branch": branch,
+                "output": output,
+                "message": f"Successfully pushed to {remote}/{branch}" if success else f"Push failed: {output}",
+            }
+        except Exception as e:
+            logger.error(f"Git push failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    def git_pull(
+        self,
+        folder_path: str,
+        remote: str = "origin",
+        branch: Optional[str] = None,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """Pull latest changes from remote Git repository."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+
+        p = Path(folder_path).resolve()
+        if not (p / ".git").exists():
+            raise ValueError(f"Directory is not a Git repository: {folder_path}")
+
+        try:
+            pull_cmd = ["git", "pull"]
+            if branch:
+                pull_cmd.extend([remote, branch])
+
+            pull_res = subprocess.run(pull_cmd, cwd=str(p), capture_output=True, text=True, timeout=45)
+            success = pull_res.returncode == 0
+            output = pull_res.stdout.strip() or pull_res.stderr.strip()
+            return {
+                "success": success,
+                "exit_code": pull_res.returncode,
+                "output": output,
+                "message": "Git pull completed successfully" if success else f"Pull failed: {output}",
+            }
+        except Exception as e:
+            logger.error(f"Git pull failed: {e}")
+            return {"success": False, "error": str(e)}
+
+    def git_diff(
+        self,
+        folder_path: str,
+        file_path: Optional[str] = None,
+        staged: bool = False,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """Get git diff for uncommitted changes."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+
+        p = Path(folder_path).resolve()
+        if not (p / ".git").exists():
+            raise ValueError(f"Directory is not a Git repository: {folder_path}")
+
+        try:
+            cmd = ["git", "diff"]
+            if staged:
+                cmd.append("--cached")
+            if file_path:
+                cmd.extend(["--", file_path])
+
+            diff_res = subprocess.run(
+                cmd,
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+            )
+            stdout = diff_res.stdout or ""
+            return {
+                "success": True,
+                "diff": stdout.strip(),
+                "is_empty": len(stdout.strip()) == 0,
+            }
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def run_command(
+        self,
+        folder_path: str,
+        command: str,
+        timeout: int = 60,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """Execute a shell command inside the workspace directory."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+
+        p = Path(folder_path).resolve()
+        if not p.exists() or not p.is_dir():
+            raise FileNotFoundError(f"Directory not found: {folder_path}")
+
+        if not command or not command.strip():
+            raise ValueError("Command cannot be empty.")
+
+        try:
+            res = subprocess.run(
+                command,
+                shell=True,
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                timeout=max(5, min(180, timeout)),
+                errors="replace",
+            )
+            return {
+                "success": res.returncode == 0,
+                "exit_code": res.returncode,
+                "command": command,
+                "cwd": str(p),
+                "stdout": res.stdout,
+                "stderr": res.stderr,
+                "output": (res.stdout + ("\n" + res.stderr if res.stderr else "")).strip(),
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "success": False,
+                "exit_code": -1,
+                "command": command,
+                "error": f"Command timed out after {timeout} seconds",
+            }
+        except Exception as e:
+            logger.error(f"Command execution error: {e}")
+            return {
+                "success": False,
+                "exit_code": -1,
+                "command": command,
+                "error": str(e),
+            }
+
     def search_workspace(
         self,
         folder_path: str,

@@ -3059,6 +3059,139 @@ body::after {
   color: var(--text-primary);
 }
 
+/* ─── CLANKER CODE GIT & SOURCE CONTROL PANE ─────────────────── */
+
+.ide-git-pane {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  gap: 8px;
+}
+.ide-git-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.ide-git-controls-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ide-git-label {
+  font-family: var(--font-hud);
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 1px;
+}
+.ide-git-branch-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--cyan);
+  background: rgba(0, 212, 255, 0.1);
+  border: 1px solid rgba(0, 212, 255, 0.3);
+  padding: 1px 6px;
+  border-radius: 2px;
+}
+.ide-git-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ide-git-commit-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ide-git-commit-input {
+  flex: 1;
+  background: var(--void);
+  border: 1px solid var(--border);
+  color: var(--text-bright);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 5px 8px;
+  outline: none;
+}
+.ide-git-commit-input:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--glow-sm);
+}
+
+.ide-git-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ide-git-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--deep);
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  transition: all 0.1s ease;
+}
+.ide-git-file-item:hover {
+  border-color: var(--cyan);
+  background: var(--surface);
+}
+.ide-git-file-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  flex: 1;
+}
+.ide-git-badge {
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+.ide-git-badge.M { background: rgba(255, 170, 0, 0.15); color: var(--orange); border: 1px solid rgba(255, 170, 0, 0.3); }
+.ide-git-badge.A { background: rgba(0, 255, 150, 0.15); color: var(--green); border: 1px solid rgba(0, 255, 150, 0.3); }
+.ide-git-badge.D { background: rgba(255, 60, 60, 0.15); color: var(--red); border: 1px solid rgba(255, 60, 60, 0.3); }
+.ide-git-badge.U { background: rgba(0, 212, 255, 0.15); color: var(--cyan); border: 1px solid rgba(0, 212, 255, 0.3); }
+
+.ide-git-diff-viewer {
+  display: flex;
+  flex-direction: column;
+  background: var(--void);
+  border: 1px solid var(--border);
+  margin-bottom: 6px;
+  max-height: 220px;
+}
+.ide-git-diff-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  background: var(--deep);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--cyan);
+}
+.ide-diff-content {
+  margin: 0;
+  padding: 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.diff-line-add { color: #5af78e; background: rgba(90, 247, 142, 0.08); display: block; }
+.diff-line-del { color: #ff5c57; background: rgba(255, 92, 87, 0.08); display: block; }
+.diff-line-hunk { color: #57c7ff; font-weight: 700; display: block; }
+
 @media (max-width: 900px) {
   .ide-explorer-panel {
     width: 200px;

@@ -292,10 +292,13 @@
               </div>
               <button class="ide-tool-btn" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN FOLDER</button>
               <button class="ide-tool-btn" onclick="refreshFileTree()" title="Refresh Explorer">🔄 REFRESH</button>
-              <div class="ide-git-pill" id="ide-git-status-pill" title="Git Branch and Status">
+              <div class="ide-git-pill" id="ide-git-status-pill" title="Click to view Git changes" onclick="openGitDrawerTab()">
                 <span class="ide-git-dot"></span>
                 <span id="ide-git-branch-text">GIT: CHECKING...</span>
               </div>
+              <button class="ide-tool-btn" onclick="triggerGitPull()" title="Git Pull (Sync remote changes)">⬇ PULL</button>
+              <button class="ide-tool-btn" onclick="triggerGitPush()" title="Git Push (Upload committed changes)">⬆ PUSH</button>
+              <button class="ide-tool-btn" onclick="openGitCommitPrompt()" title="Commit changes">✓ COMMIT</button>
             </div>
 
             <div class="ide-toolbar-right">
@@ -390,6 +393,9 @@
                 <button class="ide-chip-btn" onclick="sendQuickPrompt('Find bugs, potential edge case failures, or logic issues in this code.')">🐞 FIND BUGS</button>
                 <button class="ide-chip-btn" onclick="sendQuickPrompt('Refactor this code for cleaner readability, performance, and best practices.')">♻ REFACTOR</button>
                 <button class="ide-chip-btn" onclick="sendQuickPrompt('Write comprehensive unit tests with edge cases for this file.')">🧪 TESTS</button>
+                <button class="ide-chip-btn" onclick="promptCopilotCommit()">📝 COMMIT</button>
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Push all committed changes to the remote repository using git_push.')">⬆ PUSH</button>
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Run the project test suite using run_workspace_command and report results.')">▶ RUN TESTS</button>
               </div>
 
               <!-- Chat Message History -->
@@ -397,7 +403,7 @@
                 <div class="ide-chat-welcome">
                   <div class="ide-chat-welcome-icon">⚡</div>
                   <div class="ide-chat-welcome-title">CLANKER CODE READY</div>
-                  <div class="ide-chat-welcome-sub">Ask questions about your project, propose refactors, or request full feature implementations using your local models.</div>
+                  <div class="ide-chat-welcome-sub">Ask questions about your project, propose refactors, run tests, or request full feature implementations using your local models.</div>
                 </div>
               </div>
 
@@ -426,7 +432,7 @@
             <div class="ide-drawer-header">
               <div class="ide-drawer-tabs">
                 <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">TERMINAL / COMMANDS</button>
-                <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT CHANGES</button>
+                <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT SOURCE CONTROL</button>
                 <button class="ide-drawer-tab" id="drawer-tab-diagnostics" onclick="switchDrawerTab('diagnostics')">DIAGNOSTICS</button>
               </div>
               <div class="ide-drawer-actions">
@@ -438,14 +444,42 @@
               <div class="ide-drawer-view active" id="drawer-view-output">
                 <div class="ide-command-runner-row">
                   <span class="prompt-prefix">&gt;</span>
-                  <input type="text" class="ide-cmd-input" id="ide-terminal-cmd-input" placeholder="Execute project command (e.g. git status, npm test, pytest)..." onkeydown="handleIdeTerminalCommand(event)" />
+                  <input type="text" class="ide-cmd-input" id="ide-terminal-cmd-input" placeholder="Execute project command (e.g. git status, git log -n 5, npm test, pytest)..." onkeydown="handleIdeTerminalCommand(event)" />
                   <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
                 </div>
                 <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Workspace console initialized. Ready for project commands.</pre>
               </div>
               <div class="ide-drawer-view" id="drawer-view-git">
-                <div class="ide-git-summary-container" id="ide-git-summary-container">
-                  <div class="empty-state">NO GIT CHANGES DETECTED</div>
+                <div class="ide-git-pane">
+                  <div class="ide-git-controls-bar">
+                    <div class="ide-git-controls-left">
+                      <span class="ide-git-label">BRANCH:</span>
+                      <span class="ide-git-branch-badge" id="ide-git-branch-badge">CHECKING...</span>
+                    </div>
+                    <div class="ide-git-controls-right">
+                      <button class="ide-mini-btn" onclick="refreshGitStatus()" title="Refresh Git Status">🔄 REFRESH</button>
+                      <button class="ide-mini-btn" onclick="triggerGitPull()" title="Pull from Remote">⬇ PULL</button>
+                      <button class="ide-mini-btn" onclick="triggerGitPush()" title="Push to Remote">⬆ PUSH</button>
+                      <button class="ide-mini-btn" style="color:var(--cyan);border-color:var(--cyan)" onclick="promptCopilotCommit()" title="Let Clanker write message and commit">⚡ COPILOT COMMIT</button>
+                    </div>
+                  </div>
+
+                  <div class="ide-git-commit-form">
+                    <input type="text" class="ide-git-commit-input" id="ide-git-commit-msg" placeholder="Commit message (Enter to commit)..." onkeydown="handleGitCommitKey(event)" />
+                    <button class="ide-cmd-exec-btn" onclick="submitGitCommit()">✓ COMMIT</button>
+                  </div>
+
+                  <div class="ide-git-diff-viewer" id="ide-git-diff-viewer" style="display:none">
+                    <div class="ide-git-diff-header">
+                      <span id="ide-git-diff-title">GIT DIFF</span>
+                      <button class="ide-mini-btn" onclick="closeGitDiff()">× CLOSE DIFF</button>
+                    </div>
+                    <pre class="ide-diff-content" id="ide-diff-content"></pre>
+                  </div>
+
+                  <div class="ide-git-summary-container" id="ide-git-summary-container">
+                    <div class="empty-state">NO GIT CHANGES DETECTED</div>
+                  </div>
                 </div>
               </div>
               <div class="ide-drawer-view" id="drawer-view-diagnostics">

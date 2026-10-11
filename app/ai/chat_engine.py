@@ -242,6 +242,12 @@ async def chat_stream(
             "search_workspace_code",
             "write_workspace_file",
             "edit_workspace_file",
+            "git_status",
+            "git_commit",
+            "git_push",
+            "git_pull",
+            "git_diff",
+            "run_workspace_command",
         }
         has_workspace = any(call.get("tool") in workspace_tools for call in tool_calls)
 

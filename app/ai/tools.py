@@ -733,6 +733,111 @@ def edit_workspace_file(db: Session, file_path: str, target_text: str, replaceme
 
 
 @registry.register(
+    "git_status",
+    "Inspect the Git status, current branch, and uncommitted modified/untracked files in the active project.",
+    {
+        "folder_path": "string (optional) — project path; defaults to active workspace",
+    },
+)
+def git_status_tool(db: Session, folder_path: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        return workspace_service.get_git_status(target, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_commit",
+    "Stage workspace changes and create a Git commit with a descriptive message.",
+    {
+        "message": "string (required) — commit message describing the changes made",
+        "folder_path": "string (optional) — project path; defaults to active workspace",
+    },
+)
+def git_commit_tool(db: Session, message: str, folder_path: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        return workspace_service.git_commit(target, message=message, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_push",
+    "Push local Git commits to the remote repository (e.g. origin main).",
+    {
+        "remote": "string (optional, default: 'origin') — remote name",
+        "branch": "string (optional) — branch to push; defaults to current branch",
+        "folder_path": "string (optional) — project path; defaults to active workspace",
+    },
+)
+def git_push_tool(db: Session, remote: str = "origin", branch: str = "", folder_path: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        return workspace_service.git_push(target, remote=remote, branch=branch or None, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_pull",
+    "Pull latest changes from the remote Git repository into the active workspace.",
+    {
+        "remote": "string (optional, default: 'origin') — remote name",
+        "branch": "string (optional) — branch to pull; defaults to current branch",
+        "folder_path": "string (optional) — project path; defaults to active workspace",
+    },
+)
+def git_pull_tool(db: Session, remote: str = "origin", branch: str = "", folder_path: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        return workspace_service.git_pull(target, remote=remote, branch=branch or None, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_diff",
+    "View the uncommitted Git diff of modifications in the workspace or a specific file.",
+    {
+        "file_path": "string (optional) — relative file path to view diff for",
+        "staged": "boolean (optional, default: false) — inspect staged changes only",
+        "folder_path": "string (optional) — project path; defaults to active workspace",
+    },
+)
+def git_diff_tool(db: Session, file_path: str = "", staged: bool = False, folder_path: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        return workspace_service.git_diff(target, file_path=file_path or None, staged=staged, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "run_workspace_command",
+    "Run terminal/shell commands in the project workspace (e.g. 'npm test', 'pytest', 'git status', 'npm run build', 'pip install').",
+    {
+        "command": "string (required) — command line string to execute",
+        "folder_path": "string (optional) — directory to run in; defaults to active workspace",
+        "timeout": "integer (optional, default: 60) — timeout in seconds",
+    },
+)
+def run_workspace_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        return workspace_service.run_command(target, command=command, timeout=timeout, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
     "open_action",
     "Open a configured folder, URL, or application by name.",
     {"action_name": "string (required) — name of the configured action"},
