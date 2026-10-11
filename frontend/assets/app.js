@@ -2196,6 +2196,7 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
 
   await refreshFileTree();
   await refreshGitStatus();
+  await loadIdeConversationForWorkspace(folderPath);
 }
 
 async function refreshFileTree() {
@@ -2626,9 +2627,11 @@ async function sendIdeMessage() {
   const assistantBubble = appendIdeChatMessage("assistant", "");
   const thinkingContainer = document.createElement("div");
   thinkingContainer.className = "ide-assistant-thinking";
+  thinkingContainer.style.display = "none";
   assistantBubble.prepend(thinkingContainer);
+  const bubbleContent = assistantBubble.querySelector(".bubble-content");
 
-  const modelChoice = document.getElementById("ide-assistant-model")?.value || ideState.selectedModel;
+  const modelChoice = document.getElementById("ide-assistant-model")?.value || ideState.selectedModel || "qwen3:8b";
 
   try {
     const resp = await fetch(`/api/chat/conversations/${ideState.conversationId}/send`, {
@@ -2641,35 +2644,110 @@ async function sendIdeMessage() {
       }),
     });
 
+    if (!resp.ok) {
+      const errDetail = await resp.text();
+      throw new Error(`Server error ${resp.status}: ${errDetail}`);
+    }
+
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
+    let buffer = "";
     let accumulatedContent = "";
+    let thinkingText = "";
 
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      const chunk = decoder.decode(value);
-      const lines = chunk.split("\n");
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+
       for (const line of lines) {
-        if (line.startsWith("data: ")) {
-          try {
-            const data = JSON.parse(line.slice(6));
-            if (data.type === "thinking") {
-              thinkingContainer.textContent = data.content;
-            } else if (data.type === "content") {
-              accumulatedContent += data.content;
-              assistantBubble.querySelector(".bubble-content").innerHTML = marked.parse(accumulatedContent);
-              document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
-            }
-          } catch (e) {}
+        if (!line.startsWith("data: ")) continue;
+        const rawData = line.slice(6).trim();
+        if (rawData === "[DONE]") {
+          if (thinkingContainer && !thinkingText) thinkingContainer.remove();
+          break;
+        }
+
+        try {
+          const data = JSON.parse(rawData);
+          if (data.type === "thinking") {
+            const tText = data.text !== undefined ? data.text : (data.content || "");
+            thinkingText += tText;
+            thinkingContainer.style.display = "flex";
+            const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
+            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> ANALYZING: ${escHtml(snippet)}...`;
+            document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+          } else if (data.type === "content") {
+            const cText = data.text !== undefined ? data.text : (data.content || "");
+            accumulatedContent += cText;
+            bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
+            document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+          } else if (data.type === "error") {
+            bubbleContent.innerHTML = `<span style="color:var(--red)">⚠ ${escHtml(data.text || data.content || "Error")}</span>`;
+          }
+        } catch (e) {
+          if (rawData && !rawData.startsWith("[DONE]")) {
+            accumulatedContent += rawData;
+            bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
+          }
         }
       }
     }
+
+    if (!accumulatedContent.trim()) {
+      bubbleContent.innerHTML = '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
+    }
   } catch (err) {
-    assistantBubble.querySelector(".bubble-content").textContent = `Error: ${err.message}`;
+    bubbleContent.innerHTML = `<span style="color:var(--red)">Error: ${escHtml(err.message)}</span>`;
   } finally {
     ideState.isAssistantBusy = false;
-    document.getElementById("ide-send-btn").disabled = false;
+    const sendBtn = document.getElementById("ide-send-btn");
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
+async function loadIdeConversationForWorkspace(folderPath) {
+  if (!folderPath) return;
+  const folderName = folderPath.split("\\").pop();
+  const stream = document.getElementById("ide-chat-stream");
+  if (!stream) return;
+
+  try {
+    const list = await API.get("/api/chat/conversations");
+    const existing = list.find((c) => c.title.includes(`CLANKER CODE: ${folderName}`) || c.title.includes(`IDE: ${folderName}`));
+
+    if (existing) {
+      ideState.conversationId = existing.id;
+      const fullConv = await API.get(`/api/chat/conversations/${existing.id}`);
+      if (fullConv && fullConv.messages && fullConv.messages.length > 0) {
+        stream.innerHTML = "";
+        fullConv.messages.forEach((m) => {
+          let cleanContent = m.content;
+          if (m.role === "user" && cleanContent.includes("USER REQUEST:\n")) {
+            cleanContent = cleanContent.split("USER REQUEST:\n")[1] || cleanContent;
+          }
+          appendIdeChatMessage(m.role, cleanContent);
+        });
+        stream.scrollTo({ top: stream.scrollHeight, behavior: "smooth" });
+        return;
+      }
+    } else {
+      ideState.conversationId = null;
+    }
+
+    // Default welcome state if no messages
+    stream.innerHTML = `
+      <div class="ide-chat-welcome">
+        <div class="ide-chat-welcome-icon">⚡</div>
+        <div class="ide-chat-welcome-title">CLANKER DEV AGENT READY</div>
+        <div class="ide-chat-welcome-sub">Ask questions about your project, propose refactors, or request feature implementations using your local models.</div>
+      </div>
+    `;
+  } catch (err) {
+    console.warn("Could not load workspace chat:", err);
   }
 }
 
