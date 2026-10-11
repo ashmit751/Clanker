@@ -2586,6 +2586,33 @@ function handleIdeInputKey(e) {
   }
 }
 
+function formatProjectTreeSummary(treeNode, maxEntries = 60) {
+  if (!treeNode) return "";
+  const lines = [];
+  function traverse(node, prefix = "") {
+    if (lines.length >= maxEntries) return;
+    if (node.is_dir) {
+      if (node !== treeNode) {
+        lines.push(`${prefix}📁 ${node.name}/`);
+      }
+      if (node.children) {
+        const nextPrefix = node === treeNode ? "" : prefix + "  ";
+        for (const child of node.children) {
+          traverse(child, nextPrefix);
+          if (lines.length >= maxEntries) break;
+        }
+      }
+    } else {
+      lines.push(`${prefix}📄 ${node.name}`);
+    }
+  }
+  traverse(treeNode, "");
+  if (lines.length >= maxEntries) {
+    lines.push("  ... [additional project files available via list_workspace_files]");
+  }
+  return lines.join("\n");
+}
+
 async function sendIdeMessage() {
   const input = document.getElementById("ide-chat-input");
   const text = input ? input.value.trim() : "";
@@ -2597,11 +2624,25 @@ async function sendIdeMessage() {
 
   appendIdeChatMessage("user", text);
 
-  let contextHeader = `[PROJECT WORKSPACE: ${ideState.activeWorkspace || "None"}]\n`;
+  // Ensure active workspace tree is loaded
+  if (!ideState.fileTree && ideState.activeWorkspace) {
+    try {
+      ideState.fileTree = await API.get(`/api/workspace/tree?folder_path=${encodeURIComponent(ideState.activeWorkspace)}`);
+    } catch (_) {}
+  }
+
+  let contextHeader = `[PROJECT WORKSPACE ROOT: ${ideState.activeWorkspace || "None"}]\n`;
+  if (ideState.fileTree) {
+    const treeSummary = formatProjectTreeSummary(ideState.fileTree);
+    if (treeSummary) {
+      contextHeader += `[PROJECT FOLDERS & FILES]:\n${treeSummary}\n\n`;
+    }
+  }
+
   if (ideState.activeTabPath) {
     const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
     if (tab) {
-      contextHeader += `[ACTIVE FILE: ${tab.name} (${tab.language})]\n`;
+      contextHeader += `[ACTIVE OPEN FILE: ${tab.name} (${tab.language}) | Path: ${tab.path}]\n`;
       const editorCode = ideState.monacoEditor ? ideState.monacoEditor.getValue() : tab.content;
       const codeSnippet = editorCode.slice(0, 15000);
       contextHeader += `\`\`\`${tab.language}\n${codeSnippet}\n\`\`\`\n\n`;
@@ -2706,6 +2747,28 @@ async function sendIdeMessage() {
     ideState.isAssistantBusy = false;
     const sendBtn = document.getElementById("ide-send-btn");
     if (sendBtn) sendBtn.disabled = false;
+
+    // Auto-refresh file tree, git status, and reload open editor tab if updated on disk
+    if (ideState.activeWorkspace) {
+      refreshFileTree().catch(() => {});
+      refreshGitStatus().catch(() => {});
+      if (ideState.activeTabPath) {
+        const currentActive = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+        if (currentActive && !currentActive.isDirty) {
+          API.get(`/api/workspace/file?file_path=${encodeURIComponent(currentActive.path)}`)
+            .then((fresh) => {
+              if (fresh && fresh.content && fresh.content !== currentActive.content) {
+                currentActive.content = fresh.content;
+                currentActive.originalContent = fresh.content;
+                if (ideState.monacoEditor) {
+                  ideState.monacoEditor.setValue(fresh.content);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    }
   }
 }
 

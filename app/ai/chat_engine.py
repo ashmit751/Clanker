@@ -236,6 +236,15 @@ async def chat_stream(
         # Format tool results for clean follow-up
         tool_result_text = json.dumps(tool_results, indent=2)
 
+        workspace_tools = {
+            "list_workspace_files",
+            "read_workspace_file",
+            "search_workspace_code",
+            "write_workspace_file",
+            "edit_workspace_file",
+        }
+        has_workspace = any(call.get("tool") in workspace_tools for call in tool_calls)
+
         if has_research:
             follow_up_instruction = (
                 f"[System: Web research results:\n{tool_result_text}\n\n"
@@ -248,6 +257,17 @@ async def chat_stream(
                 "- Keep your tone direct, intelligent, and capable — never say 'sir' or sound like a formal butler.\n"
                 "- Do NOT invent sources or URLs; only link to genuine URLs from the search results.\n"
                 "- Do NOT output any raw JSON, tool call tags, or code blocks for the response.]"
+            )
+        elif has_workspace:
+            follow_up_instruction = (
+                f"[System: Workspace & Code Tool execution results:\n{tool_result_text}\n\n"
+                "Instructions for your response:\n"
+                "- Answer the user's coding request clearly, accurately, and thoroughly using the results above.\n"
+                "- If files or directories were inspected, explain what was found or present the relevant source code/architecture.\n"
+                "- If code was written or edited, confirm which files were updated and summarize the changes made.\n"
+                "- You can use markdown code blocks to explain or showcase code.\n"
+                "- Keep your tone direct, intelligent, and capable as an engineering partner. Never sound formal or sycophantic.\n"
+                "- Do NOT output raw JSON or tool tags in your final text.]"
             )
         else:
             follow_up_instruction = (

@@ -68,17 +68,44 @@ class WorkspaceService:
             Path(os.getcwd()).resolve(),
             Path(r"c:\Users\win10\Documents\GitHub").resolve(),
         ]
+        self.active_workspace_path: Optional[str] = str(Path(os.getcwd()).resolve())
+
+    def set_active_workspace(self, folder_path: str):
+        """Set the active workspace path currently open in CLANKER CODE."""
+        try:
+            p = Path(folder_path).resolve()
+            if p.exists() and p.is_dir():
+                self.active_workspace_path = str(p)
+        except Exception as e:
+            logger.warning(f"Failed to set active workspace {folder_path}: {e}")
+
+    def get_active_workspace(self) -> Path:
+        """Get the active workspace root Path."""
+        if self.active_workspace_path:
+            p = Path(self.active_workspace_path).resolve()
+            if p.exists():
+                return p
+        return Path(os.getcwd()).resolve()
 
     def _get_allowed_roots(self, db: Optional[Session] = None) -> List[Path]:
         """Collect all approved roots from database and defaults."""
-        roots = list(self.default_roots)
+        roots = []
+        if self.active_workspace_path:
+            act = Path(self.active_workspace_path).resolve()
+            if act.exists():
+                roots.append(act)
+
+        for r in self.default_roots:
+            if r not in roots:
+                roots.append(r)
+
         if db:
             # Add folders from approved_folders
             try:
                 approved = db.scalars(select(ApprovedFolder)).all()
                 for f in approved:
                     p = Path(f.path).resolve()
-                    if p.exists():
+                    if p.exists() and p not in roots:
                         roots.append(p)
             except Exception:
                 pass
@@ -88,7 +115,7 @@ class WorkspaceService:
                 for pr in projects:
                     if pr.folder_path:
                         p = Path(pr.folder_path).resolve()
-                        if p.exists():
+                        if p.exists() and p not in roots:
                             roots.append(p)
             except Exception:
                 pass
@@ -193,6 +220,8 @@ class WorkspaceService:
         root = Path(folder_path).resolve()
         if not root.exists() or not root.is_dir():
             raise FileNotFoundError(f"Workspace directory not found: '{folder_path}'")
+
+        self.set_active_workspace(folder_path)
 
         def scan_dir(p: Path, depth: int) -> Dict[str, Any]:
             children = []
@@ -394,6 +423,64 @@ class WorkspaceService:
         except Exception as e:
             logger.error(f"Failed to get git status for {folder_path}: {e}")
             return {"is_git": True, "error": str(e), "files": []}
+
+    def search_workspace(
+        self,
+        folder_path: str,
+        query: str,
+        extension: Optional[str] = None,
+        max_results: int = 30,
+        db: Optional[Session] = None,
+    ) -> List[Dict[str, Any]]:
+        """Search text across source files in the project workspace."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError(f"Access denied: '{folder_path}' is outside approved workspaces.")
+
+        root = Path(folder_path).resolve()
+        if not root.exists():
+            raise FileNotFoundError(f"Directory not found: '{folder_path}'")
+
+        results = []
+        q_lower = query.lower()
+
+        for dirpath, dirnames, filenames in os.walk(root):
+            # Prune ignored and hidden directories
+            dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".")]
+
+            for fname in filenames:
+                if self.is_sensitive(fname):
+                    continue
+                p = Path(dirpath) / fname
+                ext = p.suffix.lower()
+                if extension and ext != extension.lower():
+                    continue
+                if ext not in TEXT_EXTENSIONS:
+                    continue
+
+                try:
+                    stat = p.stat()
+                    if stat.st_size > 2 * 1024 * 1024:  # skip files > 2MB
+                        continue
+                    try:
+                        content = p.read_text(encoding="utf-8")
+                    except UnicodeDecodeError:
+                        content = p.read_text(encoding="cp1252", errors="ignore")
+
+                    for line_num, line in enumerate(content.splitlines(), start=1):
+                        if q_lower in line.lower():
+                            rel_path = str(p.relative_to(root))
+                            results.append({
+                                "file": rel_path,
+                                "path": str(p),
+                                "line": line_num,
+                                "snippet": line.strip()[:200],
+                            })
+                            if len(results) >= max_results:
+                                return results
+                except Exception:
+                    continue
+
+        return results
 
 
 workspace_service = WorkspaceService()

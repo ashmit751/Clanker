@@ -557,6 +557,181 @@ def read_file_tool(db: Session, file_path: str) -> dict:
         return {"error": str(e)}
 
 
+# ─── CLANKER CODE Workspace Tools ──────────────────────────────────────────
+
+@registry.register(
+    "list_workspace_files",
+    "List files and directories in the active project workspace. Use this to see the project's folder structure, files, and architecture.",
+    {
+        "folder_path": "string (optional) — subfolder or project path; defaults to active workspace",
+        "max_depth": "integer (optional, default: 4) — directory traversal depth",
+    },
+)
+def list_workspace_files(db: Session, folder_path: str = "", max_depth: int = 4) -> dict:
+    from pathlib import Path
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        tree = workspace_service.get_file_tree(target, db=db, max_depth=max_depth)
+        files_list = []
+        root_path = Path(tree["path"])
+
+        def collect(node):
+            if not node.get("is_dir"):
+                try:
+                    rel = str(Path(node["path"]).relative_to(root_path))
+                except Exception:
+                    rel = node["name"]
+                files_list.append({
+                    "file": rel,
+                    "size": node.get("size", 0),
+                    "language": node.get("language", "plaintext"),
+                })
+            else:
+                for c in node.get("children", []):
+                    collect(c)
+
+        collect(tree)
+        return {
+            "root": tree["path"],
+            "files": files_list[:120],
+            "total_files": len(files_list),
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "read_workspace_file",
+    "Read the source code or content of any file in the active project workspace.",
+    {
+        "file_path": "string (required) — relative path from project root or absolute path",
+        "start_line": "integer (optional, default: 1) — starting line number to view",
+        "line_count": "integer (optional, default: 400) — number of lines to read",
+    },
+)
+def read_workspace_file(db: Session, file_path: str, start_line: int = 1, line_count: int = 400) -> dict:
+    from pathlib import Path
+    from app.services.workspace_service import workspace_service
+    p = Path(file_path)
+    if not p.is_absolute():
+        active = workspace_service.get_active_workspace()
+        if (active / file_path).exists():
+            p = active / file_path
+        else:
+            roots = workspace_service._get_allowed_roots(db)
+            for r in roots:
+                candidate = r / file_path
+                if candidate.exists():
+                    p = candidate
+                    break
+    try:
+        res = workspace_service.read_file(str(p), db=db)
+        if res.get("is_binary"):
+            return {"error": "File is binary or media format"}
+        content = res.get("content", "")
+        lines = content.splitlines()
+        total_lines = len(lines)
+        start_idx = max(0, start_line - 1)
+        selected_lines = lines[start_idx : start_idx + line_count]
+        sliced_content = "\n".join(selected_lines)
+        return {
+            "path": res["path"],
+            "name": res["name"],
+            "language": res.get("language", "plaintext"),
+            "start_line": start_line,
+            "total_lines": total_lines,
+            "content": sliced_content,
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "search_workspace_code",
+    "Search across project files for functions, classes, imports, keywords, or error strings.",
+    {
+        "query": "string (required) — keyword, symbol, or string to search for",
+        "folder_path": "string (optional) — target folder; defaults to active workspace",
+        "extension": "string (optional) — filter by extension, e.g. '.py', '.js', '.ts'",
+    },
+)
+def search_workspace_code(db: Session, query: str, folder_path: str = "", extension: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    try:
+        matches = workspace_service.search_workspace(target, query=query, extension=extension or None, db=db)
+        return {"query": query, "matches": matches, "count": len(matches)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "write_workspace_file",
+    "Create a new file or write/overwrite code in an existing file in the project workspace.",
+    {
+        "file_path": "string (required) — relative or absolute file path to create/write",
+        "content": "string (required) — complete code or text to write",
+    },
+)
+def write_workspace_file(db: Session, file_path: str, content: str) -> dict:
+    from pathlib import Path
+    from app.services.workspace_service import workspace_service
+    p = Path(file_path)
+    if not p.is_absolute():
+        p = workspace_service.get_active_workspace() / file_path
+    try:
+        res = workspace_service.write_file(str(p), content, db=db)
+        return {
+            "success": True,
+            "path": res["path"],
+            "size": res["size"],
+            "message": f"Successfully wrote {res['size']} bytes to {Path(res['path']).name}",
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "edit_workspace_file",
+    "Perform a surgical search-and-replace edit in a project source file.",
+    {
+        "file_path": "string (required) — file path to modify",
+        "target_text": "string (required) — exact block of text or lines to find and replace",
+        "replacement_text": "string (required) — new replacement text or lines",
+    },
+)
+def edit_workspace_file(db: Session, file_path: str, target_text: str, replacement_text: str) -> dict:
+    from pathlib import Path
+    from app.services.workspace_service import workspace_service
+    p = Path(file_path)
+    if not p.is_absolute():
+        active = workspace_service.get_active_workspace()
+        if (active / file_path).exists():
+            p = active / file_path
+        else:
+            roots = workspace_service._get_allowed_roots(db)
+            for r in roots:
+                candidate = r / file_path
+                if candidate.exists():
+                    p = candidate
+                    break
+    try:
+        res = workspace_service.read_file(str(p), db=db)
+        content = res.get("content", "")
+        if target_text not in content:
+            return {"error": f"target_text not found in {p.name}. Make sure target_text matches existing code exactly."}
+        new_content = content.replace(target_text, replacement_text, 1)
+        save_res = workspace_service.write_file(str(p), new_content, db=db)
+        return {
+            "success": True,
+            "path": save_res["path"],
+            "message": f"Successfully edited {p.name}",
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
 @registry.register(
     "open_action",
     "Open a configured folder, URL, or application by name.",
