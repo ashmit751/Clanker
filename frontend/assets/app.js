@@ -2580,7 +2580,7 @@ function sendQuickPrompt(promptText) {
 }
 
 function handleIdeInputKey(e) {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+  if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     sendIdeMessage();
   }
@@ -2711,19 +2711,46 @@ async function sendIdeMessage() {
 
 async function loadIdeConversationForWorkspace(folderPath) {
   if (!folderPath) return;
-  const folderName = folderPath.split("\\").pop();
+  const projectName = folderPath.split(/[\\/]/).filter(Boolean).pop() || "Coding";
+  const projectKey = folderPath.replace(/\\/g, "/").toLowerCase();
+  const storageKey = "clanker_code_proj_conv_" + encodeURIComponent(projectKey);
   const stream = document.getElementById("ide-chat-stream");
-  if (!stream) return;
 
   try {
     const list = await API.get("/api/chat/conversations");
-    const existing = list.find((c) => c.title.includes(`CLANKER CODE: ${folderName}`) || c.title.includes(`IDE: ${folderName}`));
+    let targetConv = null;
 
-    if (existing) {
-      ideState.conversationId = existing.id;
-      const fullConv = await API.get(`/api/chat/conversations/${existing.id}`);
+    // 1. Try saved conversation ID from localStorage
+    const savedConvId = localStorage.getItem(storageKey);
+    if (savedConvId) {
+      targetConv = list.find((c) => String(c.id) === String(savedConvId));
+    }
+
+    // 2. If not found by ID, look for dedicated conversation for this project
+    if (!targetConv) {
+      targetConv = list.find((c) =>
+        c.title.toLowerCase() === `clanker code: ${projectName.toLowerCase()}` ||
+        c.title.toLowerCase().startsWith(`clanker code: ${projectName.toLowerCase()}`) ||
+        c.title.toLowerCase().includes(projectName.toLowerCase())
+      );
+    }
+
+    // 3. If still not found, create a dedicated project workflow conversation
+    if (!targetConv) {
+      targetConv = await API.post("/api/chat/conversations", {
+        title: `CLANKER CODE: ${projectName}`,
+      });
+      await loadConversations();
+    }
+
+    ideState.conversationId = targetConv.id;
+    localStorage.setItem(storageKey, targetConv.id);
+
+    // 4. Render messages for this project
+    const fullConv = await API.get(`/api/chat/conversations/${targetConv.id}`);
+    if (stream) {
+      stream.innerHTML = "";
       if (fullConv && fullConv.messages && fullConv.messages.length > 0) {
-        stream.innerHTML = "";
         fullConv.messages.forEach((m) => {
           let cleanContent = m.content;
           if (m.role === "user" && cleanContent.includes("USER REQUEST:\n")) {
@@ -2732,22 +2759,53 @@ async function loadIdeConversationForWorkspace(folderPath) {
           appendIdeChatMessage(m.role, cleanContent);
         });
         stream.scrollTo({ top: stream.scrollHeight, behavior: "smooth" });
-        return;
+      } else {
+        stream.innerHTML = `
+          <div class="ide-chat-welcome">
+            <div class="ide-chat-welcome-icon">⚡</div>
+            <div class="ide-chat-welcome-title">CLANKER CODE READY // [${projectName.toUpperCase()}]</div>
+            <div class="ide-chat-welcome-sub">Dedicated workflow session for ${projectName}. Ask questions about your project, propose refactors, or execute tasks.</div>
+          </div>
+        `;
       }
-    } else {
-      ideState.conversationId = null;
     }
-
-    // Default welcome state if no messages
-    stream.innerHTML = `
-      <div class="ide-chat-welcome">
-        <div class="ide-chat-welcome-icon">⚡</div>
-        <div class="ide-chat-welcome-title">CLANKER DEV AGENT READY</div>
-        <div class="ide-chat-welcome-sub">Ask questions about your project, propose refactors, or request feature implementations using your local models.</div>
-      </div>
-    `;
   } catch (err) {
     console.warn("Could not load workspace chat:", err);
+  }
+}
+
+async function startNewIdeProjectChat() {
+  if (!ideState.activeWorkspace) {
+    toast("No active project workspace open", "info");
+    return;
+  }
+  const projectName = ideState.activeWorkspace.split(/[\\/]/).filter(Boolean).pop() || "Coding";
+  if (!confirm(`Start a fresh CLANKER CODE session for "${projectName}"? Previous conversation is saved in your sessions history.`)) {
+    return;
+  }
+  try {
+    const newConv = await API.post("/api/chat/conversations", {
+      title: `CLANKER CODE: ${projectName}`,
+    });
+    const projectKey = ideState.activeWorkspace.replace(/\\/g, "/").toLowerCase();
+    const storageKey = "clanker_code_proj_conv_" + encodeURIComponent(projectKey);
+    localStorage.setItem(storageKey, newConv.id);
+    ideState.conversationId = newConv.id;
+
+    const stream = document.getElementById("ide-chat-stream");
+    if (stream) {
+      stream.innerHTML = `
+        <div class="ide-chat-welcome">
+          <div class="ide-chat-welcome-icon">⚡</div>
+          <div class="ide-chat-welcome-title">CLANKER CODE READY // [${projectName.toUpperCase()}]</div>
+          <div class="ide-chat-welcome-sub">Fresh session started for ${projectName}. Ask questions about your project, propose refactors, or execute tasks.</div>
+        </div>
+      `;
+    }
+    toast(`Started new CLANKER CODE chat for ${projectName}`, "success");
+    await loadConversations();
+  } catch (err) {
+    toast(`Failed to start new chat: ${err.message}`, "error");
   }
 }
 
@@ -2761,7 +2819,7 @@ function appendIdeChatMessage(role, text) {
 
   const header = document.createElement("div");
   header.className = "ide-chat-row-header";
-  header.textContent = role === "user" ? "YOU //" : "CLANKER //";
+  header.textContent = role === "user" ? "YOU //" : "CLANKER CODE //";
   row.appendChild(header);
 
   const bubble = document.createElement("div");
