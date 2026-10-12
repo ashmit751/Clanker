@@ -29,6 +29,11 @@ class DeleteNodeRequest(BaseModel):
     target_path: str
 
 
+class RenameNodeRequest(BaseModel):
+    target_path: str
+    new_name: str
+
+
 @router.get("/workspaces")
 def list_workspaces(db: Session = Depends(get_db)):
     """List available project workspaces."""
@@ -94,6 +99,21 @@ def delete_node(req: DeleteNodeRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=403, detail=str(e))
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/node/rename")
+def rename_node(req: RenameNodeRequest, db: Session = Depends(get_db)):
+    """Safely rename a file or folder inside the workspace."""
+    try:
+        return workspace_service.rename_node(req.target_path, req.new_name, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except (FileNotFoundError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -197,4 +217,117 @@ def run_command(req: RunCommandRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+class GitFileTargetRequest(BaseModel):
+    folder_path: str
+    file_path: str
+
+
+@router.post("/git/stage")
+def git_stage(req: GitFileTargetRequest, db: Session = Depends(get_db)):
+    """Stage a specific file in the repository."""
+    try:
+        return workspace_service.git_stage(req.folder_path, req.file_path, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/git/unstage")
+def git_unstage(req: GitFileTargetRequest, db: Session = Depends(get_db)):
+    """Unstage a specific file in the repository."""
+    try:
+        return workspace_service.git_unstage(req.folder_path, req.file_path, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/git/log")
+def git_log(
+    folder_path: str = Query(...),
+    max_count: int = Query(15),
+    db: Session = Depends(get_db),
+):
+    """Retrieve recent commits for workspace repository."""
+    try:
+        return workspace_service.git_log(folder_path, max_count, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/project-info")
+def get_project_info(folder_path: str = Query(...), db: Session = Depends(get_db)):
+    """Detect project architecture, package manager, test commands, and instructions."""
+    try:
+        tech_info = workspace_service.detect_project_type(folder_path, db)
+        instructions = workspace_service.get_project_instructions(folder_path, db)
+        return {
+            "tech": tech_info,
+            "instructions": instructions,
+        }
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class CreateCheckpointRequest(BaseModel):
+    folder_path: str
+    description: str = "Pre-task backup"
+
+
+@router.post("/checkpoint")
+def create_checkpoint(req: CreateCheckpointRequest, db: Session = Depends(get_db)):
+    """Create a task-level rollback checkpoint."""
+    try:
+        return workspace_service.create_checkpoint(req.folder_path, req.description, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/checkpoints")
+def list_checkpoints(folder_path: str = Query(...), db: Session = Depends(get_db)):
+    """List stored checkpoints for a workspace."""
+    try:
+        return workspace_service.list_checkpoints(folder_path, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class RestoreCheckpointRequest(BaseModel):
+    folder_path: str
+    checkpoint_id: str
+
+
+@router.post("/checkpoint/restore")
+def restore_checkpoint(req: RestoreCheckpointRequest, db: Session = Depends(get_db)):
+    """Restore workspace state from an earlier checkpoint."""
+    try:
+        return workspace_service.restore_checkpoint(req.folder_path, req.checkpoint_id, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except (FileNotFoundError, ValueError) as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/diagnostics")
+def get_diagnostics(db: Session = Depends(get_db)):
+    """Run health check across Ollama, Git, DB, and workspace."""
+    try:
+        return workspace_service.get_diagnostics(db)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 

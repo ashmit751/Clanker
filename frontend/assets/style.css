@@ -3405,6 +3405,180 @@ body.resizing-y .ide-resizer {
   box-shadow: var(--glow-sm);
 }
 
+/* ─── CLANKER CODE ENHANCED SCI-FI HUD COMPONENTS ──────────── */
+
+.ide-tech-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--cyan);
+  background: rgba(0, 212, 255, 0.08);
+  border: 1px solid rgba(0, 212, 255, 0.3);
+  padding: 3px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+  letter-spacing: 0.5px;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.ide-tech-pill:hover {
+  background: rgba(0, 212, 255, 0.18);
+  border-color: var(--cyan);
+  box-shadow: var(--glow-sm);
+}
+
+.ide-agent-badge {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  padding: 2px 6px;
+  border-radius: 2px;
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  background: rgba(0, 212, 255, 0.12);
+  animation: pulse-border 1.5s infinite;
+}
+@keyframes pulse-border {
+  0% { opacity: 0.7; }
+  50% { opacity: 1; }
+  100% { opacity: 0.7; }
+}
+
+/* File Tree Context Menu */
+.ide-context-menu {
+  position: fixed;
+  background: var(--panel);
+  border: 1px solid var(--border-bright);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.8), 0 0 10px rgba(0, 212, 255, 0.15);
+  z-index: 3000;
+  min-width: 160px;
+  padding: 4px 0;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ide-context-item {
+  padding: 6px 12px;
+  cursor: pointer;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: all 0.1s ease;
+}
+.ide-context-item:hover {
+  background: var(--elevated);
+  color: var(--cyan);
+}
+.ide-context-item.danger:hover {
+  background: rgba(255, 34, 68, 0.2);
+  color: var(--red);
+}
+.ide-context-separator {
+  height: 1px;
+  background: var(--border);
+  margin: 3px 0;
+}
+
+/* Quick Open Results */
+.quick-open-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.quick-open-item {
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  transition: all 0.1s ease;
+}
+.quick-open-item:hover, .quick-open-item.selected {
+  background: var(--hover);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+.quick-open-path {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* Commits List */
+.ide-commit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ide-commit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--deep);
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ide-commit-hash {
+  color: var(--cyan);
+  font-weight: 700;
+  margin-right: 8px;
+}
+.ide-commit-meta {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+/* Checkpoints / Snapshots */
+.ide-checkpoint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--deep);
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+
+/* Diagnostics Cards */
+.ide-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  padding: 4px;
+}
+.ide-diag-card {
+  background: var(--deep);
+  border: 1px solid var(--border);
+  padding: 10px 14px;
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+}
+.ide-diag-title {
+  font-family: var(--font-hud);
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+}
+.ide-diag-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cyan);
+}
+.ide-diag-sub {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+
 
 
 

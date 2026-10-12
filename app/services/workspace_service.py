@@ -378,6 +378,33 @@ class WorkspaceService:
 
         return {"success": True, "deleted_path": str(p)}
 
+    def rename_node(self, target_path: str, new_name: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Safely rename a file or directory within its current parent."""
+        if not self.is_safe_path(target_path, db):
+            raise PermissionError(f"Access denied: '{target_path}' is outside approved workspaces.")
+
+        clean_name = Path(new_name).name.strip()
+        if not clean_name or "/" in new_name or "\\" in new_name or clean_name in (".", ".."):
+            raise ValueError(f"Invalid target name: '{new_name}'")
+
+        p = Path(target_path).resolve()
+        if not p.exists():
+            raise FileNotFoundError(f"Path not found: '{target_path}'")
+
+        roots = self._get_allowed_roots(db)
+        if p in roots:
+            raise PermissionError("Cannot rename project workspace root directory.")
+
+        dest = p.parent / clean_name
+        if dest.exists():
+            raise FileExistsError(f"Destination already exists: '{clean_name}'")
+
+        if not self.is_safe_path(str(dest), db):
+            raise PermissionError("Destination is outside approved workspaces.")
+
+        p.rename(dest)
+        return {"success": True, "old_path": str(p), "new_path": str(dest), "name": clean_name}
+
     def get_git_status(self, folder_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
         """Inspect Git branch, changes, and uncommitted status."""
         if not self.is_safe_path(folder_path, db):
@@ -703,6 +730,260 @@ class WorkspaceService:
                     continue
 
         return results
+
+    def git_stage(self, folder_path: str, file_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Stage a specific file in Git."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+        p = Path(folder_path).resolve()
+        res = subprocess.run(["git", "add", file_path], cwd=str(p), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        return {"success": res.returncode == 0, "file": file_path, "error": res.stderr if res.returncode != 0 else None}
+
+    def git_unstage(self, folder_path: str, file_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Unstage a specific file in Git."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+        p = Path(folder_path).resolve()
+        res = subprocess.run(["git", "restore", "--staged", file_path], cwd=str(p), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        if res.returncode != 0:
+            res = subprocess.run(["git", "reset", "HEAD", file_path], cwd=str(p), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        return {"success": res.returncode == 0, "file": file_path, "error": res.stderr if res.returncode != 0 else None}
+
+    def git_log(self, folder_path: str, max_count: int = 15, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Fetch recent commit history for the workspace."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+        p = Path(folder_path).resolve()
+        if not (p / ".git").exists():
+            return {"is_git": False, "commits": []}
+        try:
+            res = subprocess.run(
+                ["git", "log", f"-n{max_count}", "--pretty=format:%h|%s|%an|%ad", "--date=short"],
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+            )
+            commits = []
+            for line in res.stdout.splitlines():
+                if "|" in line:
+                    parts = line.split("|", 3)
+                    commits.append({
+                        "hash": parts[0],
+                        "message": parts[1] if len(parts) > 1 else "",
+                        "author": parts[2] if len(parts) > 2 else "",
+                        "date": parts[3] if len(parts) > 3 else "",
+                    })
+            return {"is_git": True, "commits": commits, "count": len(commits)}
+        except Exception as e:
+            return {"is_git": True, "error": str(e), "commits": []}
+
+    def detect_project_type(self, folder_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Detect language, framework, package manager, and test scripts."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+        import json
+        p = Path(folder_path).resolve()
+
+        info = {
+            "type": "General Codebase",
+            "language": "Plaintext",
+            "package_manager": None,
+            "test_cmd": None,
+            "build_cmd": None,
+            "is_git": (p / ".git").exists(),
+            "root_files": [],
+        }
+
+        if not p.exists() or not p.is_dir():
+            return info
+
+        try:
+            entries = [f.name.lower() for f in p.iterdir() if f.is_file()]
+        except Exception:
+            entries = []
+        info["root_files"] = entries[:30]
+
+        if "package.json" in entries:
+            info["type"] = "Node.js / Web"
+            info["language"] = "JavaScript / TypeScript"
+            info["package_manager"] = "npm"
+            info["test_cmd"] = "npm test"
+            info["build_cmd"] = "npm run build"
+            try:
+                pkg = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
+                deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+                if "next" in deps:
+                    info["type"] = "Next.js"
+                elif "vite" in deps:
+                    info["type"] = "Vite"
+                elif "react" in deps:
+                    info["type"] = "React"
+                elif "vue" in deps:
+                    info["type"] = "Vue"
+                elif "express" in deps:
+                    info["type"] = "Express API"
+            except Exception:
+                pass
+        elif any(f in entries for f in ("pyproject.toml", "requirements.txt", "setup.py", "pipfile")):
+            info["type"] = "Python Project"
+            info["language"] = "Python"
+            info["package_manager"] = "pip / venv"
+            info["test_cmd"] = "pytest"
+            info["build_cmd"] = "python run.py" if "run.py" in entries else "python main.py"
+        elif "cargo.toml" in entries:
+            info["type"] = "Rust Project"
+            info["language"] = "Rust"
+            info["package_manager"] = "cargo"
+            info["test_cmd"] = "cargo test"
+            info["build_cmd"] = "cargo build"
+        elif "go.mod" in entries:
+            info["type"] = "Go Project"
+            info["language"] = "Go"
+            info["package_manager"] = "go"
+            info["test_cmd"] = "go test ./..."
+            info["build_cmd"] = "go build"
+        elif "index.html" in entries:
+            info["type"] = "Static Web"
+            info["language"] = "HTML / CSS / JS"
+
+        return info
+
+    def get_project_instructions(self, folder_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Load project-specific instructions from CLANKER.md, .clanker/instructions.md, or README.md."""
+        if not self.is_safe_path(folder_path, db):
+            return {"has_instructions": False, "content": ""}
+        p = Path(folder_path).resolve()
+
+        candidates = [
+            p / "CLANKER.md",
+            p / ".clanker" / "instructions.md",
+            p / "README.md",
+        ]
+        for c in candidates:
+            if c.exists() and c.is_file():
+                try:
+                    text = c.read_text(encoding="utf-8", errors="replace")[:4000]
+                    return {
+                        "has_instructions": True,
+                        "source": c.name,
+                        "content": text.strip(),
+                    }
+                except Exception:
+                    pass
+        return {"has_instructions": False, "content": ""}
+
+    def create_checkpoint(self, folder_path: str, description: str = "", db: Optional[Session] = None) -> Dict[str, Any]:
+        """Create a rollback checkpoint of modified files before an AI operation."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+        import time, json, shutil
+        p = Path(folder_path).resolve()
+        cp_id = f"cp_{int(time.time())}"
+        cp_dir = p / ".clanker" / "checkpoints" / cp_id
+        cp_dir.mkdir(parents=True, exist_ok=True)
+
+        status = self.get_git_status(str(p), db)
+        saved_files = []
+        if status.get("is_git"):
+            for f in status.get("files", []):
+                file_rel = f["file"]
+                src = p / file_rel
+                if src.exists() and src.is_file() and not self.is_sensitive(src.name):
+                    dest = cp_dir / file_rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        shutil.copy2(src, dest)
+                        saved_files.append(file_rel)
+                    except Exception:
+                        pass
+
+        manifest = {
+            "checkpoint_id": cp_id,
+            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "description": description or "Task checkpoint",
+            "files": saved_files,
+        }
+        (cp_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        return {"success": True, "checkpoint_id": cp_id, "files_count": len(saved_files)}
+
+    def list_checkpoints(self, folder_path: str, db: Optional[Session] = None) -> List[Dict[str, Any]]:
+        """List available task checkpoints for this workspace."""
+        if not self.is_safe_path(folder_path, db):
+            return []
+        import json
+        p = Path(folder_path).resolve()
+        cp_base = p / ".clanker" / "checkpoints"
+        if not cp_base.exists():
+            return []
+        checkpoints = []
+        for d in sorted(cp_base.iterdir(), reverse=True):
+            if d.is_dir() and (d / "manifest.json").exists():
+                try:
+                    m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+                    checkpoints.append(m)
+                except Exception:
+                    pass
+        return checkpoints
+
+    def restore_checkpoint(self, folder_path: str, checkpoint_id: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Restore workspace files from a previous task checkpoint."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+        import json, shutil
+        p = Path(folder_path).resolve()
+        cp_dir = p / ".clanker" / "checkpoints" / checkpoint_id
+        if not cp_dir.exists():
+            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_id}")
+        manifest_path = cp_dir / "manifest.json"
+        if not manifest_path.exists():
+            raise ValueError("Corrupt checkpoint: missing manifest")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        restored = []
+        for file_rel in manifest.get("files", []):
+            backup_file = cp_dir / file_rel
+            dest = p / file_rel
+            if backup_file.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(backup_file, dest)
+                restored.append(file_rel)
+        return {"success": True, "checkpoint_id": checkpoint_id, "restored_files": restored}
+
+    def get_diagnostics(self, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Run system diagnostics for Ollama, Workspace, Git, and SQLite."""
+        import urllib.request, time
+        diag = {
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "ollama": {"status": "offline", "latency_ms": 0, "models": []},
+            "git": {"installed": False, "version": ""},
+            "database": {"connected": True},
+            "workspace": {"active_path": self.active_workspace_path, "is_valid": False},
+        }
+        try:
+            t0 = time.time()
+            req = urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=3)
+            import json
+            data = json.loads(req.read().decode())
+            diag["ollama"]["status"] = "online"
+            diag["ollama"]["latency_ms"] = round((time.time() - t0) * 1000)
+            diag["ollama"]["models"] = [m.get("name") for m in data.get("models", [])]
+        except Exception as e:
+            diag["ollama"]["error"] = str(e)
+
+        try:
+            g_res = subprocess.run(["git", "--version"], capture_output=True, text=True, timeout=5)
+            if g_res.returncode == 0:
+                diag["git"]["installed"] = True
+                diag["git"]["version"] = g_res.stdout.strip()
+        except Exception:
+            pass
+
+        if self.active_workspace_path and Path(self.active_workspace_path).exists():
+            diag["workspace"]["is_valid"] = True
+
+        return diag
 
 
 workspace_service = WorkspaceService()

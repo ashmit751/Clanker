@@ -290,7 +290,9 @@
                   <option value="">LOADING WORKSPACES...</option>
                 </select>
               </div>
+              <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
               <button class="ide-tool-btn" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN FOLDER</button>
+              <button class="ide-tool-btn" onclick="openQuickOpenModal()" title="Quick Open File (Ctrl+P)">⚡ QUICK OPEN</button>
               <button class="ide-tool-btn" onclick="refreshFileTree()" title="Refresh Explorer">🔄 REFRESH</button>
               <div class="ide-git-pill" id="ide-git-status-pill" title="Click to view Git changes" onclick="openGitDrawerTab()">
                 <span class="ide-git-dot"></span>
@@ -304,6 +306,7 @@
             <div class="ide-toolbar-right">
               <button class="ide-tool-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">💾 SAVE</button>
               <button class="ide-tool-btn" onclick="openNewFilePrompt()" title="Create New File">+ NEW FILE</button>
+              <button class="ide-tool-btn" onclick="openCheckpointsDrawerTab()" title="Checkpoints & Rollbacks">🛡 CHECKPOINTS</button>
               <div class="ide-sep">|</div>
               <button class="ide-tool-btn active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle File Tree">📁 EXPLORER</button>
               <button class="ide-tool-btn" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal / Console">⌨ TERMINAL</button>
@@ -370,11 +373,15 @@
             <aside class="ide-panel ide-assistant-panel" id="ide-assistant-panel">
               <div class="ide-panel-header">
                 <div class="ide-assistant-title-row">
-                  <span class="ide-panel-title">⚡ CLANKER CODE</span>
+                  <div style="display:flex;align-items:center;gap:6px">
+                    <span class="ide-panel-title">⚡ CLANKER CODE</span>
+                    <span class="ide-agent-badge" id="ide-agent-state" style="display:none">IDLE</span>
+                  </div>
                   <div class="ide-assistant-header-right">
                     <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model">
                       <option value="">LOADING MODELS...</option>
                     </select>
+                    <button class="ide-mini-btn" id="ide-abort-btn" style="display:none;color:var(--crimson);border-color:var(--crimson)" onclick="abortIdeTask()" title="Abort AI Generation">■ STOP</button>
                     <button class="ide-mini-btn" onclick="startNewIdeProjectChat()" title="Start New Chat Session for This Project">+ NEW</button>
                     <button class="ide-mini-icon-btn" onclick="toggleIdePanel('assistant')" title="Minimize AI Assistant">▶</button>
                   </div>
@@ -433,6 +440,8 @@
               <div class="ide-drawer-tabs">
                 <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">TERMINAL / COMMANDS</button>
                 <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT SOURCE CONTROL</button>
+                <button class="ide-drawer-tab" id="drawer-tab-commits" onclick="switchDrawerTab('commits')">COMMITS</button>
+                <button class="ide-drawer-tab" id="drawer-tab-checkpoints" onclick="switchDrawerTab('checkpoints')">CHECKPOINTS</button>
                 <button class="ide-drawer-tab" id="drawer-tab-diagnostics" onclick="switchDrawerTab('diagnostics')">DIAGNOSTICS</button>
               </div>
               <div class="ide-drawer-actions">
@@ -482,8 +491,35 @@
                   </div>
                 </div>
               </div>
+              <div class="ide-drawer-view" id="drawer-view-commits">
+                <div class="ide-git-controls-bar">
+                  <span class="ide-git-label">RECENT COMMITS (LAST 15):</span>
+                  <button class="ide-mini-btn" onclick="refreshGitLog()">🔄 REFRESH</button>
+                </div>
+                <div class="ide-commit-list" id="ide-commit-list" style="overflow-y:auto;flex:1">
+                  <div class="empty-state">SELECT WORKSPACE TO VIEW COMMITS</div>
+                </div>
+              </div>
+              <div class="ide-drawer-view" id="drawer-view-checkpoints">
+                <div class="ide-git-controls-bar">
+                  <span class="ide-git-label">TASK ROLLBACK CHECKPOINTS:</span>
+                  <div class="ide-git-controls-right">
+                    <button class="ide-mini-btn" onclick="createManualCheckpoint()">+ NEW SNAPSHOT</button>
+                    <button class="ide-mini-btn" onclick="refreshCheckpoints()">🔄 REFRESH</button>
+                  </div>
+                </div>
+                <div class="ide-commit-list" id="ide-checkpoints-list" style="overflow-y:auto;flex:1">
+                  <div class="empty-state">NO CHECKPOINTS SAVED YET</div>
+                </div>
+              </div>
               <div class="ide-drawer-view" id="drawer-view-diagnostics">
-                <pre class="ide-diagnostics-log" id="ide-diagnostics-log">No build or syntax diagnostics reported.</pre>
+                <div class="ide-git-controls-bar">
+                  <span class="ide-git-label">SYSTEM & WORKSPACE HEALTH:</span>
+                  <button class="ide-mini-btn" onclick="loadDiagnostics()">🔄 REFRESH HEALTH</button>
+                </div>
+                <div id="ide-diagnostics-container" style="flex:1;overflow-y:auto">
+                  <pre class="ide-diagnostics-log" id="ide-diagnostics-log">Loading system diagnostics...</pre>
+                </div>
               </div>
             </div>
           </div>
@@ -737,11 +773,57 @@
   </div>
 </div>
 
+<!-- Quick File Open Modal (Ctrl+P) -->
+<div class="modal-overlay" id="modal-quick-open">
+  <div class="modal" style="width:550px;max-height:80vh">
+    <div class="modal-header">
+      <div class="modal-title">⚡ QUICK OPEN FILE</div>
+      <button class="modal-close" onclick="closeModal('modal-quick-open')">×</button>
+    </div>
+    <div class="modal-body" style="padding-bottom:8px">
+      <div class="form-group" style="margin-bottom:8px">
+        <input type="text" class="form-input" id="quick-open-input" placeholder="Type filename to open (e.g. app.py, config.py)..." oninput="filterQuickOpenFiles(this.value)" onkeydown="handleQuickOpenKey(event)" autofocus />
+      </div>
+      <div class="quick-open-results" id="quick-open-results" style="max-height:350px;overflow-y:auto;font-family:var(--font-mono);font-size:12px"></div>
+    </div>
+    <div class="modal-footer" style="justify-content:space-between">
+      <span style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono)">[↑/↓] NAVIGATE &nbsp;·&nbsp; [ENTER] OPEN &nbsp;·&nbsp; [ESC] DISMISS</span>
+      <button class="btn btn-ghost" onclick="closeModal('modal-quick-open')">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<!-- Project Info & Instructions Modal -->
+<div class="modal-overlay" id="modal-project-info">
+  <div class="modal" style="width:650px;max-height:85vh">
+    <div class="modal-header">
+      <div class="modal-title">◈ PROJECT ARCHITECTURE & INSTRUCTIONS</div>
+      <button class="modal-close" onclick="closeModal('modal-project-info')">×</button>
+    </div>
+    <div class="modal-body" id="project-info-body" style="max-height:480px;overflow-y:auto">
+      <div class="empty-state">SCANNING WORKSPACE ARCHITECTURE...</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('modal-project-info')">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<!-- File Explorer Context Menu -->
+<div class="ide-context-menu" id="ide-tree-context-menu" style="display:none">
+  <div class="ide-context-item" onclick="contextActionNewFile()">📄 New File Inside</div>
+  <div class="ide-context-item" onclick="contextActionNewFolder()">📁 New Folder Inside</div>
+  <div class="ide-context-item" onclick="contextActionRename()">✏ Rename</div>
+  <div class="ide-context-item" onclick="contextActionCopyPath()">📋 Copy Relative Path</div>
+  <div class="ide-context-separator"></div>
+  <div class="ide-context-item danger" onclick="contextActionDelete()">🗑 Delete</div>
+</div>
+
 <!-- Toast container -->
 <div class="toast-container" id="toast-container"></div>
 
 <!-- Monaco Editor Loader -->
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
-<script src="/assets/app.js?v=4.7"></script>
+<script src="/assets/app.js?v=4.8"></script>
 </body>
 </html>

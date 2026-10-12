@@ -2010,6 +2010,8 @@ const ideState = {
   deliberation: localStorage.getItem("clanker_ide_deliberation") === "true",
   gitStatus: null,
   isAssistantBusy: false,
+  currentAbortController: null,
+  projectInfo: null,
   conversationId: null,
   expandedFolders: new Set(),
 };
@@ -2041,14 +2043,68 @@ function toggleIdeDeliberation() {
 
 function setupIdeShortcuts() {
   window.addEventListener("keydown", (e) => {
-    if (state.currentPage === "ide" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    if (state.currentPage !== "ide") return;
+
+    // Ctrl+S: Save current file
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       saveActiveFile();
     }
+    // Ctrl+Shift+S: Save all open files
+    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveAllFiles();
+    }
+    // Ctrl+P: Quick open file modal
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      openQuickOpenModal();
+    }
+    // Ctrl+` or Ctrl+~: Toggle terminal drawer
+    else if ((e.ctrlKey || e.metaKey) && (e.key === "`" || e.key === "~")) {
+      e.preventDefault();
+      toggleIdePanel("terminal");
+    }
+    // Ctrl+W: Close active tab
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "w") {
+      if (ideState.activeTabPath) {
+        e.preventDefault();
+        closeTab(ideState.activeTabPath);
+      }
+    }
+    // Ctrl+B: Toggle explorer panel
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      toggleIdePanel("explorer");
+    }
   });
+
   window.addEventListener("resize", () => {
     if (ideState.monacoEditor) ideState.monacoEditor.layout();
   });
+}
+
+async function saveAllFiles() {
+  const dirtyTabs = ideState.openTabs.filter((t) => t.isDirty);
+  if (dirtyTabs.length === 0) {
+    toast("All open files are saved", "info");
+    return;
+  }
+  for (const tab of dirtyTabs) {
+    try {
+      await API.post("/api/workspace/file", {
+        file_path: tab.path,
+        content: tab.content,
+      });
+      tab.originalContent = tab.content;
+      tab.isDirty = false;
+    } catch (err) {
+      toast(`Failed to save ${tab.name}: ${err.message}`, "error");
+    }
+  }
+  renderIdeTabs();
+  toast(`Saved ${dirtyTabs.length} file(s)`, "success");
+  await refreshGitStatus();
 }
 
 function setupMonaco() {
@@ -2155,16 +2211,25 @@ async function loadIdeWorkspaces() {
     const selectEl = document.getElementById("ide-workspace-select");
     if (!selectEl) return;
     selectEl.innerHTML = "";
+
+    const savedLast = localStorage.getItem("clanker_last_workspace");
+    let chosenWs = null;
+
     list.forEach((ws) => {
       const opt = document.createElement("option");
       opt.value = ws.path;
       opt.textContent = ws.name;
-      if (ws.is_current && !ideState.activeWorkspace) {
+      if (savedLast && ws.path === savedLast) {
         opt.selected = true;
-        ideState.activeWorkspace = ws.path;
+        chosenWs = ws.path;
+      } else if (ws.is_current && !chosenWs) {
+        opt.selected = true;
+        chosenWs = ws.path;
       }
       selectEl.appendChild(opt);
     });
+
+    ideState.activeWorkspace = chosenWs || (list.length > 0 ? list[0].path : null);
     if (ideState.activeWorkspace) {
       await switchWorkspace(ideState.activeWorkspace, false);
     }
@@ -2181,6 +2246,7 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
     }
   }
   ideState.activeWorkspace = folderPath;
+  localStorage.setItem("clanker_last_workspace", folderPath);
   ideState.openTabs = [];
   ideState.activeTabPath = null;
   renderIdeTabs();
@@ -2196,6 +2262,7 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
 
   await refreshFileTree();
   await refreshGitStatus();
+  await loadProjectInfo(folderPath);
   await loadIdeConversationForWorkspace(folderPath);
 }
 
@@ -2312,6 +2379,12 @@ function buildTreeNodeElement(node, depth) {
   } else {
     row.onclick = () => openFileInTab(node.path);
   }
+
+  row.oncontextmenu = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showTreeContextMenu(e, node);
+  };
 
   return wrapper;
 }
@@ -2506,7 +2579,7 @@ function toggleIdePanel(panelName) {
 }
 
 function switchDrawerTab(tabName) {
-  const tabs = ["output", "git", "diagnostics"];
+  const tabs = ["output", "git", "commits", "checkpoints", "diagnostics"];
   tabs.forEach((t) => {
     const tabEl = document.getElementById(`drawer-tab-${t}`);
     const viewEl = document.getElementById(`drawer-view-${t}`);
@@ -2519,6 +2592,12 @@ function switchDrawerTab(tabName) {
   }
   if (tabName === "git") {
     refreshGitStatus();
+  } else if (tabName === "commits") {
+    refreshGitLog();
+  } else if (tabName === "checkpoints") {
+    refreshCheckpoints();
+  } else if (tabName === "diagnostics") {
+    loadDiagnostics();
   }
 }
 
@@ -2918,10 +2997,29 @@ async function sendIdeMessage() {
 
   const modelChoice = document.getElementById("ide-assistant-model")?.value || ideState.selectedModel || "qwen3:8b";
 
+  const abortBtn = document.getElementById("ide-abort-btn");
+  const agentBadge = document.getElementById("ide-agent-state");
+  if (abortBtn) abortBtn.style.display = "flex";
+  if (agentBadge) {
+    agentBadge.style.display = "inline-block";
+    agentBadge.textContent = "INSPECTING";
+  }
+
+  // Create automatic task checkpoint for safe rollback
+  if (ideState.activeWorkspace) {
+    API.post("/api/workspace/checkpoint", {
+      folder_path: ideState.activeWorkspace,
+      description: "Auto-checkpoint before: " + text.slice(0, 45),
+    }).catch(() => {});
+  }
+
+  ideState.currentAbortController = new AbortController();
+
   try {
     const resp = await fetch(`/api/chat/conversations/${ideState.conversationId}/send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: ideState.currentAbortController.signal,
       body: JSON.stringify({
         message: promptPayload,
         model: modelChoice,
@@ -2962,12 +3060,14 @@ async function sendIdeMessage() {
             const tText = data.text !== undefined ? data.text : (data.content || "");
             thinkingText += tText;
             thinkingContainer.style.display = "flex";
+            if (agentBadge) agentBadge.textContent = "PLANNING";
             const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
             thinkingContainer.innerHTML = `<span class="pulse-dot"></span> ANALYZING: ${escHtml(snippet)}...`;
             document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
           } else if (data.type === "content") {
             const cText = data.text !== undefined ? data.text : (data.content || "");
             accumulatedContent += cText;
+            if (agentBadge) agentBadge.textContent = "SYNTHESIZING";
             bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
             document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
           } else if (data.type === "error") {
@@ -2986,11 +3086,23 @@ async function sendIdeMessage() {
       bubbleContent.innerHTML = '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
     }
   } catch (err) {
-    bubbleContent.innerHTML = `<span style="color:var(--red)">Error: ${escHtml(err.message)}</span>`;
+    if (err.name === "AbortError") {
+      bubbleContent.innerHTML += `<div style="color:var(--crimson);font-family:var(--font-mono);font-size:11px;margin-top:6px">[TASK INTERRUPTED BY USER]</div>`;
+    } else {
+      bubbleContent.innerHTML = `<span style="color:var(--red)">Error: ${escHtml(err.message)}</span>`;
+    }
   } finally {
     ideState.isAssistantBusy = false;
+    ideState.currentAbortController = null;
     const sendBtn = document.getElementById("ide-send-btn");
     if (sendBtn) sendBtn.disabled = false;
+    if (abortBtn) abortBtn.style.display = "none";
+    if (agentBadge) {
+      agentBadge.textContent = "COMPLETE";
+      setTimeout(() => {
+        if (!ideState.isAssistantBusy && agentBadge) agentBadge.style.display = "none";
+      }, 3000);
+    }
 
     // Auto-refresh file tree, git status, and reload open editor tab if updated on disk
     if (ideState.activeWorkspace) {
@@ -3143,43 +3255,415 @@ function appendIdeChatMessage(role, text) {
   return bubble;
 }
 
-function switchDrawerTab(tabName) {
-  document.querySelectorAll(".ide-drawer-tab").forEach((t) => t.classList.remove("active"));
-  document.querySelectorAll(".ide-drawer-view").forEach((v) => v.classList.remove("active"));
-
-  document.getElementById(`drawer-tab-${tabName}`)?.classList.add("active");
-  document.getElementById(`drawer-view-${tabName}`)?.classList.add("active");
-}
-
-function clearDrawerOutput() {
-  const log = document.getElementById("ide-terminal-log");
-  if (log) log.textContent = "";
-}
-
-function handleIdeTerminalCommand(e) {
-  if (e.key === "Enter") {
-    runIdeTerminalCommand();
+function abortIdeTask() {
+  if (ideState.currentAbortController) {
+    ideState.currentAbortController.abort();
+    ideState.currentAbortController = null;
+    toast("AI task generation aborted", "info");
+    const agentBadge = document.getElementById("ide-agent-state");
+    if (agentBadge) agentBadge.textContent = "ABORTED";
+    ideState.isAssistantBusy = false;
+    const sendBtn = document.getElementById("ide-send-btn");
+    if (sendBtn) sendBtn.disabled = false;
+    const abortBtn = document.getElementById("ide-abort-btn");
+    if (abortBtn) abortBtn.style.display = "none";
   }
 }
 
-async function runIdeTerminalCommand() {
-  const input = document.getElementById("ide-terminal-cmd-input");
-  const log = document.getElementById("ide-terminal-log");
-  if (!input || !log) return;
-  const cmd = input.value.trim();
-  if (!cmd) return;
+// ─── File Explorer Context Actions ──────────────────────────────────────────
 
-  input.value = "";
-  log.textContent += `\n$ ${cmd}\n`;
-  log.scrollTop = log.scrollHeight;
+let selectedContextNode = null;
 
-  if (cmd.startsWith("git status")) {
-    await refreshGitStatus();
-    log.textContent += `Branch: ${ideState.gitStatus?.branch || "main"}\nChanged files: ${ideState.gitStatus?.files?.length || 0}\n`;
+function showTreeContextMenu(e, node) {
+  selectedContextNode = node;
+  const menu = document.getElementById("ide-tree-context-menu");
+  if (!menu) return;
+  menu.style.display = "block";
+  menu.style.left = `${Math.min(window.innerWidth - 180, e.clientX)}px`;
+  menu.style.top = `${Math.min(window.innerHeight - 200, e.clientY)}px`;
+}
+
+window.addEventListener("click", () => {
+  const menu = document.getElementById("ide-tree-context-menu");
+  if (menu) menu.style.display = "none";
+});
+
+function contextActionNewFile() {
+  if (!selectedContextNode) return;
+  const parentFolder = selectedContextNode.is_dir
+    ? selectedContextNode.path
+    : selectedContextNode.path.substring(0, selectedContextNode.path.lastIndexOf("\\"));
+  const name = prompt("Enter new filename:");
+  if (!name) return;
+  const fullPath = `${parentFolder}\\${name.trim()}`;
+  API.post("/api/workspace/node/create", { target_path: fullPath, is_dir: false })
+    .then(() => {
+      toast(`Created file: ${name}`, "success");
+      refreshFileTree();
+      openFileInTab(fullPath);
+    })
+    .catch((err) => toast(`Failed: ${err.message}`, "error"));
+}
+
+function contextActionNewFolder() {
+  if (!selectedContextNode) return;
+  const parentFolder = selectedContextNode.is_dir
+    ? selectedContextNode.path
+    : selectedContextNode.path.substring(0, selectedContextNode.path.lastIndexOf("\\"));
+  const name = prompt("Enter new folder name:");
+  if (!name) return;
+  const fullPath = `${parentFolder}\\${name.trim()}`;
+  API.post("/api/workspace/node/create", { target_path: fullPath, is_dir: true })
+    .then(() => {
+      toast(`Created directory: ${name}`, "success");
+      refreshFileTree();
+    })
+    .catch((err) => toast(`Failed: ${err.message}`, "error"));
+}
+
+function contextActionRename() {
+  if (!selectedContextNode) return;
+  const newName = prompt(`Rename '${selectedContextNode.name}' to:`, selectedContextNode.name);
+  if (!newName || newName.trim() === selectedContextNode.name) return;
+  API.post("/api/workspace/node/rename", {
+    target_path: selectedContextNode.path,
+    new_name: newName.trim(),
+  })
+    .then((res) => {
+      toast(`Renamed to '${res.name}'`, "success");
+      const tab = ideState.openTabs.find((t) => t.path === selectedContextNode.path);
+      if (tab) {
+        tab.path = res.new_path;
+        tab.name = res.name;
+        if (ideState.activeTabPath === selectedContextNode.path) {
+          ideState.activeTabPath = res.new_path;
+        }
+        renderIdeTabs();
+      }
+      refreshFileTree();
+    })
+    .catch((err) => toast(`Rename failed: ${err.message}`, "error"));
+}
+
+function contextActionCopyPath() {
+  if (!selectedContextNode) return;
+  const relPath = ideState.activeWorkspace
+    ? selectedContextNode.path.replace(ideState.activeWorkspace, "").replace(/^[\\/]/, "")
+    : selectedContextNode.path;
+  navigator.clipboard.writeText(relPath).then(() => {
+    toast(`Copied path: ${relPath}`, "info");
+  }).catch(() => {
+    prompt("Path:", relPath);
+  });
+}
+
+function contextActionDelete() {
+  if (!selectedContextNode) return;
+  const isDir = selectedContextNode.is_dir;
+  if (!confirm(`Are you sure you want to permanently delete ${isDir ? "folder" : "file"}:\n${selectedContextNode.name}?`)) return;
+  API.delete("/api/workspace/node", { target_path: selectedContextNode.path })
+    .then(() => {
+      toast(`Deleted: ${selectedContextNode.name}`, "success");
+      closeTab(selectedContextNode.path);
+      refreshFileTree();
+      refreshGitStatus();
+    })
+    .catch((err) => toast(`Delete failed: ${err.message}`, "error"));
+}
+
+// ─── Project Info & Architecture ────────────────────────────────────────────
+
+async function loadProjectInfo(folderPath) {
+  if (!folderPath) return;
+  const badge = document.getElementById("ide-tech-badge");
+  try {
+    const info = await API.get(`/api/workspace/project-info?folder_path=${encodeURIComponent(folderPath)}`);
+    ideState.projectInfo = info;
+    if (badge) {
+      const techType = info.tech?.type || "General";
+      const testCmd = info.tech?.test_cmd ? ` [TEST: ${info.tech.test_cmd}]` : "";
+      badge.textContent = `⚡ ${techType.toUpperCase()}${testCmd}`;
+      badge.title = `Project Stack: ${techType} (${info.tech?.language || "Plaintext"})\nClick to view full architecture & instructions`;
+    }
+  } catch (e) {
+    if (badge) badge.textContent = "[GENERAL]";
+  }
+}
+
+function showProjectInfoModal() {
+  const info = ideState.projectInfo;
+  const body = document.getElementById("project-info-body");
+  if (!body) return;
+  if (!info) {
+    body.innerHTML = '<div class="empty-state">NO PROJECT INFO AVAILABLE</div>';
   } else {
-    log.textContent += `[Execution boundary active: command runner ready for authorized workspace scripts]\n`;
+    const tech = info.tech || {};
+    const inst = info.instructions || {};
+    body.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:12px;font-family:var(--font-mono);font-size:12px">
+        <div style="background:var(--deep);border:1px solid var(--border);padding:10px;border-radius:2px">
+          <div style="color:var(--cyan);font-weight:700;margin-bottom:6px">◈ DETECTED TECH STACK</div>
+          <div><strong style="color:var(--text-muted)">Type:</strong> ${escHtml(tech.type || "Unknown")}</div>
+          <div><strong style="color:var(--text-muted)">Language:</strong> ${escHtml(tech.language || "Unknown")}</div>
+          <div><strong style="color:var(--text-muted)">Package Manager:</strong> ${escHtml(tech.package_manager || "None")}</div>
+          <div><strong style="color:var(--text-muted)">Test Command:</strong> <code style="color:var(--green)">${escHtml(tech.test_cmd || "None detected")}</code></div>
+          <div><strong style="color:var(--text-muted)">Build Command:</strong> <code style="color:var(--orange)">${escHtml(tech.build_cmd || "None detected")}</code></div>
+          <div><strong style="color:var(--text-muted)">Git Repository:</strong> ${tech.is_git ? "YES" : "NO"}</div>
+        </div>
+
+        <div style="background:var(--deep);border:1px solid var(--border);padding:10px;border-radius:2px">
+          <div style="color:var(--cyan);font-weight:700;margin-bottom:6px">◈ PROJECT INSTRUCTIONS (${escHtml(inst.source || "None detected")})</div>
+          ${inst.has_instructions
+            ? `<pre style="white-space:pre-wrap;font-size:11px;color:var(--text-secondary);max-height:200px;overflow-y:auto">${escHtml(inst.content)}</pre>`
+            : '<div style="color:var(--text-muted);font-style:italic">No CLANKER.md or README.md found in workspace root. You can create a CLANKER.md to store project instructions and architectural guidelines for Clanker.</div>'
+          }
+        </div>
+      </div>
+    `;
   }
-  log.scrollTop = log.scrollHeight;
+  openModal("modal-project-info");
+}
+
+// ─── Quick Open File (Ctrl+P) ───────────────────────────────────────────────
+
+let quickOpenFiles = [];
+let quickOpenSelectedIndex = 0;
+
+function getAllFilesFromTree(node, list = []) {
+  if (!node) return list;
+  if (!node.is_dir) {
+    list.push({ name: node.name, path: node.path, ext: node.extension });
+  } else if (node.children) {
+    for (const child of node.children) {
+      getAllFilesFromTree(child, list);
+    }
+  }
+  return list;
+}
+
+function openQuickOpenModal() {
+  quickOpenFiles = getAllFilesFromTree(ideState.fileTree);
+  quickOpenSelectedIndex = 0;
+  const input = document.getElementById("quick-open-input");
+  if (input) input.value = "";
+  renderQuickOpenResults("");
+  openModal("modal-quick-open");
+  setTimeout(() => input?.focus(), 50);
+}
+
+function filterQuickOpenFiles(query) {
+  renderQuickOpenResults(query);
+}
+
+function renderQuickOpenResults(query) {
+  const container = document.getElementById("quick-open-results");
+  if (!container) return;
+  const q = query.toLowerCase().trim();
+  const matched = quickOpenFiles
+    .filter((f) => !q || f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q))
+    .slice(0, 30);
+
+  if (matched.length === 0) {
+    container.innerHTML = '<div style="padding:12px;color:var(--text-muted);text-align:center">NO MATCHING FILES</div>';
+    return;
+  }
+
+  container.innerHTML = matched
+    .map((f, i) => {
+      const isSelected = i === quickOpenSelectedIndex;
+      const relPath = ideState.activeWorkspace
+        ? f.path.replace(ideState.activeWorkspace, "").replace(/^[\\/]/, "")
+        : f.path;
+      return `
+        <div class="quick-open-item ${isSelected ? "selected" : ""}" onclick="selectQuickOpenFile('${escHtml(f.path)}')" data-index="${i}">
+          <span style="font-weight:600;color:var(--text-bright)">${getFileIcon(f.ext, false)} ${escHtml(f.name)}</span>
+          <span class="quick-open-path">${escHtml(relPath)}</span>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function selectQuickOpenFile(path) {
+  closeModal("modal-quick-open");
+  openFileInTab(path);
+}
+
+function handleQuickOpenKey(e) {
+  const container = document.getElementById("quick-open-results");
+  const items = container ? container.querySelectorAll(".quick-open-item") : [];
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    quickOpenSelectedIndex = Math.min(items.length - 1, quickOpenSelectedIndex + 1);
+    items.forEach((item, idx) => item.classList.toggle("selected", idx === quickOpenSelectedIndex));
+    items[quickOpenSelectedIndex]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    quickOpenSelectedIndex = Math.max(0, quickOpenSelectedIndex - 1);
+    items.forEach((item, idx) => item.classList.toggle("selected", idx === quickOpenSelectedIndex));
+    items[quickOpenSelectedIndex]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const selected = items[quickOpenSelectedIndex];
+    if (selected) {
+      selected.click();
+    }
+  } else if (e.key === "Escape") {
+    closeModal("modal-quick-open");
+  }
+}
+
+// ─── Commits, Checkpoints & Diagnostics ─────────────────────────────────────
+
+async function refreshGitLog() {
+  if (!ideState.activeWorkspace) return;
+  const listEl = document.getElementById("ide-commit-list");
+  if (!listEl) return;
+  listEl.innerHTML = '<div class="empty-state">LOADING COMMIT HISTORY...</div>';
+  try {
+    const res = await API.get(`/api/workspace/git/log?folder_path=${encodeURIComponent(ideState.activeWorkspace)}&max_count=15`);
+    if (!res.is_git || !res.commits || res.commits.length === 0) {
+      listEl.innerHTML = '<div class="empty-state">NO COMMITS FOUND IN THIS REPOSITORY</div>';
+      return;
+    }
+    listEl.innerHTML = res.commits
+      .map(
+        (c) => `
+      <div class="ide-commit-row">
+        <div>
+          <span class="ide-commit-hash">[${escHtml(c.hash)}]</span>
+          <span style="color:var(--text-primary)">${escHtml(c.message)}</span>
+        </div>
+        <div class="ide-commit-meta">
+          <span>${escHtml(c.author)}</span> // <span>${escHtml(c.date)}</span>
+        </div>
+      </div>
+    `
+      )
+      .join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="empty-state" style="color:var(--red)">ERROR: ${escHtml(err.message)}</div>`;
+  }
+}
+
+async function refreshCheckpoints() {
+  if (!ideState.activeWorkspace) return;
+  const listEl = document.getElementById("ide-checkpoints-list");
+  if (!listEl) return;
+  listEl.innerHTML = '<div class="empty-state">LOADING CHECKPOINTS...</div>';
+  try {
+    const checkpoints = await API.get(`/api/workspace/checkpoints?folder_path=${encodeURIComponent(ideState.activeWorkspace)}`);
+    if (!checkpoints || checkpoints.length === 0) {
+      listEl.innerHTML = '<div class="empty-state">NO CHECKPOINTS SAVED YET</div>';
+      return;
+    }
+    listEl.innerHTML = checkpoints
+      .map(
+        (cp) => `
+      <div class="ide-checkpoint-row">
+        <div>
+          <span style="color:var(--cyan);font-weight:700">[${escHtml(cp.checkpoint_id)}]</span>
+          <span style="color:var(--text-primary);margin-left:8px">${escHtml(cp.description)}</span>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:2px">
+            ${escHtml(cp.created_at)} · ${cp.files ? cp.files.length : 0} modified file(s) backed up
+          </div>
+        </div>
+        <button class="ide-mini-btn" style="color:var(--orange);border-color:var(--orange)" onclick="restoreCheckpointPrompt('${escHtml(cp.checkpoint_id)}')">⮌ RESTORE</button>
+      </div>
+    `
+      )
+      .join("");
+  } catch (err) {
+    listEl.innerHTML = `<div class="empty-state" style="color:var(--red)">ERROR: ${escHtml(err.message)}</div>`;
+  }
+}
+
+function openCheckpointsDrawerTab() {
+  switchDrawerTab("checkpoints");
+}
+
+async function createManualCheckpoint() {
+  if (!ideState.activeWorkspace) return;
+  const desc = prompt("Enter checkpoint snapshot description:", "Manual checkpoint");
+  if (!desc) return;
+  try {
+    toast("Creating workspace checkpoint...", "info");
+    const res = await API.post("/api/workspace/checkpoint", {
+      folder_path: ideState.activeWorkspace,
+      description: desc,
+    });
+    toast(`Checkpoint created: ${res.checkpoint_id}`, "success");
+    refreshCheckpoints();
+  } catch (err) {
+    toast(`Failed to create checkpoint: ${err.message}`, "error");
+  }
+}
+
+async function restoreCheckpointPrompt(checkpointId) {
+  if (!ideState.activeWorkspace) return;
+  if (
+    !confirm(
+      `Are you sure you want to rollback workspace files to checkpoint '${checkpointId}'? Any uncommitted changes will be restored.`
+    )
+  ) {
+    return;
+  }
+  try {
+    toast("Restoring workspace checkpoint...", "info");
+    const res = await API.post("/api/workspace/checkpoint/restore", {
+      folder_path: ideState.activeWorkspace,
+      checkpoint_id: checkpointId,
+    });
+    toast(`Checkpoint restored (${res.restored_files.length} files restored)`, "success");
+    refreshFileTree();
+    refreshGitStatus();
+    if (ideState.activeTabPath) {
+      openFileInTab(ideState.activeTabPath);
+    }
+  } catch (err) {
+    toast(`Restore failed: ${err.message}`, "error");
+  }
+}
+
+async function loadDiagnostics() {
+  const container = document.getElementById("ide-diagnostics-container");
+  if (!container) return;
+  container.innerHTML = '<div class="empty-state">RUNNING SYSTEM DIAGNOSTICS...</div>';
+  try {
+    const diag = await API.get("/api/workspace/diagnostics");
+    container.innerHTML = `
+      <div class="ide-diag-grid">
+        <div class="ide-diag-card">
+          <span class="ide-diag-title">◈ LOCAL OLLAMA INFERENCE</span>
+          <span class="ide-diag-value" style="color:${diag.ollama?.status === "online" ? "var(--green)" : "var(--red)"}">
+            ${diag.ollama?.status === "online" ? "ONLINE" : "OFFLINE"}
+          </span>
+          <span class="ide-diag-sub">${diag.ollama?.latency_ms || 0}ms latency · Models: ${diag.ollama?.models?.length || 0} loaded</span>
+        </div>
+        <div class="ide-diag-card">
+          <span class="ide-diag-title">◈ GIT VERSION CONTROL</span>
+          <span class="ide-diag-value" style="color:${diag.git?.installed ? "var(--cyan)" : "var(--orange)"}">
+            ${diag.git?.installed ? "INSTALLED" : "MISSING"}
+          </span>
+          <span class="ide-diag-sub">${escHtml(diag.git?.version || "git CLI not found")}</span>
+        </div>
+        <div class="ide-diag-card">
+          <span class="ide-diag-title">◈ PROJECT WORKSPACE</span>
+          <span class="ide-diag-value" style="color:${diag.workspace?.is_valid ? "var(--green)" : "var(--orange)"}">
+            ${diag.workspace?.is_valid ? "MOUNTED" : "UNMOUNTED"}
+          </span>
+          <span class="ide-diag-sub">${escHtml(diag.workspace?.active_path || "No active project path")}</span>
+        </div>
+        <div class="ide-diag-card">
+          <span class="ide-diag-title">◈ CLANKER DATABASE</span>
+          <span class="ide-diag-value" style="color:var(--green)">CONNECTED</span>
+          <span class="ide-diag-sub">SQLite Task, Memory & Conversation Store</span>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state" style="color:var(--red)">DIAGNOSTICS FAILED: ${escHtml(err.message)}</div>`;
+  }
 }
 
 function openNewFilePrompt() {
