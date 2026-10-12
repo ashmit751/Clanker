@@ -72,6 +72,7 @@ class OllamaService:
             "options": {
                 "temperature": 0.7,
                 "top_p": 0.9,
+                "num_ctx": settings.OLLAMA_NUM_CTX,
             },
         }
         try:
@@ -79,7 +80,17 @@ class OllamaService:
                 async with client.stream("POST", "/api/chat", json=payload) as response:
                     if response.status_code == 404:
                         raise OllamaError(f"Model '{model}' not found. Pull it first: ollama pull {model}")
-                    response.raise_for_status()
+                    if response.status_code >= 400:
+                        err_body = await response.aread()
+                        err_msg = ""
+                        try:
+                            err_json = json.loads(err_body)
+                            err_msg = err_json.get("error", "")
+                        except Exception:
+                            pass
+                        if not err_msg:
+                            err_msg = err_body.decode("utf-8", errors="ignore") or f"HTTP {response.status_code}"
+                        raise OllamaError(f"Ollama error ({response.status_code}): {err_msg}")
                     async for line in response.aiter_lines():
                         if not line:
                             continue
@@ -118,6 +129,7 @@ class OllamaService:
             "options": {
                 "temperature": 0.7,
                 "top_p": 0.9,
+                "num_ctx": settings.OLLAMA_NUM_CTX,
             },
         }
         try:
@@ -125,7 +137,15 @@ class OllamaService:
                 r = await client.post("/api/chat", json=payload)
                 if r.status_code == 404:
                     raise OllamaError(f"Model '{model}' not found.")
-                r.raise_for_status()
+                if r.status_code >= 400:
+                    err_msg = ""
+                    try:
+                        err_msg = r.json().get("error", "")
+                    except Exception:
+                        pass
+                    if not err_msg:
+                        err_msg = r.text or f"HTTP {r.status_code}"
+                    raise OllamaError(f"Ollama error ({r.status_code}): {err_msg}")
                 data = r.json()
                 return data.get("message", {}).get("content", "")
         except httpx.ConnectError:
