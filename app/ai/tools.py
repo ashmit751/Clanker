@@ -1177,3 +1177,225 @@ def cancel_scheduled_post(db: Session, draft_id: str) -> dict:
         "message": f"Successfully cancelled post #{post.id} ('{post.title}').",
     }
 
+
+# ─── CLANKER CODE / WORKSPACE & GIT TOOLS ───────────────────────────────────
+
+@registry.register(
+    "list_workspace_files",
+    "List files and folders in the currently active project workspace. Use this to discover repository structure, files, and directories.",
+    {
+        "folder_path": "string (optional) — subfolder path or empty for workspace root",
+    },
+)
+def list_workspace_files(db: Session, folder_path: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    target = folder_path.strip() or workspace_service.get_active_workspace()
+    try:
+        return workspace_service.get_file_tree(str(target), db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "read_workspace_file",
+    "Read the full contents and line count of a file inside the active workspace.",
+    {
+        "file_path": "string (required) — relative or absolute path of file to read",
+    },
+)
+def read_workspace_file(db: Session, file_path: str) -> dict:
+    from app.services.workspace_service import workspace_service
+    from pathlib import Path
+    p = Path(file_path)
+    if not p.is_absolute():
+        p = workspace_service.get_active_workspace() / p
+    try:
+        return workspace_service.read_file(str(p), db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "search_workspace_code",
+    "Search text, symbols, class names, or function references across files in the workspace.",
+    {
+        "query": "string (required) — search pattern or text to match",
+        "extension": "string (optional) — filter by file extension, e.g. '.py' or '.js'",
+        "max_results": "integer (optional, default 30) — limit number of matching lines returned",
+    },
+)
+def search_workspace_code(db: Session, query: str, extension: str = "", max_results: int = 30) -> dict:
+    from app.services.workspace_service import workspace_service
+    root = workspace_service.get_active_workspace()
+    try:
+        results = workspace_service.search_workspace(
+            folder_path=str(root),
+            query=query,
+            extension=extension.strip() or None,
+            max_results=max_results,
+            db=db,
+        )
+        return {"query": query, "results": results, "count": len(results)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "write_workspace_file",
+    "Create a new file or completely overwrite an existing file in the active workspace. Automatically creates parent directories.",
+    {
+        "file_path": "string (required) — relative or absolute file path to write",
+        "content": "string (required) — the full code/text content to write",
+    },
+)
+def write_workspace_file(db: Session, file_path: str, content: str) -> dict:
+    from app.services.workspace_service import workspace_service
+    from pathlib import Path
+    p = Path(file_path)
+    if not p.is_absolute():
+        p = workspace_service.get_active_workspace() / p
+    try:
+        return workspace_service.write_file(str(p), content, db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "edit_workspace_file",
+    "Perform a targeted search-and-replace edit on a file in the workspace. Replaces search_snippet with replacement. Safer than full overwrites.",
+    {
+        "file_path": "string (required) — relative or absolute path of file to modify",
+        "search_snippet": "string (required) — the exact lines of existing code to locate and replace",
+        "replacement": "string (required) — the replacement code block to substitute in place of search_snippet",
+    },
+)
+def edit_workspace_file(db: Session, file_path: str, search_snippet: str, replacement: str) -> dict:
+    from app.services.workspace_service import workspace_service
+    from pathlib import Path
+    p = Path(file_path)
+    if not p.is_absolute():
+        p = workspace_service.get_active_workspace() / p
+    try:
+        read_res = workspace_service.read_file(str(p), db)
+        current_content = read_res.get("content", "")
+        if search_snippet not in current_content:
+            return {
+                "success": False,
+                "error": f"Search snippet not found in {file_path}. Verify line indentation or file contents.",
+            }
+        new_content = current_content.replace(search_snippet, replacement, 1)
+        save_res = workspace_service.write_file(str(p), new_content, db)
+        return {"success": True, "file": str(p), "message": "File edited successfully."}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@registry.register(
+    "git_status",
+    "Inspect the Git branch and uncommitted changes in the active workspace repository.",
+    {},
+)
+def git_status(db: Session) -> dict:
+    from app.services.workspace_service import workspace_service
+    root = workspace_service.get_active_workspace()
+    try:
+        return workspace_service.get_git_status(str(root), db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_commit",
+    "Stage files and create a Git commit with a descriptive message in the active workspace.",
+    {
+        "message": "string (required) — conventional commit message (e.g. 'feat: add auth route')",
+        "files": "list of strings (optional) — specific files to stage, or empty for all modified files",
+    },
+)
+def git_commit(db: Session, message: str, files: list = None) -> dict:
+    from app.services.workspace_service import workspace_service
+    root = workspace_service.get_active_workspace()
+    try:
+        return workspace_service.git_commit(str(root), message, files, db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_push",
+    "Push committed changes to the remote Git repository.",
+    {
+        "remote": "string (optional, default: 'origin') — git remote name",
+        "branch": "string (optional) — branch name or active branch if omitted",
+    },
+)
+def git_push(db: Session, remote: str = "origin", branch: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    root = workspace_service.get_active_workspace()
+    try:
+        return workspace_service.git_push(str(root), remote=remote, branch=branch.strip() or None, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_pull",
+    "Pull latest commits from the remote Git repository.",
+    {
+        "remote": "string (optional, default: 'origin') — git remote name",
+        "branch": "string (optional) — branch name or active branch if omitted",
+    },
+)
+def git_pull(db: Session, remote: str = "origin", branch: str = "") -> dict:
+    from app.services.workspace_service import workspace_service
+    root = workspace_service.get_active_workspace()
+    try:
+        return workspace_service.git_pull(str(root), remote=remote, branch=branch.strip() or None, db=db)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "git_diff",
+    "View git diff of uncommitted changes in the active workspace.",
+    {
+        "file_path": "string (optional) — relative path of a specific file, or omitted for entire working tree",
+        "staged": "boolean (optional, default: false) — whether to view staged differences",
+    },
+)
+def git_diff(db: Session, file_path: str = "", staged: bool = False) -> dict:
+    from app.services.workspace_service import workspace_service
+    root = workspace_service.get_active_workspace()
+    try:
+        return workspace_service.git_diff(
+            folder_path=str(root),
+            file_path=file_path.strip() or None,
+            staged=staged,
+            db=db,
+        )
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "run_workspace_command",
+    "Execute a development shell command (e.g. pytest, npm test, cargo test, git, python script) inside the active workspace.",
+    {
+        "command": "string (required) — shell command to execute in project root",
+        "timeout": "integer (optional, default 60) — timeout in seconds",
+    },
+)
+def run_workspace_command(db: Session, command: str, timeout: int = 60) -> dict:
+    from app.services.workspace_service import workspace_service
+    root = workspace_service.get_active_workspace()
+    try:
+        return workspace_service.run_command(
+            folder_path=str(root),
+            command=command,
+            timeout=timeout,
+            db=db,
+        )
+    except Exception as e:
+        return {"error": str(e)}
+
+

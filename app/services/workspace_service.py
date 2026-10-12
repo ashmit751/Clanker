@@ -315,15 +315,10 @@ class WorkspaceService:
         p = Path(file_path).resolve()
         p.parent.mkdir(parents=True, exist_ok=True)
 
-        # Atomic write via temp file
         temp_path = p.with_suffix(f"{p.suffix}.clanker_tmp")
         try:
             temp_path.write_text(content, encoding="utf-8")
-            if p.exists():
-                p.replace(temp_path)  # Windows atomic swap pattern
-                temp_path.replace(p)
-            else:
-                temp_path.replace(p)
+            temp_path.replace(p)
         except Exception:
             # Fallback direct write
             p.write_text(content, encoding="utf-8")
@@ -827,26 +822,26 @@ class WorkspaceService:
                     info["type"] = "Express API"
             except Exception:
                 pass
-        elif any(f in entries for f in ("pyproject.toml", "requirements.txt", "setup.py", "pipfile")):
+        elif any(f in entries for f in ("pyproject.toml", "requirements.txt", "setup.py", "pipfile")) or any(f.endswith(".py") for f in entries):
             info["type"] = "Python Project"
             info["language"] = "Python"
             info["package_manager"] = "pip / venv"
             info["test_cmd"] = "pytest"
             info["build_cmd"] = "python run.py" if "run.py" in entries else "python main.py"
-        elif "cargo.toml" in entries:
+        elif "cargo.toml" in entries or any(f.endswith(".rs") for f in entries):
             info["type"] = "Rust Project"
             info["language"] = "Rust"
             info["package_manager"] = "cargo"
             info["test_cmd"] = "cargo test"
             info["build_cmd"] = "cargo build"
-        elif "go.mod" in entries:
+        elif "go.mod" in entries or any(f.endswith(".go") for f in entries):
             info["type"] = "Go Project"
             info["language"] = "Go"
             info["package_manager"] = "go"
             info["test_cmd"] = "go test ./..."
             info["build_cmd"] = "go build"
-        elif "index.html" in entries:
-            info["type"] = "Static Web"
+        elif "index.html" in entries or any(f.endswith((".js", ".ts", ".html")) for f in entries):
+            info["type"] = "Static Web / Scripts"
             info["language"] = "HTML / CSS / JS"
 
         return info
