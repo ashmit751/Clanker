@@ -281,7 +281,9 @@
         <div class="ide-container">
 
           <!-- IDE Sub-Toolbar -->
+          <!-- IDE Sub-Toolbar -->
           <div class="ide-toolbar">
+            <!-- Left: Workspace & Navigation Deck -->
             <div class="ide-toolbar-left">
               <span class="ide-brand-icon">⚡</span>
               <span class="ide-brand-tag">CLANKER CODE //</span>
@@ -291,26 +293,49 @@
                 </select>
               </div>
               <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
-              <button class="ide-tool-btn" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN FOLDER</button>
-              <button class="ide-tool-btn" onclick="openQuickOpenModal()" title="Quick Open File (Ctrl+P)">⚡ QUICK OPEN</button>
-              <button class="ide-tool-btn" onclick="refreshFileTree()" title="Refresh Explorer">🔄 REFRESH</button>
-              <div class="ide-git-pill" id="ide-git-status-pill" title="Click to view Git changes" onclick="openGitDrawerTab()">
+              <button class="ide-tool-btn ide-btn-compact" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN</button>
+              <button class="ide-tool-btn ide-btn-compact" onclick="openQuickOpenModal()" title="Quick Open File (Ctrl+P)">⚡ QUICK OPEN</button>
+              <button class="ide-tool-btn ide-btn-icon-only" onclick="refreshFileTree()" title="Refresh Explorer">🔄</button>
+            </div>
+
+            <!-- Center: Core Editor Actions (SAVE, NEW FILE, CHECKPOINTS, GIT) -->
+            <div class="ide-toolbar-center">
+              <div class="ide-action-group">
+                <button class="ide-tool-btn ide-save-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">
+                  <span class="ide-btn-icon">💾</span>
+                  <span class="ide-btn-label">SAVE</span>
+                  <kbd class="ide-btn-kbd">Ctrl+S</kbd>
+                </button>
+                <button class="ide-tool-btn ide-newfile-btn" id="ide-new-file-btn" onclick="openNewFilePrompt()" title="Create New File">
+                  <span class="ide-btn-icon">＋</span>
+                  <span class="ide-btn-label">NEW FILE</span>
+                </button>
+                <button class="ide-tool-btn ide-checkpoint-btn" id="ide-checkpoints-btn" onclick="openCheckpointsDrawerTab()" title="Checkpoints & Rollbacks">
+                  <span class="ide-btn-icon">🛡️</span>
+                  <span class="ide-btn-label">CHECKPOINTS</span>
+                </button>
+              </div>
+
+              <div class="ide-git-pill" id="ide-git-status-pill" title="Click to view Git changes, commit & push" onclick="openGitDrawerTab()">
                 <span class="ide-git-dot"></span>
                 <span id="ide-git-branch-text">GIT: CHECKING...</span>
               </div>
-              <button class="ide-tool-btn" onclick="triggerGitPull()" title="Git Pull (Sync remote changes)">⬇ PULL</button>
-              <button class="ide-tool-btn" onclick="triggerGitPush()" title="Git Push (Upload committed changes)">⬆ PUSH</button>
-              <button class="ide-tool-btn" onclick="openGitCommitPrompt()" title="Commit changes">✓ COMMIT</button>
             </div>
 
+            <!-- Right: Panel View Toggles -->
             <div class="ide-toolbar-right">
-              <button class="ide-tool-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">💾 SAVE</button>
-              <button class="ide-tool-btn" onclick="openNewFilePrompt()" title="Create New File">+ NEW FILE</button>
-              <button class="ide-tool-btn" onclick="openCheckpointsDrawerTab()" title="Checkpoints & Rollbacks">🛡 CHECKPOINTS</button>
-              <div class="ide-sep">|</div>
-              <button class="ide-tool-btn active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle File Tree">📁 EXPLORER</button>
-              <button class="ide-tool-btn" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal / Console">⌨ TERMINAL</button>
-              <button class="ide-tool-btn active-cyan active" id="toggle-assistant-btn" onclick="toggleIdePanel('assistant')" title="Toggle AI Coding Assistant">🤖 ASSISTANT</button>
+              <button class="ide-tool-btn ide-panel-toggle active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle File Tree Explorer">
+                <span class="ide-btn-icon">📁</span>
+                <span class="ide-btn-label">EXPLORER</span>
+              </button>
+              <button class="ide-tool-btn ide-panel-toggle" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal / Console">
+                <span class="ide-btn-icon">⌨</span>
+                <span class="ide-btn-label">TERMINAL</span>
+              </button>
+              <button class="ide-tool-btn ide-panel-toggle active-cyan active" id="toggle-assistant-btn" onclick="toggleIdePanel('assistant')" title="Toggle AI Coding Assistant">
+                <span class="ide-btn-icon">🤖</span>
+                <span class="ide-btn-label">ASSISTANT</span>
+              </button>
             </div>
           </div>
 

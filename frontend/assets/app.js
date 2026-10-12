@@ -2489,6 +2489,12 @@ function renderIdeTabs() {
     tabEl.onclick = () => openFileInTab(tab.path);
     bar.appendChild(tabEl);
   });
+
+  const activeTab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+  const saveBtn = document.getElementById("ide-save-btn");
+  if (saveBtn) {
+    saveBtn.classList.toggle("is-dirty", !!(activeTab && activeTab.isDirty));
+  }
 }
 
 function closeTab(filePath) {
