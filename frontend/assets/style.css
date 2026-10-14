@@ -2578,6 +2578,68 @@ body::after {
   transition: none !important;
 }
 
+/* Collapsed Panel Expand Gutter Tabs */
+.ide-panel-gutter-btn {
+  width: 26px;
+  min-width: 26px;
+  background: linear-gradient(180deg, rgba(16, 23, 31, 0.98) 0%, rgba(9, 13, 18, 0.98) 100%);
+  border: 1px solid rgba(0, 240, 255, 0.2);
+  color: var(--text-secondary);
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 10px 0;
+  gap: 14px;
+  cursor: pointer;
+  z-index: 9;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+  user-select: none;
+  outline: none;
+}
+.ide-panel-gutter-btn:hover {
+  background: var(--elevated);
+  border-color: var(--cyan);
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.3);
+}
+.ide-panel-gutter-btn:active {
+  transform: scale(0.98);
+}
+.ide-gutter-left {
+  border-left: none;
+  border-right: 1px solid rgba(0, 240, 255, 0.25);
+}
+.ide-gutter-right {
+  border-right: none;
+  border-left: 1px solid rgba(0, 240, 255, 0.25);
+}
+.ide-panel-gutter-btn .gutter-arrow {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cyan);
+  text-shadow: 0 0 8px var(--cyan);
+  transition: transform 0.2s ease;
+}
+.ide-panel-gutter-btn:hover .gutter-arrow {
+  transform: scale(1.3);
+}
+.ide-panel-gutter-btn .gutter-text {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  transform: rotate(180deg);
+  font-family: var(--font-hud);
+  font-size: 9.5px;
+  letter-spacing: 2px;
+  font-weight: 700;
+  color: var(--text-muted);
+  transition: color 0.15s ease;
+}
+.ide-panel-gutter-btn:hover .gutter-text {
+  color: var(--cyan);
+  text-shadow: 0 0 6px rgba(0, 240, 255, 0.4);
+}
+
 .ide-panel-header {
   height: 32px;
   min-height: 32px;

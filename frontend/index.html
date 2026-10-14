@@ -341,6 +341,12 @@
           <!-- IDE Main 3-Column Workspace Grid -->
           <div class="ide-workspace-body" id="ide-workspace-body">
 
+            <!-- Collapsed Explorer Gutter Tab (Visible when Explorer is minimized) -->
+            <button class="ide-panel-gutter-btn ide-gutter-left" id="ide-explorer-expand-tab" onclick="toggleIdePanel('explorer')" title="Expand Project Explorer (Files)" style="display:none">
+              <span class="gutter-arrow">▶</span>
+              <span class="gutter-text">EXPLORER</span>
+            </button>
+
             <!-- LEFT PANEL: Project Explorer -->
             <aside class="ide-panel ide-explorer-panel" id="ide-explorer-panel">
               <div class="ide-panel-header">
@@ -452,6 +458,12 @@
                 </div>
               </div>
             </aside>
+
+            <!-- Collapsed Assistant Gutter Tab (Visible when Assistant is minimized) -->
+            <button class="ide-panel-gutter-btn ide-gutter-right" id="ide-assistant-expand-tab" onclick="toggleIdePanel('assistant')" title="Expand AI Assistant" style="display:none">
+              <span class="gutter-arrow">◀</span>
+              <span class="gutter-text">ASSISTANT</span>
+            </button>
 
           </div><!-- /ide-workspace-body -->
 

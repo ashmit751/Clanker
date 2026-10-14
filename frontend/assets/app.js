@@ -2565,17 +2565,22 @@ function toggleIdePanel(panelName) {
   const btnAst = document.getElementById("toggle-assistant-btn");
   const btnTrm = document.getElementById("toggle-terminal-btn");
 
+  const tabExp = document.getElementById("ide-explorer-expand-tab");
+  const tabAst = document.getElementById("ide-assistant-expand-tab");
+
   if (panelName === "explorer") {
     const isCollapsed = exp.classList.toggle("collapsed");
-    btnExp.classList.toggle("active", !isCollapsed);
+    if (btnExp) btnExp.classList.toggle("active", !isCollapsed);
     if (resExp) resExp.style.display = isCollapsed ? "none" : "";
+    if (tabExp) tabExp.style.display = isCollapsed ? "flex" : "none";
   } else if (panelName === "assistant") {
     const isCollapsed = ast.classList.toggle("collapsed");
-    btnAst.classList.toggle("active", !isCollapsed);
+    if (btnAst) btnAst.classList.toggle("active", !isCollapsed);
     if (resAst) resAst.style.display = isCollapsed ? "none" : "";
+    if (tabAst) tabAst.style.display = isCollapsed ? "flex" : "none";
   } else if (panelName === "terminal") {
     const isCollapsed = drw.classList.toggle("collapsed");
-    btnTrm.classList.toggle("active", !isCollapsed);
+    if (btnTrm) btnTrm.classList.toggle("active", !isCollapsed);
     if (resDrw) resDrw.style.display = isCollapsed ? "none" : "";
   }
 
