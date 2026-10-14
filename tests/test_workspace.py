@@ -145,9 +145,12 @@ class TestWorkspaceEngine(unittest.TestCase):
         workspace_service.write_file(file_to_modify, "Corrupted state", self.db)
         self.assertEqual(workspace_service.read_file(file_to_modify, self.db)["content"], "Corrupted state")
 
-        # Restore checkpoint if file was recorded in manifest
+        # Restore checkpoint and verify content rolled back
         checkpoints = workspace_service.list_checkpoints(str(self.test_dir), self.db)
         self.assertTrue(any(c["checkpoint_id"] == cp_id for c in checkpoints))
+        restore_res = workspace_service.restore_checkpoint(str(self.test_dir), cp_id, self.db)
+        self.assertTrue(restore_res["success"])
+        self.assertEqual(workspace_service.read_file(file_to_modify, self.db)["content"], "Initial clean state")
 
     def test_search_workspace(self):
         """Verify code searching across files in workspace."""

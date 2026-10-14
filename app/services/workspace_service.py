@@ -891,7 +891,7 @@ class WorkspaceService:
 
         status = self.get_git_status(str(p), db)
         saved_files = []
-        if status.get("is_git"):
+        if status.get("is_git") and status.get("files"):
             for f in status.get("files", []):
                 file_rel = f["file"]
                 src = p / file_rel
@@ -901,6 +901,30 @@ class WorkspaceService:
                     try:
                         shutil.copy2(src, dest)
                         saved_files.append(file_rel)
+                    except Exception:
+                        pass
+        else:
+            # Fallback for non-git workspace or clean git repo: backup tracked/code files (excluding venv, .git, .clanker)
+            for item in p.rglob("*"):
+                if item.is_file():
+                    try:
+                        rel = item.relative_to(p)
+                        rel_str = str(rel).replace("\\", "/")
+                        if (
+                            ".clanker" in rel_str
+                            or ".git" in rel_str
+                            or "venv" in rel_str
+                            or "__pycache__" in rel_str
+                            or "node_modules" in rel_str
+                            or self.is_sensitive(item.name)
+                        ):
+                            continue
+                        if len(saved_files) >= 200:
+                            break
+                        dest = cp_dir / rel
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(item, dest)
+                        saved_files.append(rel_str)
                     except Exception:
                         pass
 
