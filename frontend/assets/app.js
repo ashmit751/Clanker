@@ -2008,6 +2008,9 @@ const ideState = {
   models: [],
   selectedModel: "",
   deliberation: localStorage.getItem("clanker_ide_deliberation") === "true",
+  fontSize: parseInt(localStorage.getItem("clanker_ide_fontsize") || "13", 10),
+  wordWrap: localStorage.getItem("clanker_ide_wordwrap") || "off",
+  tabSize: parseInt(localStorage.getItem("clanker_ide_tabsize") || "4", 10),
   gitStatus: null,
   isAssistantBusy: false,
   currentAbortController: null,
@@ -2025,6 +2028,7 @@ async function initIde() {
   await loadIdeWorkspaces();
   await loadIdeModels();
   updateIdeDeliberationBtn();
+  updateEditorPreferencesUi();
 }
 
 function updateIdeDeliberationBtn() {
@@ -2041,12 +2045,88 @@ function toggleIdeDeliberation() {
   toast(`IDE Dual-Mind Deliberation ${ideState.deliberation ? "ENABLED" : "DISABLED"}`, "info");
 }
 
+function updateEditorPreferencesUi() {
+  const wrapEl = document.getElementById("ide-status-wrap");
+  if (wrapEl) wrapEl.textContent = `WRAP: ${ideState.wordWrap.toUpperCase()}`;
+  const tabEl = document.getElementById("ide-status-tabsize");
+  if (tabEl) tabEl.textContent = `SPACES: ${ideState.tabSize}`;
+  const fontEl = document.getElementById("ide-status-fontsize");
+  if (fontEl) fontEl.textContent = `${ideState.fontSize}px`;
+}
+
+function toggleWordWrap() {
+  ideState.wordWrap = ideState.wordWrap === "on" ? "off" : "on";
+  localStorage.setItem("clanker_ide_wordwrap", ideState.wordWrap);
+  if (ideState.monacoEditor) {
+    ideState.monacoEditor.updateOptions({ wordWrap: ideState.wordWrap });
+  }
+  updateEditorPreferencesUi();
+  toast(`Word wrap: ${ideState.wordWrap.toUpperCase()}`, "info");
+}
+
+function toggleTabSize() {
+  ideState.tabSize = ideState.tabSize === 4 ? 2 : 4;
+  localStorage.setItem("clanker_ide_tabsize", ideState.tabSize);
+  if (ideState.monacoEditor) {
+    ideState.monacoEditor.updateOptions({ tabSize: ideState.tabSize });
+    const model = ideState.monacoEditor.getModel();
+    if (model) model.updateOptions({ tabSize: ideState.tabSize });
+  }
+  updateEditorPreferencesUi();
+  toast(`Tab size: ${ideState.tabSize} spaces`, "info");
+}
+
+function increaseFontSize() {
+  if (ideState.fontSize >= 24) return;
+  ideState.fontSize += 1;
+  localStorage.setItem("clanker_ide_fontsize", ideState.fontSize);
+  if (ideState.monacoEditor) {
+    ideState.monacoEditor.updateOptions({ fontSize: ideState.fontSize });
+  }
+  updateEditorPreferencesUi();
+}
+
+function decreaseFontSize() {
+  if (ideState.fontSize <= 10) return;
+  ideState.fontSize -= 1;
+  localStorage.setItem("clanker_ide_fontsize", ideState.fontSize);
+  if (ideState.monacoEditor) {
+    ideState.monacoEditor.updateOptions({ fontSize: ideState.fontSize });
+  }
+  updateEditorPreferencesUi();
+}
+
 function setupIdeShortcuts() {
   window.addEventListener("keydown", (e) => {
     if (state.currentPage !== "ide") return;
 
+    // Ctrl+Shift+P or F1: Command Palette
+    if (((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") || e.key === "F1") {
+      e.preventDefault();
+      openCommandPaletteModal();
+    }
+    // Ctrl+Shift+F: Global Search in Files
+    else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      openGlobalSearchDrawer();
+    }
+    // Alt+Z: Toggle Word Wrap
+    else if (e.altKey && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      toggleWordWrap();
+    }
+    // Ctrl+= or Ctrl++: Increase Font Size
+    else if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
+      e.preventDefault();
+      increaseFontSize();
+    }
+    // Ctrl+-: Decrease Font Size
+    else if ((e.ctrlKey || e.metaKey) && (e.key === "-" || e.key === "_")) {
+      e.preventDefault();
+      decreaseFontSize();
+    }
     // Ctrl+S: Save current file
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       saveActiveFile();
     }
@@ -2056,7 +2136,7 @@ function setupIdeShortcuts() {
       saveAllFiles();
     }
     // Ctrl+P: Quick open file modal
-    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "p") {
       e.preventDefault();
       openQuickOpenModal();
     }
@@ -2168,18 +2248,20 @@ function createMonacoInstance() {
       language: "plaintext",
       theme: "clanker-scifi",
       automaticLayout: true,
-      fontSize: 13,
+      fontSize: ideState.fontSize,
+      wordWrap: ideState.wordWrap,
       fontFamily: "'Share Tech Mono', 'Courier New', monospace",
       minimap: { enabled: true, maxColumn: 80 },
       scrollBeyondLastLine: false,
       renderWhitespace: "selection",
       lineNumbers: "on",
       roundedSelection: false,
-      tabSize: 4,
+      tabSize: ideState.tabSize,
       insertSpaces: true,
     });
 
     fallback?.classList.add("hidden");
+    updateEditorPreferencesUi();
 
     ideState.monacoEditor.onDidChangeModelContent(() => {
       if (!ideState.activeTabPath) return;
@@ -2400,7 +2482,7 @@ function filterFileTree(query) {
   });
 }
 
-async function openFileInTab(filePath) {
+async function openFileInTab(filePath, targetLine = null) {
   let tab = ideState.openTabs.find((t) => t.path === filePath);
   if (!tab) {
     try {
@@ -2428,6 +2510,13 @@ async function openFileInTab(filePath) {
     const model = monaco.editor.createModel(tab.content, tab.language);
     ideState.monacoEditor.setModel(model);
     ideState.monacoEditor.updateOptions({ readOnly: tab.isBinary });
+    if (targetLine) {
+      setTimeout(() => {
+        ideState.monacoEditor.revealLineInCenter(targetLine);
+        ideState.monacoEditor.setPosition({ lineNumber: targetLine, column: 1 });
+        ideState.monacoEditor.focus();
+      }, 50);
+    }
   } else {
     const fallback = document.getElementById("fallback-editor-textarea");
     if (fallback) {
@@ -2590,7 +2679,7 @@ function toggleIdePanel(panelName) {
 }
 
 function switchDrawerTab(tabName) {
-  const tabs = ["output", "git", "commits", "checkpoints", "diagnostics"];
+  const tabs = ["output", "search", "git", "commits", "checkpoints", "diagnostics"];
   tabs.forEach((t) => {
     const tabEl = document.getElementById(`drawer-tab-${t}`);
     const viewEl = document.getElementById(`drawer-view-${t}`);
@@ -2601,7 +2690,9 @@ function switchDrawerTab(tabName) {
   if (drw && drw.classList.contains("collapsed")) {
     toggleIdePanel("terminal");
   }
-  if (tabName === "git") {
+  if (tabName === "search") {
+    setTimeout(() => document.getElementById("ide-global-search-input")?.focus(), 80);
+  } else if (tabName === "git") {
     refreshGitStatus();
   } else if (tabName === "commits") {
     refreshGitLog();
@@ -2609,6 +2700,49 @@ function switchDrawerTab(tabName) {
     refreshCheckpoints();
   } else if (tabName === "diagnostics") {
     loadDiagnostics();
+  }
+}
+
+function openGlobalSearchDrawer() {
+  switchDrawerTab("search");
+}
+
+function handleGlobalSearchKey(e) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    executeGlobalSearch();
+  }
+}
+
+async function executeGlobalSearch() {
+  if (!ideState.activeWorkspace) return;
+  const input = document.getElementById("ide-global-search-input");
+  const extInput = document.getElementById("ide-global-search-ext");
+  const resultsContainer = document.getElementById("ide-search-results");
+  const q = input ? input.value.trim() : "";
+  if (!q) return;
+  const ext = extInput ? extInput.value.trim() : "";
+
+  resultsContainer.innerHTML = '<div class="empty-state">SEARCHING WORKSPACE FILES...</div>';
+  try {
+    const url = `/api/workspace/search?folder_path=${encodeURIComponent(ideState.activeWorkspace)}&query=${encodeURIComponent(q)}${ext ? `&extension=${encodeURIComponent(ext)}` : ""}`;
+    const res = await API.get(url);
+    if (!res.results || res.results.length === 0) {
+      resultsContainer.innerHTML = `<div class="empty-state">NO MATCHES FOUND FOR "${escHtml(q)}"</div>`;
+      return;
+    }
+
+    resultsContainer.innerHTML = res.results.map((m) => `
+      <div class="ide-search-result-item" onclick="openFileInTab('${escHtml(m.path)}', ${m.line})">
+        <div class="ide-search-result-file">
+          <span>📄 ${escHtml(m.file)}</span>
+          <span class="ide-search-result-line">Line ${m.line}</span>
+        </div>
+        <div class="ide-search-result-snippet">${escHtml(m.snippet)}</div>
+      </div>
+    `).join("");
+  } catch (err) {
+    resultsContainer.innerHTML = `<div class="empty-state" style="color:var(--red)">SEARCH ERROR: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -3522,6 +3656,318 @@ function handleQuickOpenKey(e) {
   } else if (e.key === "Escape") {
     closeModal("modal-quick-open");
   }
+}
+
+// ─── Command Palette (Ctrl+Shift+P / F1) & Project Runners ──────────────────
+
+let commandPaletteSelectedIndex = 0;
+let commandPaletteFiltered = [];
+
+function getCommandPaletteList() {
+  return [
+    {
+      id: "save-file",
+      title: "File: Save Active File",
+      category: "FILE",
+      shortcut: "Ctrl+S",
+      action: () => saveActiveFile(),
+    },
+    {
+      id: "save-all",
+      title: "File: Save All Open Files",
+      category: "FILE",
+      shortcut: "Ctrl+Shift+S",
+      action: () => saveAllFiles(),
+    },
+    {
+      id: "quick-open",
+      title: "File: Quick Open / Go to File...",
+      category: "FILE",
+      shortcut: "Ctrl+P",
+      action: () => openQuickOpenModal(),
+    },
+    {
+      id: "new-file",
+      title: "File: Create New File in Workspace",
+      category: "FILE",
+      shortcut: "",
+      action: () => openNewFilePrompt(),
+    },
+    {
+      id: "search-files",
+      title: "Search: Find in Files (Global Search)",
+      category: "SEARCH",
+      shortcut: "Ctrl+Shift+F",
+      action: () => openGlobalSearchDrawer(),
+    },
+    {
+      id: "run-project",
+      title: "Project: Run / Start Project",
+      category: "PROJECT",
+      shortcut: "",
+      action: () => runDetectedProjectCommand(),
+    },
+    {
+      id: "test-project",
+      title: "Project: Run Test Suite",
+      category: "PROJECT",
+      shortcut: "",
+      action: () => runDetectedProjectTests(),
+    },
+    {
+      id: "project-info",
+      title: "Project: View Tech Stack Architecture & Instructions",
+      category: "PROJECT",
+      shortcut: "",
+      action: () => showProjectInfoModal(),
+    },
+    {
+      id: "toggle-wrap",
+      title: "Editor: Toggle Word Wrap",
+      category: "EDITOR",
+      shortcut: "Alt+Z",
+      action: () => toggleWordWrap(),
+    },
+    {
+      id: "toggle-tabsize",
+      title: "Editor: Toggle Tab Size (2 vs 4 spaces)",
+      category: "EDITOR",
+      shortcut: "",
+      action: () => toggleTabSize(),
+    },
+    {
+      id: "font-increase",
+      title: "Editor: Increase Font Size",
+      category: "EDITOR",
+      shortcut: "Ctrl+=",
+      action: () => increaseFontSize(),
+    },
+    {
+      id: "font-decrease",
+      title: "Editor: Decrease Font Size",
+      category: "EDITOR",
+      shortcut: "Ctrl+-",
+      action: () => decreaseFontSize(),
+    },
+    {
+      id: "git-status",
+      title: "Git: View Source Control Status & Diff",
+      category: "GIT",
+      shortcut: "",
+      action: () => openGitDrawerTab(),
+    },
+    {
+      id: "git-commits",
+      title: "Git: View Commit History",
+      category: "GIT",
+      shortcut: "",
+      action: () => switchDrawerTab("commits"),
+    },
+    {
+      id: "git-commit-ai",
+      title: "Git: AI Assisted Conventional Commit & Push",
+      category: "GIT",
+      shortcut: "",
+      action: () => promptCopilotCommit(),
+    },
+    {
+      id: "checkpoint-create",
+      title: "Checkpoints: Create Pre-Task Backup Checkpoint",
+      category: "BACKUP",
+      shortcut: "",
+      action: () => createManualCheckpoint(),
+    },
+    {
+      id: "checkpoint-list",
+      title: "Checkpoints: View Checkpoint Rollback History",
+      category: "BACKUP",
+      shortcut: "",
+      action: () => openCheckpointsDrawerTab(),
+    },
+    {
+      id: "terminal-show",
+      title: "Terminal: Focus Terminal Console",
+      category: "TERMINAL",
+      shortcut: "",
+      action: () => switchDrawerTab("output"),
+    },
+    {
+      id: "terminal-clear",
+      title: "Terminal: Clear Console Output",
+      category: "TERMINAL",
+      shortcut: "",
+      action: () => clearDrawerOutput(),
+    },
+    {
+      id: "diagnostics-show",
+      title: "Diagnostics: View System & Workspace Health",
+      category: "SYSTEM",
+      shortcut: "",
+      action: () => switchDrawerTab("diagnostics"),
+    },
+    {
+      id: "ai-explain",
+      title: "AI: Explain Active File Architecture",
+      category: "AI",
+      shortcut: "",
+      action: () => sendQuickPrompt("Explain this code and its architecture thoroughly."),
+    },
+    {
+      id: "ai-find-bugs",
+      title: "AI: Find Bugs & Potential Edge Case Failures",
+      category: "AI",
+      shortcut: "",
+      action: () => sendQuickPrompt("Find bugs, potential edge case failures, or logic issues in this code."),
+    },
+    {
+      id: "ai-refactor",
+      title: "AI: Refactor Code for Cleanliness & Performance",
+      category: "AI",
+      shortcut: "",
+      action: () => sendQuickPrompt("Refactor this code for cleaner readability, performance, and best practices."),
+    },
+    {
+      id: "ai-tests",
+      title: "AI: Write Comprehensive Unit Tests for Active File",
+      category: "AI",
+      shortcut: "",
+      action: () => sendQuickPrompt("Write comprehensive unit tests with edge cases for this file."),
+    },
+    {
+      id: "ai-deliberation",
+      title: "AI: Toggle Dual-Mind Deliberation (Deep Planning)",
+      category: "AI",
+      shortcut: "",
+      action: () => toggleIdeDeliberation(),
+    },
+  ];
+}
+
+function openCommandPaletteModal() {
+  commandPaletteSelectedIndex = 0;
+  const input = document.getElementById("command-palette-input");
+  if (input) input.value = "";
+  renderCommandPaletteResults("");
+  openModal("modal-command-palette");
+  setTimeout(() => input?.focus(), 50);
+}
+
+function filterCommandPalette(query) {
+  commandPaletteSelectedIndex = 0;
+  renderCommandPaletteResults(query);
+}
+
+function renderCommandPaletteResults(query) {
+  const container = document.getElementById("command-palette-results");
+  if (!container) return;
+  const allCmds = getCommandPaletteList();
+  const q = (query || "").toLowerCase().trim();
+  commandPaletteFiltered = allCmds.filter((c) => {
+    if (!q) return true;
+    return (
+      c.title.toLowerCase().includes(q) ||
+      c.category.toLowerCase().includes(q) ||
+      (c.shortcut && c.shortcut.toLowerCase().includes(q))
+    );
+  });
+
+  if (commandPaletteFiltered.length === 0) {
+    container.innerHTML = '<div style="padding:14px;color:var(--text-muted);text-align:center">NO MATCHING COMMANDS</div>';
+    return;
+  }
+
+  container.innerHTML = commandPaletteFiltered
+    .map((c, i) => {
+      const isSelected = i === commandPaletteSelectedIndex;
+      return `
+        <div class="quick-open-item ${isSelected ? "selected" : ""}" onclick="executePaletteCommand(${i})" data-index="${i}" style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;cursor:pointer">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="font-size:10px;padding:2px 5px;background:var(--card);border:1px solid var(--border);border-radius:2px;color:var(--cyan);font-weight:700">${escHtml(c.category)}</span>
+            <span style="font-weight:600;color:var(--text-bright)">${escHtml(c.title)}</span>
+          </div>
+          ${c.shortcut ? `<kbd class="ide-btn-kbd" style="font-size:10px;padding:2px 6px">${escHtml(c.shortcut)}</kbd>` : ""}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function executePaletteCommand(index) {
+  closeModal("modal-command-palette");
+  const cmd = commandPaletteFiltered[index];
+  if (cmd && typeof cmd.action === "function") {
+    try {
+      cmd.action();
+    } catch (err) {
+      console.error("Error executing palette command:", err);
+      toast(`Command error: ${err.message}`, "error");
+    }
+  }
+}
+
+function handleCommandPaletteKey(e) {
+  const container = document.getElementById("command-palette-results");
+  const items = container ? container.querySelectorAll(".quick-open-item") : [];
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    commandPaletteSelectedIndex = Math.min(items.length - 1, commandPaletteSelectedIndex + 1);
+    items.forEach((item, idx) => item.classList.toggle("selected", idx === commandPaletteSelectedIndex));
+    items[commandPaletteSelectedIndex]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    commandPaletteSelectedIndex = Math.max(0, commandPaletteSelectedIndex - 1);
+    items.forEach((item, idx) => item.classList.toggle("selected", idx === commandPaletteSelectedIndex));
+    items[commandPaletteSelectedIndex]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    executePaletteCommand(commandPaletteSelectedIndex);
+  } else if (e.key === "Escape") {
+    closeModal("modal-command-palette");
+  }
+}
+
+async function runDetectedProjectCommand() {
+  if (!ideState.activeWorkspace) {
+    toast("No active workspace loaded", "warn");
+    return;
+  }
+  let cmd = ideState.projectInfo?.tech?.build_cmd || ideState.projectInfo?.tech?.dev_cmd;
+  if (!cmd) {
+    const techType = (ideState.projectInfo?.tech?.type || "").toLowerCase();
+    if (techType.includes("python") || techType.includes("fastapi")) {
+      cmd = "python run.py";
+    } else if (techType.includes("node")) {
+      cmd = "npm start";
+    }
+  }
+  const chosenCmd = prompt("Run Project Command in Terminal:", cmd || "python run.py");
+  if (!chosenCmd) return;
+  switchDrawerTab("output");
+  const input = document.getElementById("ide-terminal-cmd-input");
+  if (input) input.value = chosenCmd;
+  runIdeTerminalCommand();
+}
+
+async function runDetectedProjectTests() {
+  if (!ideState.activeWorkspace) {
+    toast("No active workspace loaded", "warn");
+    return;
+  }
+  let cmd = ideState.projectInfo?.tech?.test_cmd;
+  if (!cmd) {
+    const techType = (ideState.projectInfo?.tech?.type || "").toLowerCase();
+    if (techType.includes("python")) {
+      cmd = "python -m unittest discover";
+    } else if (techType.includes("node")) {
+      cmd = "npm test";
+    }
+  }
+  const chosenCmd = prompt("Run Project Tests in Terminal:", cmd || "python -m unittest discover");
+  if (!chosenCmd) return;
+  switchDrawerTab("output");
+  const input = document.getElementById("ide-terminal-cmd-input");
+  if (input) input.value = chosenCmd;
+  runIdeTerminalCommand();
 }
 
 // ─── Commits, Checkpoints & Diagnostics ─────────────────────────────────────

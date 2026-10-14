@@ -64,10 +64,12 @@ MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB max for editor
 class WorkspaceService:
     def __init__(self):
         # Base default allowable workspace root
+        user_gh = Path.home() / "Documents" / "GitHub"
         self.default_roots = [
             Path(os.getcwd()).resolve(),
-            Path(r"c:\Users\win10\Documents\GitHub").resolve(),
         ]
+        if user_gh.exists():
+            self.default_roots.append(user_gh.resolve())
         self.active_workspace_path: Optional[str] = str(Path(os.getcwd()).resolve())
 
     def set_active_workspace(self, folder_path: str):
@@ -199,17 +201,20 @@ class WorkspaceService:
                 })
 
         # GitHub folder subprojects if available
-        gh_dir = Path(r"c:\Users\win10\Documents\GitHub")
+        gh_dir = Path.home() / "Documents" / "GitHub"
         if gh_dir.exists():
-            for item in gh_dir.iterdir():
-                if item.is_dir() and item.resolve() != current_repo and not any(w["path"] == str(item.resolve()) for w in workspaces):
-                    workspaces.append({
-                        "id": f"gh_{item.name}",
-                        "name": item.name,
-                        "path": str(item.resolve()),
-                        "is_current": False,
-                        "exists": True,
-                    })
+            try:
+                for item in gh_dir.iterdir():
+                    if item.is_dir() and item.resolve() != current_repo and not any(w["path"] == str(item.resolve()) for w in workspaces):
+                        workspaces.append({
+                            "id": f"gh_{item.name}",
+                            "name": item.name,
+                            "path": str(item.resolve()),
+                            "is_current": False,
+                            "exists": True,
+                        })
+            except Exception:
+                pass
 
         return workspaces
 
@@ -321,11 +326,11 @@ class WorkspaceService:
 
         temp_path = p.with_suffix(f"{p.suffix}.clanker_tmp")
         try:
-            temp_path.write_text(content, encoding="utf-8")
+            temp_path.write_text(content, encoding="utf-8", newline="")
             temp_path.replace(p)
         except Exception:
             # Fallback direct write
-            p.write_text(content, encoding="utf-8")
+            p.write_text(content, encoding="utf-8", newline="")
             if temp_path.exists():
                 temp_path.unlink()
 

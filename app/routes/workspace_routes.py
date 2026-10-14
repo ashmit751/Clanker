@@ -331,3 +331,30 @@ def get_diagnostics(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/search")
+def search_workspace(
+    folder_path: str = Query(...),
+    query: str = Query(...),
+    extension: Optional[str] = Query(None),
+    max_results: int = Query(40),
+    db: Session = Depends(get_db),
+):
+    """Search code across files in workspace."""
+    try:
+        results = workspace_service.search_workspace(
+            folder_path=folder_path,
+            query=query,
+            extension=extension.strip() if extension else None,
+            max_results=max_results,
+            db=db,
+        )
+        return {"query": query, "results": results, "count": len(results)}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+

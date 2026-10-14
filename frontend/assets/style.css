@@ -3774,7 +3774,104 @@ body.resizing-y .ide-resizer {
   color: var(--text-secondary);
 }
 
+/* Status Bar Interactive Controls */
+.ide-status-clickable {
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 2px;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+.ide-status-clickable:hover {
+  background: var(--hover);
+  color: var(--cyan);
+}
 
+/* Global Project Search Results */
+.ide-search-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ide-search-result-item {
+  background: var(--deep);
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  cursor: pointer;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: all 0.12s ease;
+}
+.ide-search-result-item:hover {
+  border-color: var(--cyan);
+  background: var(--hover);
+}
+.ide-search-result-file {
+  color: var(--cyan);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ide-search-result-line {
+  color: var(--gold);
+  font-size: 10px;
+}
+.ide-search-result-snippet {
+  color: var(--text-primary);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  margin-top: 2px;
+}
 
-
-
+/* Command Palette Item Styles */
+.command-palette-item {
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  transition: all 0.1s ease;
+}
+.command-palette-item:hover, .command-palette-item.selected {
+  background: var(--hover);
+  border-color: var(--cyan);
+}
+.command-palette-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.command-palette-icon {
+  font-size: 13px;
+  width: 18px;
+  text-align: center;
+}
+.command-palette-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+.command-palette-category {
+  font-size: 9px;
+  color: var(--text-muted);
+  letter-spacing: 1px;
+}
+.command-palette-kbd {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--cyan);
+  background: rgba(0, 212, 255, 0.08);
+  border: 1px solid rgba(0, 212, 255, 0.25);
+  padding: 2px 6px;
+  border-radius: 2px;
+}
