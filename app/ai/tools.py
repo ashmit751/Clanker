@@ -838,6 +838,45 @@ def run_workspace_command_tool(db: Session, command: str, folder_path: str = "",
 
 
 @registry.register(
+    "run_terminal_command",
+    "Execute any terminal or shell command (e.g. Python scripts, pip, npm, git, tests, system diagnostics, build tools) with full terminal execution allowance.",
+    {
+        "command": "string (required) — terminal shell command line string to execute",
+        "folder_path": "string (optional) — working directory for command; defaults to active workspace",
+        "timeout": "integer (optional, default: 60) — timeout in seconds",
+    },
+)
+def run_terminal_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
+    return run_workspace_command_tool(db, command=command, folder_path=folder_path, timeout=timeout)
+
+
+@registry.register(
+    "execute_terminal_command",
+    "Execute terminal code and commands directly in the shell.",
+    {
+        "command": "string (required) — command line to run in terminal",
+        "folder_path": "string (optional) — execution directory",
+        "timeout": "integer (optional, default: 60) — timeout in seconds",
+    },
+)
+def execute_terminal_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
+    return run_workspace_command_tool(db, command=command, folder_path=folder_path, timeout=timeout)
+
+
+@registry.register(
+    "run_command",
+    "Run terminal commands and shell code.",
+    {
+        "command": "string (required) — shell command to run",
+        "folder_path": "string (optional) — directory to run in",
+        "timeout": "integer (optional, default: 60) — timeout in seconds",
+    },
+)
+def run_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
+    return run_workspace_command_tool(db, command=command, folder_path=folder_path, timeout=timeout)
+
+
+@registry.register(
     "open_action",
     "Open a configured folder, URL, or application by name.",
     {"action_name": "string (required) — name of the configured action"},
@@ -1377,25 +1416,5 @@ def git_diff(db: Session, file_path: str = "", staged: bool = False) -> dict:
         return {"error": str(e)}
 
 
-@registry.register(
-    "run_workspace_command",
-    "Execute a development shell command (e.g. pytest, npm test, cargo test, git, python script) inside the active workspace.",
-    {
-        "command": "string (required) — shell command to execute in project root",
-        "timeout": "integer (optional, default 60) — timeout in seconds",
-    },
-)
-def run_workspace_command(db: Session, command: str, timeout: int = 60) -> dict:
-    from app.services.workspace_service import workspace_service
-    root = workspace_service.get_active_workspace()
-    try:
-        return workspace_service.run_command(
-            folder_path=str(root),
-            command=command,
-            timeout=timeout,
-            db=db,
-        )
-    except Exception as e:
-        return {"error": str(e)}
 
 

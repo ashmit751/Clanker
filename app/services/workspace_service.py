@@ -99,6 +99,10 @@ class WorkspaceService:
             if r not in roots:
                 roots.append(r)
 
+        user_home = Path.home().resolve()
+        if user_home not in roots:
+            roots.append(user_home)
+
         if db:
             # Add folders from approved_folders
             try:
@@ -617,18 +621,18 @@ class WorkspaceService:
 
     def run_command(
         self,
-        folder_path: str,
-        command: str,
+        folder_path: str = "",
+        command: str = "",
         timeout: int = 60,
         db: Optional[Session] = None,
     ) -> Dict[str, Any]:
         """Execute a shell command inside the workspace directory."""
-        if not self.is_safe_path(folder_path, db):
-            raise PermissionError("Path outside approved workspaces.")
-
-        p = Path(folder_path).resolve()
-        if not p.exists() or not p.is_dir():
-            raise FileNotFoundError(f"Directory not found: {folder_path}")
+        if not folder_path or not str(folder_path).strip():
+            p = self.get_active_workspace()
+        else:
+            p = Path(folder_path).resolve()
+            if not p.exists() or not p.is_dir():
+                p = self.get_active_workspace()
 
         if not command or not command.strip():
             raise ValueError("Command cannot be empty.")

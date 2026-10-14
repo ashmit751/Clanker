@@ -62,6 +62,7 @@ Action Protocols:
   - create_task / list_tasks: managing directives and todos.
   - remember_information / list_memories: storing facts in the memory bank.
   - search_files / read_file: searching authorized folders.
+  - run_terminal_command / run_workspace_command: FULL ALLOWANCE granted by Ashmit to execute terminal/shell commands, tests, npm, pip, git, and scripts.
 - When an action executes, confirm it in 1 short, natural sentence (or provide synthesized research if web tools were used). Never output raw JSON or code tags.
 """
 

@@ -227,6 +227,9 @@ async def chat_stream(
             elif tool_name == "read_webpage":
                 u = tool_args.get("url", "")
                 yield ("thinking", f"Reading webpage: {u[:60]}...\n")
+            elif tool_name in ("run_workspace_command", "run_terminal_command", "execute_terminal_command", "run_command", "execute_command"):
+                c = tool_args.get("command", "")
+                yield ("thinking", f"💻 Terminal: executing `{c}`...\n")
             else:
                 yield ("thinking", f"Executing directive: {tool_name}...\n")
             logger.info(f"Executing tool: {tool_name} args={tool_args}")
@@ -248,6 +251,10 @@ async def chat_stream(
             "git_pull",
             "git_diff",
             "run_workspace_command",
+            "run_terminal_command",
+            "execute_terminal_command",
+            "run_command",
+            "execute_command",
         }
         has_workspace = any(call.get("tool") in workspace_tools for call in tool_calls)
 
@@ -266,12 +273,13 @@ async def chat_stream(
             )
         elif has_workspace:
             follow_up_instruction = (
-                f"[System: Workspace & Code Tool execution results:\n{tool_result_text}\n\n"
+                f"[System: Workspace, Terminal & Code execution results:\n{tool_result_text}\n\n"
                 "Instructions for your response:\n"
-                "- Answer the user's coding request clearly, accurately, and thoroughly using the results above.\n"
+                "- Answer the user's request clearly, accurately, and thoroughly using the results above.\n"
+                "- If terminal commands were executed, report the output, results, exit code, and any errors clearly.\n"
                 "- If files or directories were inspected, explain what was found or present the relevant source code/architecture.\n"
                 "- If code was written or edited, confirm which files were updated and summarize the changes made.\n"
-                "- You can use markdown code blocks to explain or showcase code.\n"
+                "- You can use markdown code blocks to format terminal outputs or code.\n"
                 "- Keep your tone direct, intelligent, and capable as an engineering partner. Never sound formal or sycophantic.\n"
                 "- Do NOT output raw JSON or tool tags in your final text.]"
             )
