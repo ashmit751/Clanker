@@ -350,6 +350,27 @@
             </div>
           </div>
 
+          <!-- Mobile View Segmented Controller (Phones <= 768px) -->
+          <nav class="ide-mobile-view-nav" id="ide-mobile-view-nav" aria-label="IDE Mobile Views">
+            <button class="ide-mobile-nav-btn" id="ide-mbtn-files" data-view="files" onclick="setIdeMobileView('files')">
+              <span class="m-icon">📁</span>
+              <span class="m-label">FILES</span>
+            </button>
+            <button class="ide-mobile-nav-btn active" id="ide-mbtn-editor" data-view="editor" onclick="setIdeMobileView('editor')">
+              <span class="m-icon">📝</span>
+              <span class="m-label">CODE</span>
+              <span class="ide-m-dirty-dot" id="ide-m-dirty-dot" style="display:none">●</span>
+            </button>
+            <button class="ide-mobile-nav-btn" id="ide-mbtn-assistant" data-view="assistant" onclick="setIdeMobileView('assistant')">
+              <span class="m-icon">🤖</span>
+              <span class="m-label">ASSISTANT</span>
+            </button>
+            <button class="ide-mobile-nav-btn" id="ide-mbtn-terminal" data-view="terminal" onclick="setIdeMobileView('terminal')">
+              <span class="m-icon">⌨</span>
+              <span class="m-label">TERMINAL</span>
+            </button>
+          </nav>
+
           <!-- IDE Main 3-Column Workspace Grid -->
           <div class="ide-workspace-body" id="ide-workspace-body">
 

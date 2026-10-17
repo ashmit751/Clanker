@@ -2017,6 +2017,7 @@ const ideState = {
   projectInfo: null,
   conversationId: null,
   expandedFolders: new Set(),
+  mobileView: "editor",
 };
 
 async function initIde() {
@@ -2024,11 +2025,48 @@ async function initIde() {
     ideState.initialized = true;
     setupIdeShortcuts();
     setupMonaco();
+    setupIdeMobileSupport();
   }
   await loadIdeWorkspaces();
   await loadIdeModels();
   updateIdeDeliberationBtn();
   updateEditorPreferencesUi();
+
+  if (window.innerWidth <= 768) {
+    setIdeMobileView(ideState.openTabs.length > 0 ? "editor" : "files");
+  }
+}
+
+function setIdeMobileView(viewName) {
+  ideState.mobileView = viewName;
+  const container = document.querySelector(".ide-container");
+  if (container) {
+    container.setAttribute("data-mobile-view", viewName);
+  }
+  const views = ["files", "editor", "assistant", "terminal"];
+  views.forEach((v) => {
+    const btn = document.getElementById(`ide-mbtn-${v}`);
+    if (btn) btn.classList.toggle("active", v === viewName);
+  });
+
+  if (viewName === "editor" && ideState.monacoEditor) {
+    setTimeout(() => {
+      try {
+        ideState.monacoEditor.layout();
+      } catch (_) {}
+    }, 60);
+  } else if (viewName === "terminal") {
+    const log = document.getElementById("ide-terminal-log");
+    if (log) setTimeout(() => (log.scrollTop = log.scrollHeight), 60);
+  }
+}
+
+function setupIdeMobileSupport() {
+  window.addEventListener("resize", () => {
+    if (state.currentPage === "ide" && ideState.monacoEditor) {
+      ideState.monacoEditor.layout();
+    }
+  });
 }
 
 function updateIdeDeliberationBtn() {
@@ -2532,6 +2570,10 @@ async function openFileInTab(filePath, targetLine = null) {
   document.querySelectorAll(".tree-node").forEach((n) => {
     n.classList.toggle("active", n.dataset.path === tab.path);
   });
+
+  if (window.innerWidth <= 768) {
+    setIdeMobileView("editor");
+  }
 }
 
 function renderIdeTabs() {
@@ -2540,6 +2582,10 @@ function renderIdeTabs() {
   if (!bar) return;
 
   bar.querySelectorAll(".ide-tab").forEach((t) => t.remove());
+
+  const anyDirty = ideState.openTabs.some((t) => t.isDirty);
+  const mDot = document.getElementById("ide-m-dirty-dot");
+  if (mDot) mDot.style.display = anyDirty ? "inline" : "none";
 
   if (ideState.openTabs.length === 0) {
     if (noTabs) noTabs.style.display = "block";
@@ -2642,6 +2688,17 @@ async function saveActiveFile() {
 }
 
 function toggleIdePanel(panelName) {
+  if (window.innerWidth <= 768) {
+    if (panelName === "explorer") {
+      setIdeMobileView(ideState.mobileView === "files" ? "editor" : "files");
+    } else if (panelName === "assistant") {
+      setIdeMobileView(ideState.mobileView === "assistant" ? "editor" : "assistant");
+    } else if (panelName === "terminal") {
+      setIdeMobileView(ideState.mobileView === "terminal" ? "editor" : "terminal");
+    }
+    return;
+  }
+
   const exp = document.getElementById("ide-explorer-panel");
   const ast = document.getElementById("ide-assistant-panel");
   const drw = document.getElementById("ide-bottom-drawer");
@@ -2687,8 +2744,11 @@ function switchDrawerTab(tabName) {
     if (viewEl) viewEl.classList.toggle("active", t === tabName);
   });
   const drw = document.getElementById("ide-bottom-drawer");
-  if (drw && drw.classList.contains("collapsed")) {
+  if (drw && drw.classList.contains("collapsed") && window.innerWidth > 768) {
     toggleIdePanel("terminal");
+  }
+  if (window.innerWidth <= 768) {
+    setIdeMobileView("terminal");
   }
   if (tabName === "search") {
     setTimeout(() => document.getElementById("ide-global-search-input")?.focus(), 80);
@@ -3078,6 +3138,10 @@ async function sendIdeMessage() {
   document.getElementById("ide-send-btn").disabled = true;
 
   appendIdeChatMessage("user", text);
+
+  if (window.innerWidth <= 768) {
+    setIdeMobileView("assistant");
+  }
 
   // Ensure active workspace tree is loaded
   if (!ideState.fileTree && ideState.activeWorkspace) {

@@ -3388,12 +3388,316 @@ body::after {
 .diff-line-del { color: #ff5c57; background: rgba(255, 92, 87, 0.08); display: block; }
 .diff-line-hunk { color: #57c7ff; font-weight: 700; display: block; }
 
+/* ─── MOBILE VIEW SEGMENTED CONTROLLER (PHONES <= 768px) ────── */
+
+.ide-mobile-view-nav {
+  display: none;
+}
+
 @media (max-width: 900px) {
   .ide-explorer-panel {
-    width: 200px;
+    width: 220px;
   }
   .ide-assistant-panel {
-    width: 280px;
+    width: 290px;
+  }
+}
+
+@media (max-width: 768px) {
+  /* 1. Mobile Segmented Nav Bar */
+  .ide-mobile-view-nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 3px;
+    padding: 3px 6px;
+    height: 38px;
+    min-height: 38px;
+    background: linear-gradient(180deg, rgba(12, 18, 26, 0.98) 0%, rgba(6, 10, 16, 0.98) 100%);
+    border-bottom: 1px solid rgba(0, 240, 255, 0.25);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    z-index: 20;
+    flex-shrink: 0;
+  }
+
+  .ide-mobile-nav-btn {
+    background: rgba(0, 20, 32, 0.65);
+    border: 1px solid rgba(0, 240, 255, 0.12);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-family: var(--font-hud);
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: all 0.15s ease;
+    padding: 0 4px;
+  }
+
+  .ide-mobile-nav-btn:active {
+    transform: scale(0.96);
+  }
+
+  .ide-mobile-nav-btn.active {
+    background: rgba(0, 240, 255, 0.16);
+    border-color: var(--cyan);
+    color: #fff;
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
+  }
+
+  .ide-mobile-nav-btn.active::after {
+    content: '';
+    position: absolute;
+    bottom: -1px;
+    left: 20%;
+    right: 20%;
+    height: 2px;
+    background: var(--cyan);
+    box-shadow: 0 0 6px var(--cyan);
+  }
+
+  .ide-m-dirty-dot {
+    color: #ffaa00;
+    font-size: 8px;
+    margin-left: 2px;
+  }
+
+  /* 2. Hide drag resizers & desktop gutter tabs on mobile */
+  .ide-resizer,
+  .ide-panel-gutter-btn {
+    display: none !important;
+  }
+
+  /* 3. Streamlined Mobile Toolbar */
+  .ide-toolbar {
+    height: 40px;
+    min-height: 40px;
+    padding: 0 6px;
+    gap: 6px;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ide-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ide-brand-tag {
+    display: none !important;
+  }
+
+  .ide-workspace-select-wrapper {
+    max-width: 120px !important;
+  }
+
+  .ide-select {
+    max-width: 120px !important;
+    font-size: 10px;
+    padding: 3px 6px;
+  }
+
+  .ide-tech-pill {
+    max-width: 85px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 8.5px;
+    padding: 2px 5px;
+  }
+
+  .ide-toolbar-center {
+    padding: 1px 3px;
+    background: transparent;
+    border: none;
+    gap: 4px;
+  }
+
+  .ide-action-group {
+    gap: 4px;
+  }
+
+  .ide-tool-btn {
+    padding: 3px 6px;
+    font-size: 9.5px;
+    gap: 4px;
+  }
+
+  .ide-btn-kbd {
+    display: none !important;
+  }
+
+  .ide-git-pill {
+    padding: 2px 6px;
+    font-size: 8.5px;
+  }
+  .ide-git-pill span:not(.ide-git-dot) {
+    max-width: 70px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Hide redundant desktop panel toggles on mobile since switcher handles it */
+  .ide-toolbar-right {
+    display: none !important;
+  }
+
+  /* 4. Single-View Panel Isolation (Zero Overlap on Phone) */
+  .ide-workspace-body {
+    flex-direction: column !important;
+    position: relative !important;
+    width: 100% !important;
+    height: 100% !important;
+    flex: 1 !important;
+    overflow: hidden !important;
+  }
+
+  /* View: Files */
+  .ide-container[data-mobile-view="files"] .ide-explorer-panel {
+    display: flex !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    flex: 1 !important;
+    border: none !important;
+  }
+  .ide-container[data-mobile-view="files"] .ide-editor-panel,
+  .ide-container[data-mobile-view="files"] .ide-assistant-panel,
+  .ide-container[data-mobile-view="files"] .ide-bottom-drawer {
+    display: none !important;
+  }
+
+  /* View: Code Editor (Default) */
+  .ide-container:not([data-mobile-view]) .ide-editor-panel,
+  .ide-container[data-mobile-view="editor"] .ide-editor-panel {
+    display: flex !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    flex: 1 !important;
+    border: none !important;
+  }
+  .ide-container:not([data-mobile-view]) .ide-explorer-panel,
+  .ide-container[data-mobile-view="editor"] .ide-explorer-panel,
+  .ide-container:not([data-mobile-view]) .ide-assistant-panel,
+  .ide-container[data-mobile-view="editor"] .ide-assistant-panel,
+  .ide-container:not([data-mobile-view]) .ide-bottom-drawer,
+  .ide-container[data-mobile-view="editor"] .ide-bottom-drawer {
+    display: none !important;
+  }
+
+  /* View: AI Assistant */
+  .ide-container[data-mobile-view="assistant"] .ide-assistant-panel {
+    display: flex !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    flex: 1 !important;
+    border: none !important;
+  }
+  .ide-container[data-mobile-view="assistant"] .ide-explorer-panel,
+  .ide-container[data-mobile-view="assistant"] .ide-editor-panel,
+  .ide-container[data-mobile-view="assistant"] .ide-bottom-drawer {
+    display: none !important;
+  }
+
+  /* View: Terminal / Console */
+  .ide-container[data-mobile-view="terminal"] .ide-bottom-drawer {
+    display: flex !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    flex: 1 !important;
+    border: none !important;
+  }
+  .ide-container[data-mobile-view="terminal"] .ide-explorer-panel,
+  .ide-container[data-mobile-view="terminal"] .ide-editor-panel,
+  .ide-container[data-mobile-view="terminal"] .ide-assistant-panel {
+    display: none !important;
+  }
+
+  /* 5. Mobile Editor Tabs & Status Bar */
+  .ide-tabs-bar {
+    height: 30px;
+    min-height: 30px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ide-tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .ide-tab {
+    padding: 0 8px;
+    font-size: 10.5px;
+  }
+
+  .ide-status-bar {
+    height: 24px;
+    min-height: 24px;
+    padding: 0 6px;
+    font-size: 9.5px;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ide-status-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .ide-status-right span:nth-child(n+9) {
+    display: none !important;
+  }
+
+  /* 6. AI Assistant Mobile Chips & Input */
+  .ide-assistant-panel .ide-quick-chips {
+    overflow-x: auto;
+    white-space: nowrap;
+    flex-wrap: nowrap;
+    padding: 5px 8px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ide-assistant-panel .ide-quick-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .ide-assistant-panel .ide-chip-btn {
+    flex-shrink: 0;
+    padding: 3px 8px;
+    font-size: 9px;
+  }
+  .ide-assistant-panel .ide-chat-textarea {
+    font-size: 13.5px;
+  }
+
+  /* 7. Bottom Drawer Mobile Tabs */
+  .ide-drawer-header {
+    height: 32px;
+    min-height: 32px;
+    padding: 0 6px;
+  }
+  .ide-drawer-tabs {
+    overflow-x: auto;
+    white-space: nowrap;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 3px;
+  }
+  .ide-drawer-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ide-drawer-tab {
+    font-size: 9px;
+    padding: 4px 6px;
+    flex-shrink: 0;
   }
 }
 

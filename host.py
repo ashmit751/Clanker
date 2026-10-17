@@ -1,7 +1,7 @@
 """
 CLANKER // HIGH-SPEED HOST ORCHESTRATOR
 Fires up Ollama, Clanker Server, and Cloudflare HTTPS Tunnel in under 5-10 seconds.
-Auto-detects live public URL, copies to clipboard, and opens browser.
+Opens local browser instantly (0s DNS lag) and provides phone access via Wi-Fi and Cloudflare Tunnel.
 """
 import os
 import sys
@@ -10,6 +10,7 @@ import re
 import socket
 import subprocess
 import threading
+import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -40,6 +41,15 @@ def is_port_open(port: int, host: str = "127.0.0.1") -> bool:
         s.settimeout(0.2)
         return s.connect_ex((host, port)) == 0
 
+def wait_for_server(port: int = 7842, timeout: float = 6.0) -> bool:
+    """Wait briefly until the local Clanker server accepts connections."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if is_port_open(port):
+            return True
+        time.sleep(0.15)
+    return False
+
 def copy_to_clipboard(text: str):
     """Copy text to Windows clipboard instantly without external dependencies."""
     try:
@@ -60,9 +70,25 @@ def get_lan_ip() -> str:
 def print_banner():
     lan_ip = get_lan_ip()
     print("\033[96m" + "=" * 66)
-    print("  ⚡ CLANKER // ULTRA-FAST LAUNCH ENGINE")
+    print("  ⚡ CLANKER // ULTRA-FAST LAUNCH & HOST ENGINE")
     print("=" * 66 + "\033[0m")
     return lan_ip
+
+def verify_tunnel_dns(url: str):
+    """Background check for external DNS propagation so user knows when phone access is live."""
+    for _ in range(15):
+        try:
+            req = urllib.request.Request(
+                f"{url}/api/dashboard",
+                headers={"User-Agent": "Clanker-Host-Check/1.0"}
+            )
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
+                if resp.status == 200:
+                    print(f"\n\033[92m[✓] Public Cloudflare DNS is confirmed live globally!\033[0m")
+                    return
+        except Exception:
+            pass
+        time.sleep(1.0)
 
 def main():
     start_time = time.time()
@@ -99,11 +125,23 @@ def main():
     else:
         print("\033[92m[2/3] Clanker server already hot.\033[0m")
 
-    # 2. Launch Cloudflare Tunnel
-    print("\033[93m[3/3] Establishing global Cloudflare HTTPS tunnel...\033[0m")
+    # Ensure local server is up and open browser IMMEDIATELY to localhost
+    local_ready = wait_for_server(7842, timeout=5.0)
+    local_url = "http://localhost:7842"
+    if local_ready:
+        print("\033[92m[✓] Local server ready! Opening PC browser at http://localhost:7842\033[0m")
+        try:
+            webbrowser.open(local_url)
+        except Exception:
+            pass
+
+    # 2. Launch Cloudflare Tunnel in parallel for Phone / Remote access
+    print("\033[93m[3/3] Establishing Cloudflare HTTPS tunnel for phone & remote access...\033[0m")
     if not CLOUDFLARED.exists():
         print(f"\033[91m[ERROR] cloudflared not found at {CLOUDFLARED}\033[0m")
-        sys.exit(1)
+        print(f"Local machine is ready at: {local_url}")
+        print(f"Local Wi-Fi is ready at: http://{lan_ip}:7842")
+        return
 
     cf_proc = subprocess.Popen(
         [str(CLOUDFLARED), "tunnel", "--url", "http://127.0.0.1:7842"],
@@ -143,31 +181,28 @@ def main():
         except Exception:
             pass
 
-        # Copy to clipboard
+        # Copy to clipboard for easy pasting to phone / chat
         copy_to_clipboard(tunnel_url)
 
-        print("\n\033[92m" + "✔ " * 30)
-        print(f"  CLANKER IS LIVE! (Ready in {elapsed:.1f}s)")
-        print("✔ " * 30 + "\033[0m\n")
+        print("\n\033[92m" + "✔ " * 33)
+        print(f"  ⚡ CLANKER IS FULLY OPERATIONAL (Launched in {elapsed:.1f}s)")
+        print("✔ " * 33 + "\033[0m\n")
 
-        print(f"\033[96m🌐 PUBLIC HTTPS URL (ANYWHERE/PHONE):\033[0m")
-        print(f"   \033[1;92m{tunnel_url}\033[0m")
-        print(f"   \033[90m(✓ Copied to clipboard! Ready to paste)\033[0m\n")
+        print(f"\033[1;97m💻 1. PC BROWSER (OPENED AUTOMATICALLY - 0ms LAG):\033[0m")
+        print(f"   \033[92m{local_url}\033[0m\n")
 
-        print(f"\033[94m📱 LOCAL WI-FI (PHONE ON SAME NETWORK):\033[0m")
-        print(f"   http://{lan_ip}:7842\n")
+        print(f"\033[1;97m📱 2. PHONE ACCESS (SAME WI-FI - FASTEST FOR MOBILE):\033[0m")
+        print(f"   \033[96mhttp://{lan_ip}:7842\033[0m\n")
 
-        print(f"\033[94m💻 LOCAL PC DESKTOP:\033[0m")
-        print(f"   http://localhost:7842\n")
+        print(f"\033[1;97m🌐 3. PHONE ACCESS (ANYWHERE / MOBILE DATA / HTTPS):\033[0m")
+        print(f"   \033[1;93m{tunnel_url}\033[0m")
+        print(f"   \033[90m(✓ Copied to clipboard! Ready to paste into phone messaging)\033[0m\n")
 
-        print("\033[90mPress Ctrl+C to stop the tunnel at any time.\033[0m")
+        print("\033[90mPress Ctrl+C to stop the tunnel and background services at any time.\033[0m")
         print("\033[96m" + "=" * 66 + "\033[0m\n")
 
-        # Open browser in a detached thread so it doesn't block
-        try:
-            webbrowser.open(tunnel_url)
-        except Exception:
-            pass
+        # Start background check to verify external DNS propagation
+        threading.Thread(target=verify_tunnel_dns, args=(tunnel_url,), daemon=True).start()
 
         # Keep tunnel process alive in foreground
         try:
@@ -177,8 +212,8 @@ def main():
             cf_proc.terminate()
     else:
         print(f"\033[91m[WARN] Cloudflare tunnel timed out after {elapsed:.1f}s.\033[0m")
-        print(f"Local machine is ready at: http://localhost:7842")
-        print(f"Local Wi-Fi is ready at: http://{lan_ip}:7842")
+        print(f"💻 Local machine is ready at: {local_url}")
+        print(f"📱 Local Wi-Fi is ready at: http://{lan_ip}:7842")
 
 if __name__ == "__main__":
     main()
