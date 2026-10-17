@@ -58,6 +58,7 @@ class OllamaService:
         self,
         model: str,
         messages: list[dict],
+        options: dict | None = None,
     ) -> AsyncIterator[tuple[str, str]]:
         """
         Stream a chat completion from Ollama.

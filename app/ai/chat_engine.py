@@ -399,7 +399,7 @@ async def _auto_title(conversation_id: int, messages: list, model: str) -> None:
         raw = await ollama_service.chat_complete(
             model,
             titling_messages,
-            options={"num_predict": 12, "num_ctx": 1024, "temperature": 0.2},
+            options={"num_predict": 12, "temperature": 0.2},
         )
 
         # Sanitize: strip quotes/punctuation, cap at 6 words
