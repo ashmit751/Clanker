@@ -13,11 +13,17 @@ def audit():
     page_ids = re.findall(r'id=["\'](page-[^"\']+)["\']', html)
     print("Detected Pages in index.html:", page_ids)
     
-    # Look for IDE elements
-    ide_matches = [m for m in html.splitlines() if "ide" in m.lower() or "clanker code" in m.lower()]
-    print(f"Total lines mentioning 'ide' or 'clanker code' in index.html: {len(ide_matches)}")
-    for l in ide_matches[:10]:
-        print("  HTML IDE match:", l.strip()[:100])
+    # Look for page-ide block in index.html
+    ide_start = html.find('id="page-ide"')
+    if ide_start != -1:
+        ide_end = html.find('<div class="page', ide_start + 1)
+        if ide_end == -1:
+            ide_end = html.find('</main>', ide_start)
+        ide_html = html[ide_start:ide_end]
+        print(f"\n--- PAGE-IDE HTML (length {len(ide_html)} chars) ---")
+        # Find all element IDs inside page-ide
+        ide_ids = re.findall(r'id=["\']([^"\']+)["\']', ide_html)
+        print("Element IDs inside page-ide:", ide_ids)
         
     # Check external scripts / stylesheets in index.html
     scripts = re.findall(r'<script[^>]*src=["\']([^"\']+)["\']', html)
