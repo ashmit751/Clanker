@@ -355,10 +355,21 @@ function renderMarkdown(text) {
       (_, lang, code) => {
         const langLabel = (lang || "CODE").toUpperCase();
         const rawCode = code.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"');
+        const trimmed = rawCode.trim();
+        const isTerminalCmd = /^(bash|sh|shell|powershell|cmd|terminal|zsh|bat)$/i.test(lang) ||
+                              /^(git |npm |pip |python |pytest |node |cargo |dir |ls |cat |echo |uvicorn |ruff |flake8 |cd )/i.test(trimmed);
+
+        const runBtnHtml = isTerminalCmd
+          ? `<button class="run-code-btn" onclick="executeCommandFromChat(this)" title="Execute this command directly in the terminal">[ ▶ RUN IN TERMINAL ]</button>`
+          : '';
+
         return `<pre>
           <div class="code-block-header">
             <span class="code-lang">// ${langLabel}</span>
-            <button class="copy-code-btn" onclick="copyCodeBlock(this)">[ COPY ]</button>
+            <div class="code-header-actions" style="display:flex;align-items:center;">
+              ${runBtnHtml}
+              <button class="copy-code-btn" onclick="copyCodeBlock(this)">[ COPY ]</button>
+            </div>
           </div>
           <code class="language-${lang || ''}">${code}</code>
         </pre>`;
@@ -366,6 +377,46 @@ function renderMarkdown(text) {
     );
   } catch {
     return escHtml(text).replace(/\n/g, "<br>");
+  }
+}
+
+async function executeCommandFromChat(btn) {
+  const pre = btn.closest("pre");
+  if (!pre) return;
+  const codeEl = pre.querySelector("code");
+  if (!codeEl) return;
+  const rawCommand = codeEl.textContent.trim();
+  if (!rawCommand) return;
+
+  // In CLANKER CODE IDE context
+  if (typeof runIdeTerminalCommand === "function") {
+    const drawer = document.getElementById("ide-bottom-drawer");
+    if (drawer && !drawer.classList.contains("active")) {
+      toggleIdePanel("terminal");
+    }
+    if (window.innerWidth <= 768 && typeof setIdeMobileView === "function") {
+      setIdeMobileView("terminal");
+    }
+    toast(`Running in terminal: ${rawCommand.slice(0, 45)}...`, "info");
+    await runIdeTerminalCommand(rawCommand);
+  } else {
+    // Standard chat / dashboard context
+    toast(`Executing on workstation: ${rawCommand.slice(0, 45)}...`, "info");
+    try {
+      const res = await API.post("/api/workspace/terminal/run", {
+        command: rawCommand,
+        folder_path: "",
+      });
+      if (res.output) {
+        toast(`Completed:\n${res.output.slice(0, 80)}`, "success");
+      } else if (res.error) {
+        toast(`Error: ${res.error.slice(0, 80)}`, "error");
+      } else {
+        toast(`Command finished with exit code ${res.exit_code}`, "success");
+      }
+    } catch (err) {
+      toast(`Execution failed: ${err.message}`, "error");
+    }
   }
 }
 
@@ -2841,16 +2892,22 @@ function handleIdeTerminalCommand(e) {
   }
 }
 
-async function runIdeTerminalCommand() {
+async function runIdeTerminalCommand(explicitCmd = null) {
   const input = document.getElementById("ide-terminal-cmd-input");
   const log = document.getElementById("ide-terminal-log");
-  if (!input || !log) return;
-  const cmd = input.value.trim();
+  if (!log) return;
+  const cmd = (explicitCmd !== null && explicitCmd !== undefined ? explicitCmd : (input ? input.value : "")).trim();
   if (!cmd) return;
 
+  if (input) input.value = "";
   ideCmdHistory.push(cmd);
   ideCmdHistoryIndex = -1;
-  input.value = "";
+
+  // Auto-open terminal drawer if minimized
+  const drawer = document.getElementById("ide-bottom-drawer");
+  if (drawer && !drawer.classList.contains("active")) {
+    toggleIdePanel("terminal");
+  }
 
   const timeStr = new Date().toLocaleTimeString();
   log.textContent += `\n\n[${timeStr}] $ ${cmd}\n`;
@@ -3283,7 +3340,21 @@ async function sendIdeMessage() {
             const tText = data.text !== undefined ? data.text : (data.content || "");
             thinkingText += tText;
             thinkingContainer.style.display = "flex";
-            if (agentBadge) agentBadge.textContent = "PLANNING";
+            if (tText.includes("💻 Terminal: executing") || tText.includes("executing `")) {
+              if (agentBadge) agentBadge.textContent = "EXECUTING TERMINAL";
+              const cmdMatch = tText.match(/executing `([^`]+)`/);
+              const executedCmd = cmdMatch ? cmdMatch[1] : tText;
+              const termLog = document.getElementById("ide-terminal-log");
+              if (termLog) {
+                const timeStr = new Date().toLocaleTimeString();
+                termLog.textContent += `\n[${timeStr}] [CLANKER AGENT] $ ${executedCmd}\n`;
+                termLog.scrollTop = termLog.scrollHeight;
+              }
+            } else if (tText.includes("Executing directive:")) {
+              if (agentBadge) agentBadge.textContent = "EXECUTING DIRECTIVE";
+            } else {
+              if (agentBadge) agentBadge.textContent = "PLANNING";
+            }
             const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
             thinkingContainer.innerHTML = `<span class="pulse-dot"></span> ANALYZING: ${escHtml(snippet)}...`;
             document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });

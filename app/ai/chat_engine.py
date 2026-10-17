@@ -312,7 +312,7 @@ async def chat_stream(
             except Exception as e2:
                 logger.error(f"Fallback complete failed: {e2}")
 
-        # Check if the model made a secondary tool call (e.g. read_webpage after web_search)
+        # Check if the model made a secondary tool call (e.g. run_terminal_command after edit_workspace_file, or read_webpage after web_search)
         second_tool_calls = extract_tool_calls(follow_up_text)
         if second_tool_calls:
             second_tool_results = []
@@ -322,16 +322,29 @@ async def chat_stream(
                 if t_name == "read_webpage":
                     u = t_args.get("url", "")
                     yield ("thinking", f"Reading article content: {u[:60]}...\n")
+                elif t_name in ("run_workspace_command", "run_terminal_command", "execute_terminal_command", "run_command", "execute_command"):
+                    c = t_args.get("command", "")
+                    yield ("thinking", f"💻 Terminal: executing `{c}`...\n")
                 else:
                     yield ("thinking", f"Executing directive: {t_name}...\n")
                 res = registry.execute(t_name, t_args, db)
                 second_tool_results.append({"tool": t_name, "result": res})
 
-            final_instruction = (
-                f"[System: Web page content result:\n{json.dumps(second_tool_results, indent=2)}\n\n"
-                "Synthesize everything and answer the user thoroughly with dates, details, and clickable markdown links [Title](URL). "
-                "Do NOT output any JSON or tool tags.]"
-            )
+            has_sec_workspace = any(call.get("tool") in workspace_tools for call in second_tool_calls)
+            if has_sec_workspace:
+                final_instruction = (
+                    f"[System: Terminal and workspace execution results:\n{json.dumps(second_tool_results, indent=2)}\n\n"
+                    "Instructions for your response:\n"
+                    "- Report the terminal execution results, output, and exit status clearly.\n"
+                    "- Confirm what was changed or executed.\n"
+                    "- Do NOT output raw JSON or tool tags.]"
+                )
+            else:
+                final_instruction = (
+                    f"[System: Tool execution results:\n{json.dumps(second_tool_results, indent=2)}\n\n"
+                    "Synthesize everything and answer the user thoroughly with dates, details, and clickable markdown links [Title](URL) if web sources were queried. "
+                    "Do NOT output any JSON or tool tags.]"
+                )
             final_messages = follow_up_messages + [
                 {"role": "assistant", "content": follow_up_text},
                 {"role": "user", "content": final_instruction},

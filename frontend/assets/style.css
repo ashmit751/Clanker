@@ -1158,6 +1158,31 @@ body::after {
 
 .copy-code-btn:hover { border-color: var(--cyan); color: var(--cyan); }
 
+.run-code-btn {
+  background: rgba(0, 212, 255, 0.12);
+  border: 1px solid var(--cyan);
+  cursor: pointer;
+  color: var(--cyan);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 2px 8px;
+  margin-right: 6px;
+  font-family: var(--font-mono);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  border-radius: 2px;
+  transition: all var(--transition);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.run-code-btn:hover {
+  background: var(--cyan);
+  color: #010610;
+  box-shadow: 0 0 10px rgba(0, 212, 255, 0.6);
+}
+
 .message-bubble pre code {
   display: block;
   padding: 12px;

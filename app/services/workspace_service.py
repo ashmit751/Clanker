@@ -642,11 +642,34 @@ class WorkspaceService:
         if not command or not command.strip():
             raise ValueError("Command cannot be empty.")
 
+        # Setup environment with workspace venv support if available
+        env = os.environ.copy()
+        venv_scripts = p / "venv" / "Scripts"
+        dot_venv_scripts = p / ".venv" / "Scripts"
+        venv_bin = p / "venv" / "bin"
+        dot_venv_bin = p / ".venv" / "bin"
+
+        path_prefix = []
+        if venv_scripts.exists():
+            path_prefix.append(str(venv_scripts))
+        elif dot_venv_scripts.exists():
+            path_prefix.append(str(dot_venv_scripts))
+        elif venv_bin.exists():
+            path_prefix.append(str(venv_bin))
+        elif dot_venv_bin.exists():
+            path_prefix.append(str(dot_venv_bin))
+
+        if path_prefix:
+            env["PATH"] = os.pathsep.join(path_prefix) + os.pathsep + env.get("PATH", "")
+            if "VIRTUAL_ENV" not in env:
+                env["VIRTUAL_ENV"] = str(p / "venv") if (p / "venv").exists() else str(p / ".venv")
+
         try:
             res = subprocess.run(
                 command,
                 shell=True,
                 cwd=str(p),
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=max(5, min(180, timeout)),
