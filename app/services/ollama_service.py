@@ -65,15 +65,21 @@ class OllamaService:
         - ("thinking", text): internal reasoning tokens
         - ("content", text): actual response tokens
         """
+        opts = {
+            "temperature": 0.6,
+            "top_p": 0.9,
+            "num_ctx": settings.OLLAMA_NUM_CTX,
+            "num_thread": 8,
+        }
+        if options:
+            opts.update(options)
+
         payload = {
             "model": model,
             "messages": messages,
             "stream": True,
-            "options": {
-                "temperature": 0.7,
-                "top_p": 0.9,
-                "num_ctx": settings.OLLAMA_NUM_CTX,
-            },
+            "keep_alive": getattr(settings, "OLLAMA_KEEP_ALIVE", "24h"),
+            "options": opts,
         }
         try:
             async with self._client() as client:
@@ -120,17 +126,24 @@ class OllamaService:
         self,
         model: str,
         messages: list[dict],
+        options: dict | None = None,
     ) -> str:
         """Non-streaming chat — returns full response text."""
+        opts = {
+            "temperature": 0.6,
+            "top_p": 0.9,
+            "num_ctx": settings.OLLAMA_NUM_CTX,
+            "num_thread": 8,
+        }
+        if options:
+            opts.update(options)
+
         payload = {
             "model": model,
             "messages": messages,
             "stream": False,
-            "options": {
-                "temperature": 0.7,
-                "top_p": 0.9,
-                "num_ctx": settings.OLLAMA_NUM_CTX,
-            },
+            "keep_alive": getattr(settings, "OLLAMA_KEEP_ALIVE", "24h"),
+            "options": opts,
         }
         try:
             async with self._client() as client:
@@ -154,6 +167,29 @@ class OllamaService:
             raise
         except Exception as e:
             raise OllamaError(f"Chat failed: {e}")
+
+    async def preload_model(self, model: str | None = None) -> bool:
+        """Pre-warm model into GPU VRAM with persistent keep_alive."""
+        model = model or settings.OLLAMA_MODEL
+        try:
+            async with self._client() as client:
+                await client.post(
+                    "/api/generate",
+                    json={
+                        "model": model,
+                        "keep_alive": getattr(settings, "OLLAMA_KEEP_ALIVE", "24h"),
+                        "options": {
+                            "num_ctx": settings.OLLAMA_NUM_CTX,
+                            "num_thread": 8,
+                        },
+                    },
+                    timeout=45.0,
+                )
+                logger.info(f"Ollama model '{model}' pre-warmed in VRAM with keep_alive.")
+                return True
+        except Exception as e:
+            logger.warning(f"Ollama model pre-warm skipped: {e}")
+            return False
 
 
 ollama_service = OllamaService()

@@ -370,29 +370,37 @@ async def _auto_title(conversation_id: int, messages: list, model: str) -> None:
     Ask Ollama to produce a short conversation title (2-5 words, no punctuation).
     Runs silently in background — errors never surface to the user.
     """
+    import asyncio
+    # Defer title generation briefly so Ollama GPU runner is never held up when user sends consecutive messages
+    await asyncio.sleep(4.0)
+
     from app.core.database import SessionLocal
     title_db = SessionLocal()
     try:
-        # Collect user turns only (up to 6) for a compact context snapshot
-        user_turns = [m.content for m in messages if m.role == "user"][:6]
-        transcript = "\n".join(f"- {t[:120]}" for t in user_turns)
+        # Collect user turns only (up to 4) for a compact context snapshot
+        user_turns = [m.content for m in messages if m.role == "user"][:4]
+        transcript = "\n".join(f"- {t[:100]}" for t in user_turns)
 
         titling_messages = [
             {
                 "role": "system",
                 "content": (
-                    "You are a conversation labeler. "
-                    "Reply with ONLY a short title of 2-5 words that captures the main topic. "
-                    "No quotes, no punctuation, no explanation. Just the title words."
+                    "Direct response only. Do NOT think or explain. "
+                    "Reply with ONLY a 2 to 5 word title summarizing the user's intent. "
+                    "No punctuation, no quotes."
                 ),
             },
             {
                 "role": "user",
-                "content": f"Label this conversation:\n{transcript}",
+                "content": f"Title:\n{transcript}",
             },
         ]
 
-        raw = await ollama_service.chat_complete(model, titling_messages)
+        raw = await ollama_service.chat_complete(
+            model,
+            titling_messages,
+            options={"num_predict": 12, "num_ctx": 1024, "temperature": 0.2},
+        )
 
         # Sanitize: strip quotes/punctuation, cap at 6 words
         title = raw.strip().strip('"\'').replace("\n", " ")

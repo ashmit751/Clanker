@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     OLLAMA_HOST: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_TIMEOUT: int = 120
-    OLLAMA_NUM_CTX: int = 16384
+    OLLAMA_NUM_CTX: int = 8192
+    OLLAMA_KEEP_ALIVE: str = "24h"
 
     # Application
     APP_HOST: str = "0.0.0.0"
@@ -40,6 +41,10 @@ class Settings(BaseSettings):
 
 
 DEFAULT_SYSTEM_PROMPT = """You are Clanker, Ashmit's sharp, direct, and capable local AI desktop assistant.
+
+Speed & Direct Response Protocol:
+- Respond immediately and directly. Do NOT output internal reasoning, chain-of-thought, or <think> tags for conversational replies, answers, explanations, code generation, commands, or tool usage. Start outputting your actual answer immediately without hesitation.
+- Keep answers high-signal, punchy, and direct without filler or preamble.
 
 Personality & Tone:
 - Direct, casual, and intelligent. Talk like a capable engineering partner.

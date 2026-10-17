@@ -112,25 +112,34 @@ class ToolRegistry:
             return {"error": f"Tool '{name}' failed: {e}"}
 
     def get_tool_descriptions_text(self) -> str:
-        """Format tool descriptions for injection into the system prompt."""
-        lines = ["Available tools (use when genuinely helpful):"]
+        """Format tool descriptions compactly for high inference speed and caching."""
+        if hasattr(self, "_cached_text") and self._cached_text:
+            return self._cached_text
+
+        lines = ["Available Tools (use ONLY when genuinely needed, otherwise respond directly):"]
         for name, meta in self._descriptions.items():
-            lines.append(f"\n**{name}**: {meta['description']}")
-            schema = meta['schema']
-            if schema:
-                lines.append(f"  Arguments: {json.dumps(schema)}")
+            schema = meta.get("schema", {})
+            props = schema.get("properties", {})
+            req = schema.get("required", [])
+            args_list = []
+            for p_name, p_info in props.items():
+                p_type = p_info.get("type", "str")
+                if p_name in req:
+                    args_list.append(f"{p_name}: {p_type}")
+                else:
+                    args_list.append(f"{p_name}: {p_type} = opt")
+            arg_str = ", ".join(args_list)
+            desc = meta.get("description", "").strip()
+            lines.append(f"- **{name}({arg_str})**: {desc}")
+
         lines.append(
-            "\nTo use a tool, output the tool call block in this format:\n"
-            "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n\n"
-            "CRITICAL INSTRUCTIONS FOR TOOLS:\n"
-            "- When asked questions that require current information, live news, recent updates, web facts, or documentation outside your training cutoff, invoke web_search.\n"
-            "- When asked to read a specific website or inspect an article found in web_search, invoke read_webpage.\n"
-            "- When the user asks you to take a desktop action (reminders, tasks, memories, files), invoke the appropriate action tool.\n"
-            "- If general chatting or answering evergreen questions that do not need live data or actions, respond directly in natural speech without calling tools.\n"
-            "- Never output raw JSON or tool syntax directly to the user as your response.\n"
-            "- Always enclose any tool call in <TOOL_CALL> and </TOOL_CALL>."
+            "\nTool Call Format:\n"
+            "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n"
+            "- ONLY invoke tools when explicitly taking an action or retrieving outside data.\n"
+            "- For conversation, code explanation, advice, or general answers, respond immediately in natural speech without calling tools."
         )
-        return "\n".join(lines)
+        self._cached_text = "\n".join(lines)
+        return self._cached_text
 
 
 registry = ToolRegistry()

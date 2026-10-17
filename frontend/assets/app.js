@@ -3101,7 +3101,7 @@ function handleIdeInputKey(e) {
   }
 }
 
-function formatProjectTreeSummary(treeNode, maxEntries = 60) {
+function formatProjectTreeSummary(treeNode, maxEntries = 35) {
   if (!treeNode) return "";
   const lines = [];
   function traverse(node, prefix = "") {
@@ -3123,7 +3123,7 @@ function formatProjectTreeSummary(treeNode, maxEntries = 60) {
   }
   traverse(treeNode, "");
   if (lines.length >= maxEntries) {
-    lines.push("  ... [additional project files available via list_workspace_files]");
+    lines.push("  ... [use list_workspace_files for complete tree]");
   }
   return lines.join("\n");
 }
@@ -3150,34 +3150,48 @@ async function sendIdeMessage() {
     } catch (_) {}
   }
 
-  let contextHeader = `[PROJECT WORKSPACE ROOT: ${ideState.activeWorkspace || "None"}]\n`;
-  if (ideState.fileTree) {
-    const treeSummary = formatProjectTreeSummary(ideState.fileTree);
+  const isFirstMessage = !ideState.conversationId;
+  let contextHeader = `[PROJECT ROOT: ${ideState.activeWorkspace || "None"}]\n`;
+
+  // Only inject the project tree on the first exchange to avoid prompt bloat on every turn
+  if (isFirstMessage && ideState.fileTree) {
+    const treeSummary = formatProjectTreeSummary(ideState.fileTree, 35);
     if (treeSummary) {
-      contextHeader += `[PROJECT FOLDERS & FILES]:\n${treeSummary}\n\n`;
+      contextHeader += `[PROJECT STRUCTURE]:\n${treeSummary}\n\n`;
     }
   }
 
   if (ideState.activeTabPath) {
     const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
     if (tab) {
-      contextHeader += `[ACTIVE OPEN FILE: ${tab.name} (${tab.language}) | Path: ${tab.path}]\n`;
+      contextHeader += `[ACTIVE FILE: ${tab.name} (${tab.language}) | Path: ${tab.path}]\n`;
 
       // Check for user-selected / highlighted code in Monaco Editor
+      let hasSelection = false;
       if (ideState.monacoEditor) {
         const selection = ideState.monacoEditor.getSelection();
         if (selection && !selection.isEmpty()) {
           const model = ideState.monacoEditor.getModel();
           const selectedText = model ? model.getValueInRange(selection) : "";
           if (selectedText.trim()) {
-            contextHeader += `[USER HIGHLIGHTED/SELECTED CODE (Lines ${selection.startLineNumber}-${selection.endLineNumber})]:\n\`\`\`${tab.language}\n${selectedText}\n\`\`\`\n\n`;
+            hasSelection = true;
+            const snippet = selectedText.slice(0, 3000);
+            contextHeader += `[USER SELECTED CODE (Lines ${selection.startLineNumber}-${selection.endLineNumber})]:\n\`\`\`${tab.language}\n${snippet}\n\`\`\`\n\n`;
           }
         }
       }
 
-      const editorCode = ideState.monacoEditor ? ideState.monacoEditor.getValue() : tab.content;
-      const codeSnippet = editorCode.slice(0, 15000);
-      contextHeader += `\`\`\`${tab.language}\n${codeSnippet}\n\`\`\`\n\n`;
+      // If no specific snippet was highlighted, include file context if prompt touches code
+      if (!hasSelection) {
+        const isCodeRelevant = /code|file|function|error|bug|fix|review|refactor|test|this|why|how|explain|add|update|change|optim/i.test(text) || text.length < 50;
+        if (isCodeRelevant) {
+          const editorCode = ideState.monacoEditor ? ideState.monacoEditor.getValue() : tab.content;
+          const codeSnippet = editorCode ? editorCode.slice(0, 3500) : "";
+          if (codeSnippet) {
+            contextHeader += `[FILE CONTENT PREVIEW]:\n\`\`\`${tab.language}\n${codeSnippet}\n\`\`\`\n\n`;
+          }
+        }
+      }
     }
   }
 
