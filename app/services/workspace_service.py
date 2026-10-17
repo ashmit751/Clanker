@@ -71,6 +71,7 @@ class WorkspaceService:
         if user_gh.exists():
             self.default_roots.append(user_gh.resolve())
         self.active_workspace_path: Optional[str] = str(Path(os.getcwd()).resolve())
+        self._bg_processes: Dict[int, Dict[str, Any]] = {}
 
     def set_active_workspace(self, folder_path: str):
         """Set the active workspace path currently open in CLANKER CODE."""
@@ -629,9 +630,17 @@ class WorkspaceService:
         folder_path: str = "",
         command: str = "",
         timeout: int = 60,
+        is_daemon: bool = False,
         db: Optional[Session] = None,
     ) -> Dict[str, Any]:
-        """Execute a shell command inside the workspace directory."""
+        """
+        Execute a shell command inside the workspace directory.
+        Supports both synchronous one-shot commands and persistent background dev servers.
+        """
+        import time
+        import threading
+        from datetime import datetime
+
         if not folder_path or not str(folder_path).strip():
             p = self.get_active_workspace()
         else:
@@ -663,6 +672,83 @@ class WorkspaceService:
             env["PATH"] = os.pathsep.join(path_prefix) + os.pathsep + env.get("PATH", "")
             if "VIRTUAL_ENV" not in env:
                 env["VIRTUAL_ENV"] = str(p / "venv") if (p / "venv").exists() else str(p / ".venv")
+
+        # Auto-detect long-running dev servers and web hosts
+        daemon_keywords = (
+            "npm run dev", "npm start", "npx vite", "yarn dev", "yarn start", "pnpm dev",
+            "http.server", "uvicorn", "live-server", "http-server", "flask run",
+            "nodemon", "serve -s", "python host.py", "python run.py", "vite", "gatsby develop"
+        )
+        cmd_lower = command.lower().strip()
+        is_server_launch = is_daemon or any(k in cmd_lower for k in daemon_keywords)
+
+        if is_server_launch:
+            try:
+                proc = subprocess.Popen(
+                    command,
+                    shell=True,
+                    cwd=str(p),
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    bufsize=1,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+
+                # Collect initial startup lines in background thread
+                startup_lines = []
+                def read_stdout():
+                    try:
+                        for line in iter(proc.stdout.readline, ""):
+                            startup_lines.append(line)
+                            if len(startup_lines) >= 20:
+                                break
+                    except Exception:
+                        pass
+
+                t = threading.Thread(target=read_stdout, daemon=True)
+                t.start()
+                t.join(timeout=2.5)
+
+                poll = proc.poll()
+                startup_output = "".join(startup_lines).strip()
+
+                if poll is not None:
+                    # Exited immediately (error or completed)
+                    return {
+                        "success": poll == 0,
+                        "exit_code": poll,
+                        "command": command,
+                        "cwd": str(p),
+                        "output": startup_output or f"Process exited immediately with code {poll}",
+                    }
+
+                # Successfully running in background
+                if not hasattr(self, "_bg_processes"):
+                    self._bg_processes = {}
+                self._bg_processes[proc.pid] = {
+                    "pid": proc.pid,
+                    "command": command,
+                    "cwd": str(p),
+                    "started_at": datetime.now().isoformat(),
+                    "process": proc,
+                }
+
+                logger.info(f"Launched background server process (PID {proc.pid}): {command}")
+                return {
+                    "success": True,
+                    "status": "RUNNING_IN_BACKGROUND",
+                    "pid": proc.pid,
+                    "command": command,
+                    "cwd": str(p),
+                    "output": startup_output or f"Server process {proc.pid} started successfully in background.",
+                    "message": f"Dev server launched and running in background (PID: {proc.pid}). Output:\n{startup_output}",
+                }
+            except Exception as e:
+                logger.error(f"Failed to launch background server process: {e}")
+                return {"success": False, "error": str(e)}
 
         try:
             res = subprocess.run(
@@ -699,6 +785,41 @@ class WorkspaceService:
                 "command": command,
                 "error": str(e),
             }
+
+    def stop_background_process(self, pid: int) -> Dict[str, Any]:
+        """Stop a running background dev server or process."""
+        if not hasattr(self, "_bg_processes") or pid not in self._bg_processes:
+            return {"error": f"No active background process with PID {pid} found."}
+        try:
+            info = self._bg_processes[pid]
+            proc = info["process"]
+            proc.terminate()
+            try:
+                proc.wait(timeout=3.0)
+            except Exception:
+                proc.kill()
+            del self._bg_processes[pid]
+            return {"success": True, "message": f"Process {pid} ({info['command']}) stopped."}
+        except Exception as e:
+            return {"error": str(e)}
+
+    def list_background_processes(self) -> List[Dict[str, Any]]:
+        """List currently running background dev servers and processes."""
+        if not hasattr(self, "_bg_processes"):
+            return []
+        active = []
+        for pid, info in list(self._bg_processes.items()):
+            poll = info["process"].poll()
+            if poll is None:
+                active.append({
+                    "pid": pid,
+                    "command": info["command"],
+                    "cwd": info["cwd"],
+                    "started_at": info["started_at"],
+                })
+            else:
+                del self._bg_processes[pid]
+        return active
 
     def search_workspace(
         self,

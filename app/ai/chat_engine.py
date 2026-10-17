@@ -44,6 +44,26 @@ async def chat_stream(
     # Build full message list with context
     ollama_messages = build_messages(db, history, user_message)
 
+    # ── Check for Action & Terminal Execution Intent ─────────────────────────
+    action_keywords = (
+        "host", "serve", "server", "install", "npm", "pip", "run", "start",
+        "test", "build", "execute", "edit", "fix", "create file", "write file",
+        "terminal", "git", "deploy", "setup", "compile", "delete", "remove",
+        "add package", "install package", "start website", "host website", "launch"
+    )
+    user_lower = user_message.lower()
+    is_action_request = any(k in user_lower for k in action_keywords)
+
+    if is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
+        action_directive = (
+            "\n\n[MANDATORY ACTION DIRECTIVE: Ashmit wants you to take action and do this directly on the workstation. "
+            "DO NOT give instructions to the user. "
+            "DO NOT output code blocks telling the user to run commands. "
+            "Execute the action right now using <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL> "
+            "(or edit_workspace_file / write_workspace_file) right now to execute this on the terminal/workspace.]"
+        )
+        ollama_messages[-1]["content"] += action_directive
+
     # ── Check for Dual-Mind Deliberation Intent ────────────────────────────────
     deliberation_triggers = (
         "both llms", "both the llms", "both models", "second model", "second llm",
@@ -255,6 +275,8 @@ async def chat_stream(
             "execute_terminal_command",
             "run_command",
             "execute_command",
+            "list_background_processes",
+            "stop_background_process",
         }
         has_workspace = any(call.get("tool") in workspace_tools for call in tool_calls)
 
@@ -273,13 +295,10 @@ async def chat_stream(
             )
         elif has_workspace:
             follow_up_instruction = (
-                f"[System: Workspace, Terminal & Code execution results:\n{tool_result_text}\n\n"
+                f"[System: Workspace & Terminal execution results:\n{tool_result_text}\n\n"
                 "Instructions for your response:\n"
-                "- Answer the user's request clearly, accurately, and thoroughly using the results above.\n"
-                "- If terminal commands were executed, report the output, results, exit code, and any errors clearly.\n"
-                "- If files or directories were inspected, explain what was found or present the relevant source code/architecture.\n"
-                "- If code was written or edited, confirm which files were updated and summarize the changes made.\n"
-                "- You can use markdown code blocks to format terminal outputs or code.\n"
+                "- Report what you executed, the exact terminal output, and what was achieved (e.g. packages installed, server URL if hosting, tests run, files modified).\n"
+                "- If a dev server or website was launched in the background, confirm that the server is now running live and specify the host URL/port.\n"
                 "- Keep your tone direct, intelligent, and capable as an engineering partner. Never sound formal or sycophantic.\n"
                 "- Do NOT output raw JSON or tool tags in your final text.]"
             )

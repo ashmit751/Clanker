@@ -116,7 +116,18 @@ class ToolRegistry:
         if hasattr(self, "_cached_text") and self._cached_text:
             return self._cached_text
 
-        lines = ["Available Tools (use ONLY when genuinely needed, otherwise respond directly):"]
+        lines = [
+            "CRITICAL ACTION-FIRST MANDATE:",
+            "You are an autonomous engineering agent with direct control over the terminal and workspace (like Antigravity).",
+            "When the user requests an action (e.g. host website, install npm/pip packages, run code/tests, edit/create files, git commands):",
+            "- DO NOT reply with manual instructions or tell the user to open a terminal.",
+            "- DO NOT print bash code blocks and expect the user to run them.",
+            "- YOU MUST EXECUTE THE ACTION DIRECTLY on the workstation using <TOOL_CALL>.",
+            "- If editing/writing files: call edit_workspace_file or write_workspace_file.",
+            "- If running terminal commands: call run_terminal_command (supports both one-shot commands and hosting dev servers in background).",
+            "- Always verify the terminal output and report what you accomplished.",
+            "\nAvailable Tools:"
+        ]
         for name, meta in self._descriptions.items():
             schema = meta.get("schema", {})
             props = schema.get("properties", {})
@@ -135,8 +146,8 @@ class ToolRegistry:
         lines.append(
             "\nTool Call Format:\n"
             "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n"
-            "- ONLY invoke tools when explicitly taking an action or retrieving outside data.\n"
-            "- For conversation, code explanation, advice, or general answers, respond immediately in natural speech without calling tools."
+            "- Always invoke tools directly whenever taking an action, running commands, or retrieving files.\n"
+            "- For pure conversation or high-level questions that require no actions or file edits, reply directly in natural speech."
         )
         self._cached_text = "\n".join(lines)
         return self._cached_text
@@ -844,33 +855,35 @@ def git_diff_tool(db: Session, file_path: str = "", staged: bool = False, folder
 
 @registry.register(
     "run_workspace_command",
-    "Run terminal/shell commands in the project workspace (e.g. 'npm test', 'pytest', 'git status', 'npm run build', 'pip install').",
+    "Run terminal/shell commands in the project workspace (e.g. 'npm install', 'npm run dev', 'pytest', 'git status', 'python run.py', 'pip install'). Supports one-shot commands and persistent background dev servers.",
     {
         "command": "string (required) — command line string to execute",
         "folder_path": "string (optional) — directory to run in; defaults to active workspace",
-        "timeout": "integer (optional, default: 60) — timeout in seconds",
+        "is_daemon": "boolean (optional, default: false) — set to true for long-running support processes like dev servers or web hosts",
+        "timeout": "integer (optional, default: 60) — timeout in seconds for one-shot commands",
     },
 )
-def run_workspace_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
+def run_workspace_command_tool(db: Session, command: str, folder_path: str = "", is_daemon: bool = False, timeout: int = 60) -> dict:
     from app.services.workspace_service import workspace_service
     target = folder_path or str(workspace_service.get_active_workspace())
     try:
-        return workspace_service.run_command(target, command=command, timeout=timeout, db=db)
+        return workspace_service.run_command(target, command=command, is_daemon=is_daemon, timeout=timeout, db=db)
     except Exception as e:
         return {"error": str(e)}
 
 
 @registry.register(
     "run_terminal_command",
-    "Execute any terminal or shell command (e.g. Python scripts, pip, npm, git, tests, system diagnostics, build tools) with full terminal execution allowance.",
+    "Execute any terminal or shell command (e.g. 'npm install', 'npm run dev', 'pip install', 'python script.py', 'pytest', 'git status'). Auto-detects dev servers and runs them in background.",
     {
         "command": "string (required) — terminal shell command line string to execute",
         "folder_path": "string (optional) — working directory for command; defaults to active workspace",
+        "is_daemon": "boolean (optional, default: false) — set to true for background web hosts or dev servers",
         "timeout": "integer (optional, default: 60) — timeout in seconds",
     },
 )
-def run_terminal_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
-    return run_workspace_command_tool(db, command=command, folder_path=folder_path, timeout=timeout)
+def run_terminal_command_tool(db: Session, command: str, folder_path: str = "", is_daemon: bool = False, timeout: int = 60) -> dict:
+    return run_workspace_command_tool(db, command=command, folder_path=folder_path, is_daemon=is_daemon, timeout=timeout)
 
 
 @registry.register(
@@ -879,11 +892,12 @@ def run_terminal_command_tool(db: Session, command: str, folder_path: str = "", 
     {
         "command": "string (required) — command line to run in terminal",
         "folder_path": "string (optional) — execution directory",
+        "is_daemon": "boolean (optional, default: false) — background server flag",
         "timeout": "integer (optional, default: 60) — timeout in seconds",
     },
 )
-def execute_terminal_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
-    return run_workspace_command_tool(db, command=command, folder_path=folder_path, timeout=timeout)
+def execute_terminal_command_tool(db: Session, command: str, folder_path: str = "", is_daemon: bool = False, timeout: int = 60) -> dict:
+    return run_workspace_command_tool(db, command=command, folder_path=folder_path, is_daemon=is_daemon, timeout=timeout)
 
 
 @registry.register(
@@ -892,11 +906,35 @@ def execute_terminal_command_tool(db: Session, command: str, folder_path: str = 
     {
         "command": "string (required) — shell command to run",
         "folder_path": "string (optional) — directory to run in",
+        "is_daemon": "boolean (optional, default: false) — background server flag",
         "timeout": "integer (optional, default: 60) — timeout in seconds",
     },
 )
-def run_command_tool(db: Session, command: str, folder_path: str = "", timeout: int = 60) -> dict:
-    return run_workspace_command_tool(db, command=command, folder_path=folder_path, timeout=timeout)
+def run_command_tool(db: Session, command: str, folder_path: str = "", is_daemon: bool = False, timeout: int = 60) -> dict:
+    return run_workspace_command_tool(db, command=command, folder_path=folder_path, is_daemon=is_daemon, timeout=timeout)
+
+
+@registry.register(
+    "list_background_processes",
+    "List all currently running background dev servers and hosted processes.",
+    {},
+)
+def list_background_processes_tool(db: Session) -> dict:
+    from app.services.workspace_service import workspace_service
+    procs = workspace_service.list_background_processes()
+    return {"running_processes": procs, "count": len(procs)}
+
+
+@registry.register(
+    "stop_background_process",
+    "Stop a running background dev server or process by its PID.",
+    {
+        "pid": "integer (required) — process ID to stop",
+    },
+)
+def stop_background_process_tool(db: Session, pid: int) -> dict:
+    from app.services.workspace_service import workspace_service
+    return workspace_service.stop_background_process(int(pid))
 
 
 @registry.register(
