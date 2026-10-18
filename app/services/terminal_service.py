@@ -147,15 +147,16 @@ class TerminalService:
 
         # Build appropriate change directory command
         if "cmd" in shell:
-            nav_cmd = f'cd /d "{path_str}"\r\n'
+            nav_cmd = f'\x03\r\ncd /d "{path_str}"\r\n'
         elif "wsl" in shell or "bash" in shell:
             wsl_path = path_str.replace("\\", "/")
             if len(wsl_path) > 1 and wsl_path[1] == ":":
                 wsl_path = f"/mnt/{wsl_path[0].lower()}{wsl_path[2:]}"
-            nav_cmd = f'cd "{wsl_path}"\r\n'
+            nav_cmd = f'\x03\r\ncd "{wsl_path}"\r\n'
         else:
             # PowerShell: Set-Location supports literal path with special characters
-            nav_cmd = f"Set-Location -LiteralPath '{path_str}'\r\n"
+            escaped_ps = path_str.replace("'", "''")
+            nav_cmd = f"\x03\r\nSet-Location -LiteralPath '{escaped_ps}'\r\n"
 
         success = self.write(session_id, nav_cmd)
         if success:

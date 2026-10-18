@@ -525,6 +525,8 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
         except Exception:
             pass
 
+    reader_task = asyncio.create_task(pty_reader())
+
     # Virtual output callback allowing backend tools to display text in xterm without feeding stdin
     loop = asyncio.get_event_loop()
     def on_virtual_output(data: str):
