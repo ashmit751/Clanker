@@ -211,7 +211,12 @@ class RunCommandRequest(BaseModel):
 def run_command(req: RunCommandRequest, db: Session = Depends(get_db)):
     """Execute shell command in project workspace."""
     try:
-        return workspace_service.run_command(req.folder_path, req.command, req.timeout, db)
+        return workspace_service.run_command(
+            folder_path=req.folder_path,
+            command=req.command,
+            timeout=req.timeout,
+            db=db,
+        )
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except FileNotFoundError as e:
