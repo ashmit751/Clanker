@@ -3406,12 +3406,12 @@ async function runIdeTerminalCommand(explicitCmd = null) {
   }
   switchDrawerTab("output");
 
-  // Send to real interactive PTY session if connected
-  if (sendToInteractiveTerminal(cmd + "\r\n")) {
-    return;
+  // Broadcast command header to active interactive terminal
+  const activeTerm = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
+  if (activeTerm && activeTerm.xterm) {
+    activeTerm.xterm.write(`\r\n\x1b[36m◈ [COMMAND RUNNER] $ ${cmd}\x1b[0m\r\n`);
   }
 
-  // Fallback to legacy runner log if PTY not ready
   const log = document.getElementById("ide-terminal-log");
   if (log) {
     const timeStr = new Date().toLocaleTimeString();
@@ -3424,6 +3424,12 @@ async function runIdeTerminalCommand(explicitCmd = null) {
       folder_path: ideState.activeWorkspace || "",
       command: cmd,
     });
+
+    const outputText = (res.output || res.error || "").trim();
+    if (activeTerm && activeTerm.xterm && outputText) {
+      activeTerm.xterm.write(`\x1b[90m${outputText}\x1b[0m\r\n`);
+    }
+
     if (log) {
       if (res.output) log.textContent += res.output;
       else if (res.error) log.textContent += `Error: ${res.error}`;
@@ -3431,15 +3437,25 @@ async function runIdeTerminalCommand(explicitCmd = null) {
       log.scrollTop = log.scrollHeight;
     }
 
+    if (res.exit_code === 0 || res.status === "RUNNING_IN_BACKGROUND") {
+      toast(`Command executed: ${cmd.slice(0, 35)}...`, "success");
+    } else if (res.exit_code !== undefined) {
+      toast(`Command exited with code ${res.exit_code}`, "warning");
+    }
+
     if (cmd.startsWith("git ") || cmd.startsWith("npm ") || cmd.startsWith("pip ")) {
       refreshGitStatus();
       refreshFileTree();
     }
   } catch (err) {
+    if (activeTerm && activeTerm.xterm) {
+      activeTerm.xterm.write(`\r\n\x1b[31m[EXECUTION ERROR] ${err.message}\x1b[0m\r\n`);
+    }
     if (log) {
       log.textContent += `Execution failed: ${err.message}`;
       log.scrollTop = log.scrollHeight;
     }
+    toast(`Execution failed: ${err.message}`, "error");
   }
 }
 
