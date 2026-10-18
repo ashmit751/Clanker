@@ -354,20 +354,11 @@ function renderMarkdown(text) {
       /<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g,
       (_, lang, code) => {
         const langLabel = (lang || "CODE").toUpperCase();
-        const rawCode = code.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"');
-        const trimmed = rawCode.trim();
-        const isTerminalCmd = /^(bash|sh|shell|powershell|cmd|terminal|zsh|bat)$/i.test(lang) ||
-                              /^(git |npm |pip |python |pytest |node |cargo |dir |ls |cat |echo |uvicorn |ruff |flake8 |cd )/i.test(trimmed);
-
-        const runBtnHtml = isTerminalCmd
-          ? `<button class="run-code-btn" onclick="executeCommandFromChat(this)" title="Execute this command directly in the terminal">[ ▶ RUN IN TERMINAL ]</button>`
-          : '';
 
         return `<pre>
           <div class="code-block-header">
             <span class="code-lang">// ${langLabel}</span>
             <div class="code-header-actions" style="display:flex;align-items:center;">
-              ${runBtnHtml}
               <button class="copy-code-btn" onclick="copyCodeBlock(this)">[ COPY ]</button>
             </div>
           </div>
@@ -3144,10 +3135,125 @@ function fitActiveTerminal() {
   }
 }
 
+function normalizeCommandForTerminal(cmd) {
+  if (!cmd) return "";
+  let clean = cmd.trim();
+  // Normalize Windows PowerShell 5.1 syntax:
+  // The token '&&' is an invalid statement separator in PowerShell 5.1;
+  // Replace '&&' with ';' so chained commands execute sequentially without syntax error.
+  clean = clean.replace(/\s*&&\s*/g, " ; ");
+  return clean;
+}
+
+function extractProposedTerminalCommand(text) {
+  if (!text) return null;
+  // Match code blocks marked as bash/sh/shell/powershell/cmd/terminal/zsh/bat
+  const codeBlockMatch = text.match(/```(?:bash|sh|shell|powershell|cmd|terminal|zsh|bat)\s*\n([\s\S]*?)\n```/i);
+  if (codeBlockMatch && codeBlockMatch[1]) {
+    const raw = codeBlockMatch[1].trim();
+    if (raw && !raw.startsWith("<") && !raw.startsWith("{")) {
+      return raw;
+    }
+  }
+  // Also check generic code blocks where first line starts with command keywords
+  const genericMatch = text.match(/```[a-z0-9_-]*\s*\n([\s\S]*?)\n```/i);
+  if (genericMatch && genericMatch[1]) {
+    const raw = genericMatch[1].trim();
+    if (/^(cd |npm |pip |python |node |git |pytest |uvicorn |cargo |dir |npx )/i.test(raw)) {
+      return raw;
+    }
+  }
+  return null;
+}
+
+function renderPermissionCardHtml(command, workingDir = "") {
+  const norm = normalizeCommandForTerminal(command);
+  const encCmd = encodeURIComponent(norm);
+  const dirDisplay = workingDir || ideState.activeWorkspace || "Workspace Root";
+  return `
+    <div class="clanker-permission-card active" data-cmd="${encCmd}">
+      <div class="permission-header">
+        <span>🛡️</span> PERMISSION REQUIRED: RUN TERMINAL COMMAND
+      </div>
+      <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px">DIRECTORY: ${escHtml(dirDisplay)}</div>
+      <div class="permission-command-box">
+        <code>${escHtml(norm)}</code>
+      </div>
+      <div class="permission-options-grid">
+        <button class="perm-btn allow-once" onclick="handlePermissionDecision(this, 'allow_once')">
+          <span class="perm-num">1</span>
+          <span class="perm-text">ALLOW (RUN NOW)</span>
+        </button>
+        <button class="perm-btn allow-always" onclick="handlePermissionDecision(this, 'allow_always')">
+          <span class="perm-num">2</span>
+          <span class="perm-text">ALWAYS ALLOW (AUTONOMOUS)</span>
+        </button>
+        <button class="perm-btn edit-cmd" onclick="handlePermissionDecision(this, 'edit_cmd')">
+          <span class="perm-num">3</span>
+          <span class="perm-text">EDIT COMMAND</span>
+        </button>
+        <button class="perm-btn deny" onclick="handlePermissionDecision(this, 'deny')">
+          <span class="perm-num">4</span>
+          <span class="perm-text">DENY / CANCEL</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+async function handlePermissionDecision(btn, decision) {
+  const card = btn.closest(".clanker-permission-card");
+  if (!card) return;
+  card.classList.remove("active");
+  const rawCmd = decodeURIComponent(card.getAttribute("data-cmd") || "");
+  const normalizedCmd = normalizeCommandForTerminal(rawCmd);
+
+  if (decision === "allow_once") {
+    card.innerHTML = `<div class="perm-status-badge approved">✓ ALLOWED — RUNNING ON TERMINAL...</div>`;
+    toast(`Running in terminal: ${normalizedCmd.slice(0, 45)}...`, "info");
+    await runIdeTerminalCommand(normalizedCmd);
+  } else if (decision === "allow_always") {
+    card.innerHTML = `<div class="perm-status-badge approved">⚡ TRUSTED WORKSPACE ENABLED — RUNNING ON TERMINAL...</div>`;
+    if (ideState.activeWorkspace) {
+      try {
+        await API.post("/api/workspace/trust", {
+          folder_path: ideState.activeWorkspace,
+          is_trusted: true,
+          permission_mode: "TRUSTED"
+        });
+        await loadProjectTrust(ideState.activeWorkspace);
+        toast("Project marked as TRUSTED. Autonomous execution active.", "success");
+      } catch (_) {}
+    }
+    await runIdeTerminalCommand(normalizedCmd);
+  } else if (decision === "edit_cmd") {
+    card.innerHTML = `<div class="perm-status-badge editing">✏ COMMAND LOADED INTO TERMINAL PROMPT</div>`;
+    const input = document.getElementById("ide-terminal-cmd-input");
+    if (input) {
+      input.value = normalizedCmd;
+      input.focus();
+    }
+    const drawer = document.getElementById("ide-bottom-drawer");
+    if (drawer && drawer.classList.contains("collapsed")) {
+      toggleIdePanel("terminal");
+    }
+    switchDrawerTab("output");
+    toast("Command loaded into terminal prompt. Press Enter to run.", "info");
+  } else if (decision === "deny") {
+    card.innerHTML = `<div class="perm-status-badge rejected">✕ COMMAND REJECTED BY USER</div>`;
+    toast("Command execution canceled.", "warning");
+  }
+}
+
 function sendToInteractiveTerminal(data) {
   const active = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
   if (active && active.ws && active.ws.readyState === WebSocket.OPEN) {
-    active.ws.send(JSON.stringify({ type: "input", data }));
+    let clean = data;
+    // Normalize && to ; if sending newline-terminated commands to PowerShell
+    if ((!active.shell || active.shell.toLowerCase().includes("powershell") || active.shell === "ps") && (clean.includes("\r") || clean.includes("\n"))) {
+      clean = clean.replace(/\s*&&\s*/g, " ; ");
+    }
+    active.ws.send(JSON.stringify({ type: "input", data: clean }));
     return true;
   }
   return false;
@@ -3190,8 +3296,10 @@ function handleIdeTerminalCommand(e) {
 
 async function runIdeTerminalCommand(explicitCmd = null) {
   const input = document.getElementById("ide-terminal-cmd-input");
-  const cmd = (explicitCmd !== null && explicitCmd !== undefined ? explicitCmd : (input ? input.value : "")).trim();
-  if (!cmd) return;
+  const raw = (explicitCmd !== null && explicitCmd !== undefined ? explicitCmd : (input ? input.value : "")).trim();
+  if (!raw) return;
+
+  const cmd = normalizeCommandForTerminal(raw);
 
   if (input) input.value = "";
   ideCmdHistory.push(cmd);
@@ -3946,6 +4054,22 @@ async function sendIdeMessage() {
 
     if (!accumulatedContent.trim()) {
       bubbleContent.innerHTML = '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
+    }
+
+    // Autonomous Execution / 4-Option Permission Prompt:
+    // If Clanker proposed a terminal command, execute on its own if TRUSTED, or ask the 4 options if ASK_FIRST
+    const proposedCmd = extractProposedTerminalCommand(accumulatedContent);
+    if (proposedCmd && proposedCmd !== ideState._lastExecutedCommand) {
+      ideState._lastExecutedCommand = proposedCmd;
+      const permMode = ideState.projectTrust?.permission_mode || "TRUSTED";
+      if (permMode === "TRUSTED" || permMode === "AUTONOMOUS") {
+        toast(`Autonomous execution: ${proposedCmd.slice(0, 45)}...`, "info");
+        runIdeTerminalCommand(proposedCmd);
+      } else if (permMode === "ASK_FIRST") {
+        const cardHtml = renderPermissionCardHtml(proposedCmd);
+        bubbleContent.insertAdjacentHTML("beforeend", cardHtml);
+        document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+      }
     }
   } catch (err) {
     if (err.name === "AbortError") {

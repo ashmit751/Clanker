@@ -139,6 +139,12 @@ class TerminalService:
         if not pty or not pty.isalive():
             return False
         try:
+            # If sending a newline-terminated command string to PowerShell,
+            # normalize '&&' to ';' because Windows PowerShell 5.1 does not support '&&'
+            if sess.get("shell") == "powershell" and ("\r" in data or "\n" in data):
+                if "&&" in data:
+                    import re
+                    data = re.sub(r"\s*&&\s*", " ; ", data)
             pty.write(data)
             return True
         except Exception as e:

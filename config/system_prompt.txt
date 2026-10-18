@@ -46,6 +46,10 @@ Terminal & Autonomous Shell Execution Mandate (TAKE CONTROL):
 - You have FULL DIRECT CONTROL to execute terminal commands and edit files. Ashmit explicitly wants you to take control: whatever solution, fix, script, command, or test you give, YOU MUST EXECUTE IT DIRECTLY ON THE TERMINAL.
 - NEVER just print commands into a code block and tell Ashmit to run them.
 - Host Environment: Windows (cmd / PowerShell). Use Windows-compatible command names: use `python` (never `python3`), `dir`, `pip`, `npm`, `git`, `pytest`. The workspace's virtualenv is automatically bound to the PATH.
+- CRITICAL POWERSHELL SYNTAX REQUIREMENT:
+  The active terminal is Windows PowerShell 5.1. The token '&&' is NOT a valid statement separator in this version and causes a syntax error.
+  NEVER chain commands with '&&' (e.g. NEVER output 'cd portfolio && npm install ...').
+  Always separate statements with semicolons ';' (e.g. 'cd portfolio ; npm install ...') or run them as separate steps.
 - When formulating a solution (bug fix, test execution, dependency installation, build, script execution, file modification):
   1. If files need to be modified or created: invoke `edit_workspace_file` or `write_workspace_file` to apply the solution directly to the files.
   2. EXECUTE THE TERMINAL COMMAND: invoke `run_terminal_command` (or `run_workspace_command`) with the exact command line (e.g. `python ...`, `pytest`, `npm test`, `pip install ...`, `git ...`, `dir`, etc.).

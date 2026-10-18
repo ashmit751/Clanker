@@ -60,7 +60,8 @@ async def chat_stream(
             "DO NOT give instructions to the user. "
             "DO NOT output code blocks telling the user to run commands. "
             "Execute the action right now using <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL> "
-            "(or edit_workspace_file / write_workspace_file) right now to execute this on the terminal/workspace.]"
+            "(or edit_workspace_file / write_workspace_file) right now to execute this on the terminal/workspace. "
+            "POWERSHELL SYNTAX RULE: On Windows PowerShell 5.1, '&&' is an invalid statement separator. NEVER use '&&' to chain commands! Use ';' instead (e.g. 'cd portfolio ; npm install').]"
         )
         ollama_messages[-1]["content"] += action_directive
 
