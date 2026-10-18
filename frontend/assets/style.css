@@ -4337,6 +4337,26 @@ body.resizing-y .ide-resizer {
   background: rgba(255, 59, 48, 0.2);
   color: var(--red);
 }
+.ide-term-cwd-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(0, 212, 255, 0.08);
+  border: 1px solid rgba(0, 212, 255, 0.25);
+  border-radius: 2px;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--cyan);
+  white-space: nowrap;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.ide-term-cwd-icon {
+  font-size: 11px;
+}
 .ide-terminal-top-actions {
   display: flex;
   align-items: center;

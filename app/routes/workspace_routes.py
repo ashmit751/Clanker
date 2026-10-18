@@ -43,6 +43,28 @@ def list_workspaces(db: Session = Depends(get_db)):
     return workspace_service.list_workspaces(db)
 
 
+class SetActiveWorkspaceRequest(BaseModel):
+    folder_path: str
+    navigate_terminals: bool = True
+
+
+@router.post("/active")
+def set_active_workspace(req: SetActiveWorkspaceRequest):
+    """Explicitly set the active workspace repository and synchronize all active terminals to match."""
+    p = Path(req.folder_path).resolve()
+    if not p.exists() or not p.is_dir():
+        raise HTTPException(status_code=400, detail=f"Directory '{req.folder_path}' does not exist.")
+    workspace_service.set_active_workspace(str(p))
+    nav_count = 0
+    if req.navigate_terminals:
+        nav_count = terminal_service.navigate_all_sessions(str(p))
+    return {
+        "success": True,
+        "active_workspace": str(p),
+        "terminals_navigated": nav_count,
+    }
+
+
 @router.get("/tree")
 def get_file_tree(folder_path: str = Query(...), db: Session = Depends(get_db)):
     """Get file explorer tree for a workspace path."""
@@ -441,6 +463,19 @@ def close_terminal_session(session_id: str):
     """Terminate and close an interactive terminal session."""
     success = terminal_service.close_session(session_id)
     return {"success": success, "session_id": session_id}
+
+
+class NavigateTerminalSessionRequest(BaseModel):
+    folder_path: str
+
+
+@router.post("/terminal/session/{session_id}/navigate")
+def navigate_terminal_session(session_id: str, req: NavigateTerminalSessionRequest):
+    """Navigate an individual interactive terminal session to match a workspace folder path."""
+    success = terminal_service.navigate_session(session_id, req.folder_path)
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to navigate terminal session.")
+    return {"success": True, "session_id": session_id, "folder_path": req.folder_path}
 
 
 @router.websocket("/terminal/session/{session_id}/ws")

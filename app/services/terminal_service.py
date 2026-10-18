@@ -65,11 +65,12 @@ class TerminalService:
         if not HAS_WINPTY:
             raise RuntimeError("pywinpty is not available on this system.")
 
-        # Determine working directory
+        # Determine working directory (match selected workspace repository)
         if folder_path and Path(folder_path).is_dir():
             cwd = Path(folder_path).resolve()
         else:
-            cwd = Path(os.getcwd()).resolve()
+            from app.services.workspace_service import workspace_service
+            cwd = Path(workspace_service.get_active_workspace()).resolve()
 
         # Resolve shell executable
         available = {s["id"]: s["path"] for s in self.get_available_shells()}
@@ -98,7 +99,8 @@ class TerminalService:
         )
 
         session_id = f"term-{uuid.uuid4().hex[:8]}"
-        display_title = title or f"{shell_type.upper()} ({len(self._sessions) + 1})"
+        repo_name = cwd.name or str(cwd)
+        display_title = title or f"{shell_type.upper()}: {repo_name}"
 
         session_info = {
             "session_id": session_id,
@@ -125,6 +127,50 @@ class TerminalService:
             "cols": cols,
             "rows": rows,
         }
+
+    def navigate_session(self, session_id: str, new_path: str) -> bool:
+        """
+        Navigate a terminal session to match the selected workspace repository.
+        Sends shell-appropriate cd/Set-Location command and updates tracked cwd and title.
+        """
+        sess = self._sessions.get(session_id)
+        if not sess:
+            return False
+        p = Path(new_path).resolve()
+        if not p.exists() or not p.is_dir():
+            logger.warning(f"Cannot navigate terminal to non-existent directory: {new_path}")
+            return False
+
+        shell = str(sess.get("shell", "")).lower()
+        path_str = str(p)
+
+        # Build appropriate change directory command
+        if "cmd" in shell:
+            nav_cmd = f'cd /d "{path_str}"\r\n'
+        elif "wsl" in shell or "bash" in shell:
+            wsl_path = path_str.replace("\\", "/")
+            if len(wsl_path) > 1 and wsl_path[1] == ":":
+                wsl_path = f"/mnt/{wsl_path[0].lower()}{wsl_path[2:]}"
+            nav_cmd = f'cd "{wsl_path}"\r\n'
+        else:
+            # PowerShell: Set-Location supports literal path with special characters
+            nav_cmd = f"Set-Location -LiteralPath '{path_str}'\r\n"
+
+        success = self.write(session_id, nav_cmd)
+        if success:
+            sess["cwd"] = path_str
+            repo_name = p.name or path_str
+            sess["title"] = f"{sess['shell'].upper()}: {repo_name}"
+            logger.info(f"Navigated terminal session '{session_id}' to: {path_str}")
+        return success
+
+    def navigate_all_sessions(self, new_path: str) -> int:
+        """Navigate all active interactive terminal sessions to the target repository directory."""
+        count = 0
+        for sid in list(self._sessions.keys()):
+            if self.navigate_session(sid, new_path):
+                count += 1
+        return count
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve session info dictionary."""
