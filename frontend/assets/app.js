@@ -2507,6 +2507,34 @@ function getFileIcon(extension, isDir) {
   return map[extension ? extension.toLowerCase() : ""] || "📄";
 }
 
+function getLanguageForExtension(ext) {
+  const map = {
+    ".py": "python",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".html": "html",
+    ".htm": "html",
+    ".css": "css",
+    ".json": "json",
+    ".md": "markdown",
+    ".txt": "plaintext",
+    ".sh": "shell",
+    ".bat": "bat",
+    ".ps1": "powershell",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "ini",
+    ".ini": "ini",
+    ".sql": "sql",
+    ".xml": "xml",
+    ".svg": "xml",
+  };
+  return map[ext ? ext.toLowerCase() : ""] || "plaintext";
+}
+
 function buildTreeNodeElement(node, depth) {
   const wrapper = document.createElement("div");
   wrapper.className = "tree-node-wrapper";
@@ -3871,6 +3899,10 @@ async function sendIdeMessage() {
               if (agentBadge) agentBadge.textContent = "EXECUTING TERMINAL";
               const cmdMatch = tText.match(/executing `([^`]+)`/);
               const executedCmd = cmdMatch ? cmdMatch[1] : tText;
+              const activeTerm = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
+              if (activeTerm && activeTerm.xterm) {
+                activeTerm.xterm.write(`\r\n\x1b[36m[CLANKER AGENT] $ ${executedCmd}\x1b[0m\r\n`);
+              }
               const termLog = document.getElementById("ide-terminal-log");
               if (termLog) {
                 const timeStr = new Date().toLocaleTimeString();
@@ -3891,6 +3923,15 @@ async function sendIdeMessage() {
             if (agentBadge) agentBadge.textContent = "SYNTHESIZING";
             bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
             document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+
+            // Auto-detect local website URLs (e.g. http://localhost:3000, http://127.0.0.1:5173) and open in Preview
+            const urlMatch = accumulatedContent.match(/https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/[^\s)\]]*)?/i);
+            if (urlMatch && !ideState._autoOpenedPreview) {
+              ideState._autoOpenedPreview = true;
+              const detectedUrl = urlMatch[0];
+              openPreviewDrawerTab(detectedUrl);
+              toast(`Dev server active: ${detectedUrl}`, "success");
+            }
           } else if (data.type === "error") {
             bubbleContent.innerHTML = `<span style="color:var(--red)">⚠ ${escHtml(data.text || data.content || "Error")}</span>`;
           }
@@ -3914,6 +3955,7 @@ async function sendIdeMessage() {
     }
   } finally {
     ideState.isAssistantBusy = false;
+    ideState._autoOpenedPreview = false;
     ideState.currentAbortController = null;
     const sendBtn = document.getElementById("ide-send-btn");
     if (sendBtn) sendBtn.disabled = false;
@@ -4468,11 +4510,46 @@ function getCommandPaletteList() {
       action: () => switchDrawerTab("output"),
     },
     {
-      id: "terminal-clear",
-      title: "Terminal: Clear Console Output",
+      id: "terminal-new-pwsh",
+      title: "Terminal: New Interactive PowerShell Tab",
+      category: "TERMINAL",
+      shortcut: "Ctrl+`",
+      action: () => createNewInteractiveTerminalTab("powershell"),
+    },
+    {
+      id: "terminal-new-cmd",
+      title: "Terminal: New Interactive Command Prompt Tab",
       category: "TERMINAL",
       shortcut: "",
-      action: () => clearDrawerOutput(),
+      action: () => createNewInteractiveTerminalTab("cmd"),
+    },
+    {
+      id: "terminal-clear",
+      title: "Terminal: Clear Terminal Output",
+      category: "TERMINAL",
+      shortcut: "",
+      action: () => clearCurrentTerminal(),
+    },
+    {
+      id: "preview-web",
+      title: "Preview: Open Web Application Live Preview",
+      category: "PREVIEW",
+      shortcut: "",
+      action: () => openPreviewDrawerTab(),
+    },
+    {
+      id: "security-trust",
+      title: "Security: Configure Project Trust & Permission Policy",
+      category: "SECURITY",
+      shortcut: "",
+      action: () => openProjectTrustModal(),
+    },
+    {
+      id: "git-diff-visual",
+      title: "Git: Open Visual Monaco Diff Viewer",
+      category: "GIT",
+      shortcut: "",
+      action: () => viewGitDiff(ideState.activeTabPath || ""),
     },
     {
       id: "diagnostics-show",

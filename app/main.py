@@ -88,6 +88,11 @@ def create_app() -> FastAPI:
     @app.on_event("shutdown")
     async def shutdown():
         scheduler_service.stop()
+        try:
+            from app.services.terminal_service import terminal_service
+            terminal_service.cleanup_all()
+        except Exception:
+            pass
 
     return app
 
