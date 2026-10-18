@@ -37,6 +37,7 @@ def test_rest():
 
     # 3. Security Policy: Dangerous command block test
     sec_payload = json.dumps({
+        "folder_path": "",
         "command": "format C: /fs:NTFS",
     }).encode("utf-8")
     req = urllib.request.Request(f"{BASE_HTTP}/api/workspace/terminal/run", data=sec_payload, headers={"Content-Type": "application/json"})
