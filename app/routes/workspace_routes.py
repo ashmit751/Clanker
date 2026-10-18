@@ -50,6 +50,7 @@ class SetActiveWorkspaceRequest(BaseModel):
 
 
 @router.post("/active")
+@router.post("/set-active")
 def set_active_workspace(req: SetActiveWorkspaceRequest):
     """Explicitly set the active workspace repository and synchronize all active terminals to match."""
     p = Path(req.folder_path).resolve()
