@@ -60,6 +60,30 @@ TEXT_EXTENSIONS = {
 
 MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB max for editor
 
+# Centralized security policy: commands strictly blocked to protect host workstation
+DANGEROUS_COMMAND_PATTERNS = [
+    r"\bformat\s+[a-zA-Z]:",
+    r"\bdiskpart\b",
+    r"\bfdisk\b",
+    r"\bmkfs\b",
+    r"\brmdir\s+/[sS]\s+/[qQ]\s+[a-zA-Z]:\\?$",
+    r"\bdel\s+/[fF]\s+/[sS]\s+/[qQ]\s+[a-zA-Z]:\\windows",
+    r"\brm\s+-rf\s+/[^a-zA-Z0-9_]*$",
+    r"\brm\s+-rf\s+~",
+    r"\bshutdown\s+/[sSrR]",
+    r"\brestart-computer\b",
+    r"\bstop-computer\b",
+    r"\.ssh[\\/](?:id_rsa|id_ed25519|known_hosts)",
+    r"\.aws[\\/]credentials",
+]
+
+# Safe inspection commands allowed even in RESTRICTED mode
+SAFE_READONLY_COMMANDS = (
+    "git status", "git diff", "git log", "git branch", "dir", "ls", "type", "cat",
+    "echo", "pip list", "npm list", "pnpm list", "node -v", "python -V", "python --version",
+    "git show", "whoami", "hostname", "pwd"
+)
+
 
 class WorkspaceService:
     def __init__(self):
@@ -72,6 +96,86 @@ class WorkspaceService:
             self.default_roots.append(user_gh.resolve())
         self.active_workspace_path: Optional[str] = str(Path(os.getcwd()).resolve())
         self._bg_processes: Dict[int, Dict[str, Any]] = {}
+        self._trust_file = Path("data/project_trust.json")
+        self._project_trust: Dict[str, Dict[str, Any]] = self._load_project_trust()
+
+    def _load_project_trust(self) -> Dict[str, Dict[str, Any]]:
+        """Load persisted project trust settings."""
+        try:
+            if self._trust_file.exists():
+                import json
+                with open(self._trust_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+        except Exception as e:
+            logger.warning(f"Failed to load project trust file: {e}")
+        return {}
+
+    def _save_project_trust(self):
+        """Persist project trust settings to disk."""
+        try:
+            import json
+            self._trust_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._trust_file, "w", encoding="utf-8") as f:
+                json.dump(self._project_trust, f, indent=2)
+        except Exception as e:
+            logger.warning(f"Failed to save project trust file: {e}")
+
+    def get_project_trust(self, folder_path: str = "") -> Dict[str, Any]:
+        """Get trust information and permission mode for a workspace folder."""
+        p = str(Path(folder_path or self.active_workspace_path or os.getcwd()).resolve()).lower()
+        if p in self._project_trust:
+            return self._project_trust[p]
+        # Current repository is trusted by default
+        is_curr = p == str(Path(os.getcwd()).resolve()).lower()
+        return {
+            "is_trusted": is_curr,
+            "permission_mode": "TRUSTED" if is_curr else "ASK_FIRST",
+            "configured": is_curr,
+        }
+
+    def set_project_trust(self, folder_path: str, is_trusted: bool, permission_mode: str = "TRUSTED") -> Dict[str, Any]:
+        """Set trust state and permission mode for a workspace folder."""
+        p = str(Path(folder_path or self.active_workspace_path or os.getcwd()).resolve()).lower()
+        info = {
+            "is_trusted": bool(is_trusted),
+            "permission_mode": permission_mode if permission_mode in ("TRUSTED", "ASK_FIRST", "AUTONOMOUS", "RESTRICTED") else "TRUSTED",
+            "configured": True,
+        }
+        self._project_trust[p] = info
+        self._save_project_trust()
+        logger.info(f"Updated trust for '{p}': trusted={is_trusted}, mode={info['permission_mode']}")
+        return info
+
+    def validate_command_security(
+        self,
+        command: str,
+        folder_path: str = "",
+        permission_mode: Optional[str] = None,
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Centralized security policy layer for all terminal operations.
+        Validates against dangerous system destructive operations and enforces permission modes.
+        """
+        import re
+        cmd_clean = command.strip()
+        cmd_lower = cmd_clean.lower()
+
+        # 1. Enforce strict blacklist of destructive commands
+        for pattern in DANGEROUS_COMMAND_PATTERNS:
+            if re.search(pattern, cmd_lower):
+                return False, f"SECURITY POLICY VIOLATION: Command matches blocked destructive pattern ({pattern})"
+
+        # 2. Check permission mode
+        if permission_mode is None:
+            trust_info = self.get_project_trust(folder_path)
+            permission_mode = trust_info.get("permission_mode", "TRUSTED")
+
+        if permission_mode == "RESTRICTED":
+            is_readonly = any(cmd_lower.startswith(prefix) for prefix in SAFE_READONLY_COMMANDS)
+            if not is_readonly:
+                return False, f"PERMISSION DENIED: Project is in RESTRICTED mode. Execution of modifying command '{cmd_clean}' requires explicit user authorization."
+
+        return True, None
 
     def set_active_workspace(self, folder_path: str):
         """Set the active workspace path currently open in CLANKER CODE."""
@@ -617,10 +721,62 @@ class WorkspaceService:
                 timeout=15,
             )
             stdout = diff_res.stdout or ""
+
+            original_content = ""
+            modified_content = ""
+            if file_path:
+                clean_rel = file_path.replace("\\", "/").lstrip("/")
+                try:
+                    head_res = subprocess.run(
+                        ["git", "show", f"HEAD:{clean_rel}"],
+                        cwd=str(p),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=5,
+                    )
+                    if head_res.returncode == 0:
+                        original_content = head_res.stdout
+                except Exception:
+                    pass
+
+                target_disk = (p / file_path).resolve()
+                if target_disk.exists() and target_disk.is_file():
+                    try:
+                        with open(target_disk, "r", encoding="utf-8", errors="replace") as f:
+                            modified_content = f.read()
+                    except Exception:
+                        pass
+
             return {
                 "success": True,
                 "diff": stdout.strip(),
                 "is_empty": len(stdout.strip()) == 0,
+                "original_content": original_content,
+                "modified_content": modified_content,
+            }
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def git_revert_file(self, folder_path: str, file_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Revert uncommitted changes in a specific file."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError("Path outside approved workspaces.")
+        p = Path(folder_path).resolve()
+        try:
+            res = subprocess.run(
+                ["git", "checkout", "HEAD", "--", file_path],
+                cwd=str(p),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+            )
+            return {
+                "success": res.returncode == 0,
+                "output": (res.stdout or res.stderr).strip() or f"Reverted {file_path}",
             }
         except Exception as e:
             return {"success": False, "error": str(e)}
@@ -650,6 +806,19 @@ class WorkspaceService:
 
         if not command or not command.strip():
             raise ValueError("Command cannot be empty.")
+
+        # Security Policy validation
+        is_safe, sec_error = self.validate_command_security(command, str(p))
+        if not is_safe:
+            logger.warning(f"Command blocked by security policy in {p}: '{command}' -> {sec_error}")
+            return {
+                "success": False,
+                "exit_code": 126,
+                "command": command,
+                "cwd": str(p),
+                "error": sec_error,
+                "output": f"[SECURITY POLICY VIOLATION]\n{sec_error}",
+            }
 
         # Setup environment with workspace venv support if available
         env = os.environ.copy()

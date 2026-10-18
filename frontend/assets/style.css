@@ -4204,3 +4204,211 @@ body.resizing-y .ide-resizer {
   padding: 2px 6px;
   border-radius: 2px;
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   REAL INTERACTIVE TERMINAL (xterm.js + ConPTY) & PREVIEW STYLES
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* Terminal Strip & Tabs */
+.ide-terminal-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--void);
+  border-bottom: 1px solid var(--border);
+  padding: 3px 8px;
+  min-height: 28px;
+}
+.ide-terminal-tabs-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ide-terminal-tabs-strip::-webkit-scrollbar {
+  display: none;
+}
+.ide-term-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+.ide-term-tab:hover {
+  color: var(--text-bright);
+  border-color: var(--cyan);
+}
+.ide-term-tab.active {
+  background: var(--card);
+  color: var(--cyan);
+  border-color: var(--cyan);
+  font-weight: 700;
+  box-shadow: 0 0 8px rgba(0, 212, 255, 0.15);
+}
+.ide-term-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ide-term-tab-close:hover {
+  background: rgba(255, 59, 48, 0.2);
+  color: var(--red);
+}
+.ide-terminal-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ide-select-mini {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-bright);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 3px 6px;
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+}
+.ide-select-mini:focus {
+  border-color: var(--cyan);
+}
+
+/* xterm Viewport Container */
+.ide-xterm-wrapper {
+  flex: 1;
+  position: relative;
+  background: #010610;
+  overflow: hidden;
+  padding: 4px;
+}
+.ide-xterm-host {
+  width: 100%;
+  height: 100%;
+}
+.ide-xterm-host .terminal {
+  padding: 4px;
+  font-family: 'Share Tech Mono', 'Consolas', 'Courier New', monospace !important;
+}
+.ide-xterm-host .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+}
+.ide-xterm-host .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--border);
+}
+
+/* Web Application Live Preview Drawer */
+.ide-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--void);
+  border-bottom: 1px solid var(--border);
+}
+.ide-preview-url-box {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 2px 6px;
+}
+.ide-preview-url-box:focus-within {
+  border-color: var(--cyan);
+}
+.preview-url-icon {
+  font-size: 12px;
+  color: var(--cyan);
+}
+.ide-preview-url-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-bright);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ide-preview-viewport-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ide-preview-viewport {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  background: #000;
+  overflow: auto;
+  position: relative;
+}
+#ide-preview-frame {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #fff;
+  transition: width 0.2s ease;
+}
+#ide-preview-frame.vp-tablet {
+  width: 768px;
+  box-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+}
+#ide-preview-frame.vp-mobile {
+  width: 375px;
+  box-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+}
+
+/* Monaco Diff Editor Box & Header */
+.ide-git-diff-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ide-monaco-diff-box {
+  border: 1px solid var(--border);
+  margin-top: 6px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+/* Project Trust Badge */
+.ide-trust-pill {
+  cursor: pointer;
+  border-color: var(--green) !important;
+  color: var(--green) !important;
+  transition: all 0.2s ease;
+}
+.ide-trust-pill:hover {
+  background: rgba(0, 230, 118, 0.1);
+  box-shadow: 0 0 8px rgba(0, 230, 118, 0.3);
+}
+.ide-trust-pill.restricted {
+  border-color: var(--red) !important;
+  color: var(--red) !important;
+}
+.ide-trust-pill.ask-first {
+  border-color: var(--cyan) !important;
+  color: var(--cyan) !important;
+}

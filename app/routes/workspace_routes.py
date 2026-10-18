@@ -2,12 +2,15 @@
 Workspace and IDE API Routes.
 Exposes secure project exploration, file read/write, and git status endpoints.
 """
-from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Query
+import asyncio
+import socket
+from typing import Optional, List, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.services.workspace_service import workspace_service
+from app.services.terminal_service import terminal_service
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -246,6 +249,17 @@ def git_unstage(req: GitFileTargetRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/git/revert")
+def git_revert(req: GitFileTargetRequest, db: Session = Depends(get_db)):
+    """Revert uncommitted modifications in a specific file."""
+    try:
+        return workspace_service.git_revert_file(req.folder_path, req.file_path, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/git/log")
 def git_log(
     folder_path: str = Query(...),
@@ -357,4 +371,136 @@ def search_workspace(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/trust")
+def get_project_trust(folder_path: str = Query("")):
+    """Get trust status and permission mode for a workspace."""
+    return workspace_service.get_project_trust(folder_path)
 
+
+class SetTrustRequest(BaseModel):
+    folder_path: str
+    is_trusted: bool
+    permission_mode: str = "TRUSTED"
+
+
+@router.post("/trust")
+def set_project_trust(req: SetTrustRequest):
+    """Set trust status and permission mode for a workspace."""
+    return workspace_service.set_project_trust(
+        folder_path=req.folder_path,
+        is_trusted=req.is_trusted,
+        permission_mode=req.permission_mode,
+    )
+
+
+# ─── Native Interactive Terminal (ConPTY / WebSocket) ─────────────────────────
+
+@router.get("/terminal/shells")
+def get_terminal_shells():
+    """List available shell profiles on the host workstation."""
+    return terminal_service.get_available_shells()
+
+
+@router.get("/terminal/sessions")
+def list_terminal_sessions():
+    """List all active interactive terminal sessions."""
+    return terminal_service.list_sessions()
+
+
+class CreateTerminalSessionRequest(BaseModel):
+    folder_path: str = ""
+    shell: str = "powershell"
+    cols: int = 100
+    rows: int = 28
+    title: Optional[str] = None
+
+
+@router.post("/terminal/session/create")
+def create_terminal_session(req: CreateTerminalSessionRequest):
+    """Spawn a genuine interactive Windows ConPTY terminal session."""
+    try:
+        return terminal_service.create_session(
+            folder_path=req.folder_path,
+            shell_type=req.shell,
+            cols=req.cols,
+            rows=req.rows,
+            title=req.title,
+        )
+    except Exception as e:
+        logger.error(f"Failed to spawn terminal session: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/terminal/session/{session_id}")
+def close_terminal_session(session_id: str):
+    """Terminate and close an interactive terminal session."""
+    success = terminal_service.close_session(session_id)
+    return {"success": success, "session_id": session_id}
+
+
+@router.websocket("/terminal/session/{session_id}/ws")
+async def terminal_websocket(websocket: WebSocket, session_id: str):
+    """
+    Bidirectional WebSocket streaming for interactive terminal emulator (xterm.js).
+    Streams stdout/stderr in real-time and receives interactive keystroke input and resize events.
+    """
+    await websocket.accept()
+    sess = terminal_service.get_session(session_id)
+    if not sess:
+        await websocket.send_json({"type": "error", "message": f"Terminal session '{session_id}' not found."})
+        await websocket.close()
+        return
+
+    pty = sess.get("_pty")
+    stop_event = asyncio.Event()
+
+    async def pty_reader():
+        loop = asyncio.get_event_loop()
+        while not stop_event.is_set():
+            if not pty or not pty.isalive():
+                break
+            try:
+                def do_read():
+                    try:
+                        pty.fileobj.settimeout(0.08)
+                        return pty.read(4096)
+                    except (socket.timeout, TimeoutError):
+                        return None
+                    except (EOFError, OSError):
+                        return False
+
+                chunk = await loop.run_in_executor(None, do_read)
+                if chunk is False:
+                    break
+                if chunk:
+                    await websocket.send_json({"type": "output", "data": chunk})
+                else:
+                    await asyncio.sleep(0.01)
+            except Exception:
+                break
+        try:
+            await websocket.send_json({"type": "exit", "code": pty.exitstatus if pty else 0})
+        except Exception:
+            pass
+
+    reader_task = asyncio.create_task(pty_reader())
+
+    try:
+        while True:
+            msg = await websocket.receive_json()
+            mtype = msg.get("type")
+            if mtype == "input":
+                data = msg.get("data", "")
+                if data:
+                    terminal_service.write(session_id, data)
+            elif mtype == "resize":
+                cols = msg.get("cols", 80)
+                rows = msg.get("rows", 24)
+                terminal_service.resize(session_id, cols, rows)
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.debug(f"Terminal WebSocket closed on {session_id}: {e}")
+    finally:
+        stop_event.set()
+        reader_task.cancel()

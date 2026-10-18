@@ -2069,6 +2069,13 @@ const ideState = {
   conversationId: null,
   expandedFolders: new Set(),
   mobileView: "editor",
+  terminalSessions: [],
+  activeTerminalSessionId: null,
+  monacoDiffEditor: null,
+  diffInlineMode: false,
+  activeDiffFile: null,
+  projectTrust: null,
+  previewUrl: "http://localhost:3000",
 };
 
 async function initIde() {
@@ -2077,11 +2084,13 @@ async function initIde() {
     setupIdeShortcuts();
     setupMonaco();
     setupIdeMobileSupport();
+    initInteractiveTerminal();
   }
   await loadIdeWorkspaces();
   await loadIdeModels();
   updateIdeDeliberationBtn();
   updateEditorPreferencesUi();
+  await loadProjectTrust(ideState.activeWorkspace);
 
   if (window.innerWidth <= 768) {
     setIdeMobileView(ideState.openTabs.length > 0 ? "editor" : "files");
@@ -2434,6 +2443,7 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
   await refreshFileTree();
   await refreshGitStatus();
   await loadProjectInfo(folderPath);
+  await loadProjectTrust(folderPath);
   await loadIdeConversationForWorkspace(folderPath);
 }
 
@@ -2787,7 +2797,7 @@ function toggleIdePanel(panelName) {
 }
 
 function switchDrawerTab(tabName) {
-  const tabs = ["output", "search", "git", "commits", "checkpoints", "diagnostics"];
+  const tabs = ["output", "preview", "search", "git", "commits", "checkpoints", "diagnostics"];
   tabs.forEach((t) => {
     const tabEl = document.getElementById(`drawer-tab-${t}`);
     const viewEl = document.getElementById(`drawer-view-${t}`);
@@ -2801,7 +2811,14 @@ function switchDrawerTab(tabName) {
   if (window.innerWidth <= 768) {
     setIdeMobileView("terminal");
   }
-  if (tabName === "search") {
+  if (tabName === "output") {
+    setTimeout(fitActiveTerminal, 100);
+  } else if (tabName === "preview") {
+    const frame = document.getElementById("ide-preview-frame");
+    if (frame && (!frame.src || frame.src === "about:blank")) {
+      loadPreviewUrl();
+    }
+  } else if (tabName === "search") {
     setTimeout(() => document.getElementById("ide-global-search-input")?.focus(), 80);
   } else if (tabName === "git") {
     refreshGitStatus();
@@ -2869,6 +2886,257 @@ function clearDrawerOutput() {
 let ideCmdHistory = [];
 let ideCmdHistoryIndex = -1;
 
+// ─── Real Interactive Terminal (xterm.js + ConPTY / WebSocket) ──────────────
+
+async function initInteractiveTerminal() {
+  if (ideState.terminalSessions.length > 0) return;
+  try {
+    const list = await API.get("/api/workspace/terminal/sessions");
+    if (list && list.length > 0) {
+      for (const s of list) {
+        attachInteractiveTerminalSession(s);
+      }
+      return;
+    }
+  } catch (_) {}
+  await createNewInteractiveTerminalTab("powershell");
+}
+
+async function createNewInteractiveTerminalTab(explicitShell = null) {
+  const shellSelect = document.getElementById("ide-term-shell-select");
+  const shell = explicitShell || (shellSelect ? shellSelect.value : "powershell");
+  const folder = ideState.activeWorkspace || "";
+
+  try {
+    const res = await API.post("/api/workspace/terminal/session/create", {
+      folder_path: folder,
+      shell: shell,
+      cols: 100,
+      rows: 28,
+    });
+    if (res && res.session_id) {
+      attachInteractiveTerminalSession(res);
+    }
+  } catch (err) {
+    toast(`Failed to spawn terminal: ${err.message}`, "error");
+  }
+}
+
+function attachInteractiveTerminalSession(sessionInfo) {
+  const host = document.getElementById("ide-xterm-host");
+  if (!host || typeof Terminal === "undefined") return;
+
+  const sessionId = sessionInfo.session_id;
+  // Create container div for this terminal session
+  const sessionDiv = document.createElement("div");
+  sessionDiv.id = `xterm-session-${sessionId}`;
+  sessionDiv.style.width = "100%";
+  sessionDiv.style.height = "100%";
+  sessionDiv.style.display = "none";
+  host.appendChild(sessionDiv);
+
+  const term = new Terminal({
+    theme: {
+      background: "#010610",
+      foreground: "#d4e0f0",
+      cursor: "#00d4ff",
+      selectionBackground: "rgba(0, 212, 255, 0.3)",
+      black: "#010610",
+      red: "#ff3b30",
+      green: "#00e676",
+      yellow: "#ffb300",
+      blue: "#00d4ff",
+      magenta: "#b388ff",
+      cyan: "#00f0ff",
+      white: "#e6edf3",
+      brightBlack: "#485460",
+      brightRed: "#ff6b6b",
+      brightGreen: "#69f0ae",
+      brightYellow: "#ffd54f",
+      brightBlue: "#40c4ff",
+      brightMagenta: "#d1c4e9",
+      brightCyan: "#80deea",
+      brightWhite: "#ffffff",
+    },
+    fontFamily: "'Share Tech Mono', 'Consolas', 'Courier New', monospace",
+    fontSize: 12,
+    lineHeight: 1.2,
+    cursorBlink: true,
+    cursorStyle: "block",
+    allowTransparency: true,
+  });
+
+  const fitAddon = new FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  term.open(sessionDiv);
+
+  // Setup WebSocket connection
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${protocol}//${window.location.host}/api/workspace/terminal/session/${sessionId}/ws`;
+  const ws = new WebSocket(wsUrl);
+
+  ws.onopen = () => {
+    try {
+      fitAddon.fit();
+      const dims = fitAddon.proposeDimensions();
+      if (dims) {
+        ws.send(JSON.stringify({ type: "resize", cols: dims.cols, rows: dims.rows }));
+      }
+    } catch (_) {}
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "output" && msg.data) {
+        term.write(msg.data);
+      } else if (msg.type === "exit") {
+        term.write(`\r\n\x1b[33m[Process exited with code ${msg.code}]\x1b[0m\r\n`);
+      }
+    } catch (_) {
+      term.write(event.data);
+    }
+  };
+
+  ws.onclose = () => {
+    term.write("\r\n\x1b[31m[Terminal session disconnected]\x1b[0m\r\n");
+  };
+
+  term.onData((data) => {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "input", data }));
+    }
+  });
+
+  const sessionObj = {
+    session_id: sessionId,
+    title: sessionInfo.title || `${sessionInfo.shell.toUpperCase()} (${ideState.terminalSessions.length + 1})`,
+    shell: sessionInfo.shell,
+    xterm: term,
+    fitAddon: fitAddon,
+    ws: ws,
+    container: sessionDiv,
+  };
+
+  ideState.terminalSessions.push(sessionObj);
+  renderTerminalTabs();
+  switchTerminalTab(sessionId);
+}
+
+function renderTerminalTabs() {
+  const strip = document.getElementById("ide-terminal-tabs-strip");
+  if (!strip) return;
+  strip.innerHTML = "";
+
+  ideState.terminalSessions.forEach((s) => {
+    const tab = document.createElement("div");
+    tab.className = `ide-term-tab ${s.session_id === ideState.activeTerminalSessionId ? "active" : ""}`;
+    tab.onclick = () => switchTerminalTab(s.session_id);
+
+    const titleSpan = document.createElement("span");
+    titleSpan.textContent = `>_ ${s.title}`;
+    tab.appendChild(titleSpan);
+
+    const closeBtn = document.createElement("span");
+    closeBtn.className = "ide-term-tab-close";
+    closeBtn.textContent = "×";
+    closeBtn.title = "Kill session";
+    closeBtn.onclick = (e) => {
+      e.stopPropagation();
+      killTerminalSession(s.session_id);
+    };
+    tab.appendChild(closeBtn);
+
+    strip.appendChild(tab);
+  });
+}
+
+function switchTerminalTab(sessionId) {
+  ideState.activeTerminalSessionId = sessionId;
+  ideState.terminalSessions.forEach((s) => {
+    const isActive = s.session_id === sessionId;
+    if (s.container) s.container.style.display = isActive ? "block" : "none";
+    if (isActive) {
+      setTimeout(() => {
+        try {
+          s.fitAddon.fit();
+          s.xterm.focus();
+        } catch (_) {}
+      }, 50);
+    }
+  });
+  renderTerminalTabs();
+}
+
+async function killTerminalSession(sessionId) {
+  const idx = ideState.terminalSessions.findIndex((s) => s.session_id === sessionId);
+  if (idx === -1) return;
+  const s = ideState.terminalSessions[idx];
+  try {
+    if (s.ws) s.ws.close();
+    if (s.xterm) s.xterm.dispose();
+    if (s.container) s.container.remove();
+    await API.delete(`/api/workspace/terminal/session/${sessionId}`);
+  } catch (_) {}
+
+  ideState.terminalSessions.splice(idx, 1);
+  if (ideState.terminalSessions.length > 0) {
+    const nextSession = ideState.terminalSessions[Math.max(0, idx - 1)];
+    switchTerminalTab(nextSession.session_id);
+  } else {
+    ideState.activeTerminalSessionId = null;
+    renderTerminalTabs();
+    await createNewInteractiveTerminalTab("powershell");
+  }
+}
+
+async function killCurrentTerminalSession() {
+  if (ideState.activeTerminalSessionId) {
+    await killTerminalSession(ideState.activeTerminalSessionId);
+  }
+}
+
+function clearCurrentTerminal() {
+  const active = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
+  if (active && active.xterm) {
+    active.xterm.clear();
+  }
+}
+
+function fitActiveTerminal() {
+  const active = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
+  if (active && active.fitAddon) {
+    try {
+      active.fitAddon.fit();
+      const dims = active.fitAddon.proposeDimensions();
+      if (dims && active.ws && active.ws.readyState === WebSocket.OPEN) {
+        active.ws.send(JSON.stringify({ type: "resize", cols: dims.cols, rows: dims.rows }));
+      }
+    } catch (_) {}
+  }
+}
+
+function sendToInteractiveTerminal(data) {
+  const active = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
+  if (active && active.ws && active.ws.readyState === WebSocket.OPEN) {
+    active.ws.send(JSON.stringify({ type: "input", data }));
+    return true;
+  }
+  return false;
+}
+
+function toggleAgentLogView() {
+  const legacy = document.getElementById("ide-agent-cmd-log");
+  const xterm = document.getElementById("ide-xterm-wrapper");
+  const btn = document.getElementById("btn-toggle-agent-log");
+  if (!legacy || !xterm) return;
+  const showLegacy = legacy.style.display === "none";
+  legacy.style.display = showLegacy ? "flex" : "none";
+  xterm.style.display = showLegacy ? "none" : "block";
+  if (btn) btn.classList.toggle("active", showLegacy);
+  if (!showLegacy) fitActiveTerminal();
+}
+
 function handleIdeTerminalCommand(e) {
   if (e.key === "Enter") {
     e.preventDefault();
@@ -2894,8 +3162,6 @@ function handleIdeTerminalCommand(e) {
 
 async function runIdeTerminalCommand(explicitCmd = null) {
   const input = document.getElementById("ide-terminal-cmd-input");
-  const log = document.getElementById("ide-terminal-log");
-  if (!log) return;
   const cmd = (explicitCmd !== null && explicitCmd !== undefined ? explicitCmd : (input ? input.value : "")).trim();
   if (!cmd) return;
 
@@ -2905,35 +3171,45 @@ async function runIdeTerminalCommand(explicitCmd = null) {
 
   // Auto-open terminal drawer if minimized
   const drawer = document.getElementById("ide-bottom-drawer");
-  if (drawer && !drawer.classList.contains("active")) {
+  if (drawer && drawer.classList.contains("collapsed")) {
     toggleIdePanel("terminal");
   }
+  switchDrawerTab("output");
 
-  const timeStr = new Date().toLocaleTimeString();
-  log.textContent += `\n\n[${timeStr}] $ ${cmd}\n`;
-  log.scrollTop = log.scrollHeight;
+  // Send to real interactive PTY session if connected
+  if (sendToInteractiveTerminal(cmd + "\r\n")) {
+    return;
+  }
+
+  // Fallback to legacy runner log if PTY not ready
+  const log = document.getElementById("ide-terminal-log");
+  if (log) {
+    const timeStr = new Date().toLocaleTimeString();
+    log.textContent += `\n\n[${timeStr}] $ ${cmd}\n`;
+    log.scrollTop = log.scrollHeight;
+  }
 
   try {
     const res = await API.post("/api/workspace/terminal/run", {
       folder_path: ideState.activeWorkspace || "",
       command: cmd,
     });
-    if (res.output) {
-      log.textContent += res.output;
-    } else if (res.error) {
-      log.textContent += `Error: ${res.error}`;
-    } else {
-      log.textContent += `(Exited with status code ${res.exit_code})`;
+    if (log) {
+      if (res.output) log.textContent += res.output;
+      else if (res.error) log.textContent += `Error: ${res.error}`;
+      else log.textContent += `(Exited with status code ${res.exit_code})`;
+      log.scrollTop = log.scrollHeight;
     }
-    log.scrollTop = log.scrollHeight;
 
     if (cmd.startsWith("git ") || cmd.startsWith("npm ") || cmd.startsWith("pip ")) {
       refreshGitStatus();
       refreshFileTree();
     }
   } catch (err) {
-    log.textContent += `Execution failed: ${err.message}`;
-    log.scrollTop = log.scrollHeight;
+    if (log) {
+      log.textContent += `Execution failed: ${err.message}`;
+      log.scrollTop = log.scrollHeight;
+    }
   }
 }
 
@@ -2985,37 +3261,288 @@ async function refreshGitStatus() {
   }
 }
 
+// ─── Visual Monaco Diff Viewer & Change Reversion ───────────────────────────
+
 async function viewGitDiff(filePath = "") {
   if (!ideState.activeWorkspace) return;
+  ideState.activeDiffFile = filePath;
+  switchDrawerTab("git");
+
   const viewer = document.getElementById("ide-git-diff-viewer");
+  const diffBox = document.getElementById("ide-monaco-diff-box");
   const diffContent = document.getElementById("ide-diff-content");
   const diffTitle = document.getElementById("ide-git-diff-title");
-  if (!viewer || !diffContent) return;
+  const revertBtn = document.getElementById("btn-revert-diff-file");
+  if (!viewer) return;
 
   viewer.style.display = "flex";
   diffTitle.textContent = filePath ? `DIFF // ${filePath}` : "WORKING TREE DIFF";
-  diffContent.textContent = "Loading diff...";
+  if (revertBtn) revertBtn.style.display = filePath ? "inline-block" : "none";
 
   try {
     const url = `/api/workspace/git/diff?folder_path=${encodeURIComponent(ideState.activeWorkspace)}${filePath ? `&file_path=${encodeURIComponent(filePath)}` : ""}`;
     const res = await API.get(url);
+
     if (!res.diff || res.is_empty) {
-      diffContent.innerHTML = '<span style="color:var(--text-muted)">// No differences detected</span>';
+      if (diffContent) {
+        diffContent.style.display = "block";
+        diffContent.innerHTML = '<span style="color:var(--text-muted)">// No differences detected</span>';
+      }
+      if (diffBox) diffBox.style.display = "none";
       return;
     }
-    const lines = res.diff.split("\n");
-    const formatted = lines
-      .map((line) => {
-        const esc = escHtml(line);
-        if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-line-add">${esc}</span>`;
-        if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-line-del">${esc}</span>`;
-        if (line.startsWith("@@")) return `<span class="diff-line-hunk">${esc}</span>`;
-        return esc;
-      })
-      .join("\n");
-    diffContent.innerHTML = formatted;
+
+    // If Monaco is loaded and we have file content, use Monaco Diff Editor
+    if (window.monaco && diffBox && res.original_content !== undefined && res.modified_content !== undefined) {
+      diffBox.style.display = "block";
+      if (diffContent) diffContent.style.display = "none";
+
+      if (!ideState.monacoDiffEditor) {
+        ideState.monacoDiffEditor = monaco.editor.createDiffEditor(diffBox, {
+          theme: "clanker-scifi",
+          automaticLayout: true,
+          renderSideBySide: !ideState.diffInlineMode,
+          readOnly: true,
+          fontSize: ideState.fontSize || 12,
+          fontFamily: "'Share Tech Mono', 'Courier New', monospace",
+          scrollBeyondLastLine: false,
+          minimap: { enabled: false },
+        });
+      }
+
+      const ext = filePath.includes(".") ? "." + filePath.split(".").pop().toLowerCase() : "";
+      const lang = getLanguageForExtension(ext);
+      const originalModel = monaco.editor.createModel(res.original_content || "", lang);
+      const modifiedModel = monaco.editor.createModel(res.modified_content || "", lang);
+
+      ideState.monacoDiffEditor.setModel({
+        original: originalModel,
+        modified: modifiedModel,
+      });
+      setTimeout(() => ideState.monacoDiffEditor?.layout(), 80);
+      return;
+    }
+
+    // Fallback: unified diff text renderer
+    if (diffBox) diffBox.style.display = "none";
+    if (diffContent) {
+      diffContent.style.display = "block";
+      const lines = res.diff.split("\n");
+      const formatted = lines
+        .map((line) => {
+          const esc = escHtml(line);
+          if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-line-add">${esc}</span>`;
+          if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-line-del">${esc}</span>`;
+          if (line.startsWith("@@")) return `<span class="diff-line-hunk">${esc}</span>`;
+          return esc;
+        })
+        .join("\n");
+      diffContent.innerHTML = formatted;
+    }
   } catch (err) {
-    diffContent.textContent = `Failed to load diff: ${err.message}`;
+    if (diffContent) {
+      diffContent.style.display = "block";
+      diffContent.textContent = `Failed to load diff: ${err.message}`;
+    }
+  }
+}
+
+function toggleDiffInlineMode() {
+  ideState.diffInlineMode = !ideState.diffInlineMode;
+  const btn = document.getElementById("btn-toggle-diff-inline");
+  if (btn) btn.textContent = ideState.diffInlineMode ? "↔ SIDE-BY-SIDE" : "↔ INLINE";
+  if (ideState.monacoDiffEditor) {
+    ideState.monacoDiffEditor.updateOptions({
+      renderSideBySide: !ideState.diffInlineMode,
+    });
+  }
+}
+
+async function revertActiveDiffFile() {
+  if (!ideState.activeWorkspace || !ideState.activeDiffFile) return;
+  const file = ideState.activeDiffFile;
+  if (!confirm(`Are you sure you want to REVERT all uncommitted changes in '${file}'?\nThis action restores the file to HEAD.`)) return;
+
+  try {
+    toast(`Reverting ${file}...`, "info");
+    const res = await API.post("/api/workspace/git/revert", {
+      folder_path: ideState.activeWorkspace,
+      file_path: file,
+    });
+    if (res.success) {
+      toast(`Reverted changes in ${file}`, "success");
+      closeGitDiff();
+      await refreshGitStatus();
+      await refreshFileTree();
+      // Reload tab if active
+      const tab = ideState.openTabs.find((t) => t.path === file || t.path.endsWith(file));
+      if (tab) {
+        const fresh = await API.get(`/api/workspace/file?file_path=${encodeURIComponent(tab.path)}`);
+        if (fresh && fresh.content !== undefined) {
+          tab.content = fresh.content;
+          tab.originalContent = fresh.content;
+          tab.isDirty = false;
+          if (ideState.activeTabPath === tab.path && ideState.monacoEditor) {
+            ideState.monacoEditor.setValue(fresh.content);
+          }
+          renderIdeTabs();
+        }
+      }
+    } else {
+      toast(`Revert failed: ${res.output || res.error}`, "error");
+    }
+  } catch (err) {
+    toast(`Revert error: ${err.message}`, "error");
+  }
+}
+
+function closeGitDiff() {
+  const viewer = document.getElementById("ide-git-diff-viewer");
+  if (viewer) viewer.style.display = "none";
+  ideState.activeDiffFile = null;
+}
+
+// ─── Project Trust & Security Permission Policy ─────────────────────────────
+
+async function loadProjectTrust(folderPath) {
+  if (!folderPath) return;
+  const badge = document.getElementById("ide-trust-badge");
+  try {
+    const res = await API.get(`/api/workspace/trust?folder_path=${encodeURIComponent(folderPath)}`);
+    ideState.projectTrust = res;
+    if (badge) {
+      const mode = res.permission_mode || "TRUSTED";
+      badge.className = `ide-tech-pill ide-trust-pill ${mode.toLowerCase().replace("_", "-")}`;
+      if (mode === "RESTRICTED") {
+        badge.innerHTML = "⚠️ RESTRICTED";
+        badge.title = "Project is in RESTRICTED mode (Read-only inspection). Click to configure permissions.";
+      } else if (mode === "ASK_FIRST") {
+        badge.innerHTML = "🔒 ASK FIRST";
+        badge.title = "Project requires confirmation before running modifying commands. Click to configure.";
+      } else {
+        badge.innerHTML = "🛡️ TRUSTED";
+        badge.title = "Trusted Workspace (Autonomous development enabled). Click to configure permissions.";
+      }
+    }
+
+    // Auto-prompt if opening an unconfigured project for the first time
+    if (!res.configured && !localStorage.getItem("clanker_trusted_prompt_" + encodeURIComponent(folderPath))) {
+      localStorage.setItem("clanker_trusted_prompt_" + encodeURIComponent(folderPath), "true");
+      openProjectTrustModal();
+    }
+  } catch (_) {
+    if (badge) badge.textContent = "🛡️ TRUSTED";
+  }
+}
+
+function openProjectTrustModal() {
+  const modal = document.getElementById("modal-project-trust");
+  if (!modal) return;
+  const p = ideState.activeWorkspace || "No active workspace";
+  const name = p.split(/[\\/]/).filter(Boolean).pop() || "Coding";
+  document.getElementById("trust-modal-workspace-name").textContent = `WORKSPACE: ${name}`;
+  document.getElementById("trust-modal-workspace-path").textContent = p;
+
+  const currentMode = ideState.projectTrust?.permission_mode || "TRUSTED";
+  const radios = document.querySelectorAll('input[name="trust-perm-mode"]');
+  radios.forEach((r) => {
+    r.checked = r.value === currentMode;
+  });
+
+  modal.style.display = "flex";
+}
+
+async function applyProjectTrustSelection() {
+  const checked = document.querySelector('input[name="trust-perm-mode"]:checked');
+  const mode = checked ? checked.value : "TRUSTED";
+  const folder = ideState.activeWorkspace || "";
+
+  try {
+    const res = await API.post("/api/workspace/trust", {
+      folder_path: folder,
+      is_trusted: mode !== "RESTRICTED",
+      permission_mode: mode,
+    });
+    ideState.projectTrust = res;
+    closeModal("modal-project-trust");
+    await loadProjectTrust(folder);
+    toast(`Workspace permission policy set to ${mode}`, "success");
+  } catch (err) {
+    toast(`Failed to update permissions: ${err.message}`, "error");
+  }
+}
+
+// ─── Web Application Live Preview Panel ─────────────────────────────────────
+
+function openPreviewDrawerTab(url = null) {
+  if (url) {
+    ideState.previewUrl = url;
+    const input = document.getElementById("ide-preview-url-input");
+    if (input) input.value = url;
+    const frame = document.getElementById("ide-preview-frame");
+    if (frame) frame.src = url;
+  }
+  switchDrawerTab("preview");
+}
+
+function refreshPreviewFrame() {
+  const frame = document.getElementById("ide-preview-frame");
+  if (frame) {
+    const curr = frame.src;
+    frame.src = "about:blank";
+    setTimeout(() => { frame.src = curr; }, 50);
+  }
+}
+
+function loadPreviewUrl() {
+  const input = document.getElementById("ide-preview-url-input");
+  const frame = document.getElementById("ide-preview-frame");
+  if (!input || !frame) return;
+  let url = input.value.trim();
+  if (url && !/^https?:\/\//i.test(url)) {
+    url = "http://" + url;
+    input.value = url;
+  }
+  ideState.previewUrl = url;
+  frame.src = url;
+}
+
+function handlePreviewUrlKey(e) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    loadPreviewUrl();
+  }
+}
+
+function setPreviewViewport(mode) {
+  const frame = document.getElementById("ide-preview-frame");
+  const btnFull = document.getElementById("btn-vp-full");
+  const btnTab = document.getElementById("btn-vp-tablet");
+  const btnMob = document.getElementById("btn-vp-mobile");
+  if (!frame) return;
+
+  frame.className = "";
+  if (mode === "tablet") frame.classList.add("vp-tablet");
+  else if (mode === "mobile") frame.classList.add("vp-mobile");
+
+  btnFull?.classList.toggle("active", mode === "full");
+  btnTab?.classList.toggle("active", mode === "tablet");
+  btnMob?.classList.toggle("active", mode === "mobile");
+}
+
+function openPreviewExternal() {
+  const input = document.getElementById("ide-preview-url-input");
+  const url = input ? input.value : ideState.previewUrl;
+  if (url) window.open(url, "_blank");
+}
+
+async function stopActiveDevServer() {
+  try {
+    toast("Stopping dev server...", "info");
+    await runIdeTerminalCommand("taskkill /f /im node.exe ; taskkill /f /im python.exe");
+    toast("Server stop command issued", "info");
+  } catch (err) {
+    toast(`Failed to stop server: ${err.message}`, "error");
   }
 }
 

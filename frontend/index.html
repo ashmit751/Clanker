@@ -10,7 +10,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="stylesheet" href="/assets/style.css?v=4.5" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
 </head>
 <body>
 <div id="app">
@@ -292,12 +295,13 @@
                 </select>
               </div>
               <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
+              <div class="ide-tech-pill ide-trust-pill" id="ide-trust-badge" onclick="openProjectTrustModal()" title="Project Trust & Security Permission Policy">🛡️ TRUSTED</div>
               <button class="ide-tool-btn ide-btn-compact" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN</button>
               <button class="ide-tool-btn ide-btn-compact" onclick="openQuickOpenModal()" title="Quick Open File (Ctrl+P)">⚡ QUICK OPEN</button>
               <button class="ide-tool-btn ide-btn-icon-only" onclick="refreshFileTree()" title="Refresh Explorer">🔄</button>
             </div>
 
-            <!-- Center: Core Editor Actions (SAVE, NEW FILE, CHECKPOINTS, RUN, TEST, PALETTE, GIT) -->
+            <!-- Center: Core Editor Actions (SAVE, NEW FILE, CHECKPOINTS, RUN, TEST, PREVIEW, PALETTE, GIT) -->
             <div class="ide-toolbar-center">
               <div class="ide-action-group">
                 <button class="ide-tool-btn ide-save-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">
@@ -320,6 +324,10 @@
                 <button class="ide-tool-btn" id="ide-test-btn" onclick="runDetectedProjectTests()" title="Run Project Test Suite">
                   <span class="ide-btn-icon">🧪</span>
                   <span class="ide-btn-label">TEST</span>
+                </button>
+                <button class="ide-tool-btn ide-preview-btn" id="ide-toolbar-preview-btn" onclick="openPreviewDrawerTab()" title="Open Web Application Live Preview">
+                  <span class="ide-btn-icon">🌐</span>
+                  <span class="ide-btn-label">PREVIEW</span>
                 </button>
                 <button class="ide-tool-btn ide-checkpoint-btn" id="ide-checkpoints-btn" onclick="openCheckpointsDrawerTab()" title="Checkpoints & Rollbacks">
                   <span class="ide-btn-icon">🛡️</span>
@@ -515,27 +523,78 @@
           <div class="ide-bottom-drawer" id="ide-bottom-drawer">
             <div class="ide-drawer-header">
               <div class="ide-drawer-tabs">
-                <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">TERMINAL / COMMANDS</button>
-                <button class="ide-drawer-tab" id="drawer-tab-search" onclick="switchDrawerTab('search')">🔍 SEARCH IN FILES</button>
-                <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT SOURCE CONTROL</button>
+                <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">⌨ TERMINAL</button>
+                <button class="ide-drawer-tab" id="drawer-tab-preview" onclick="switchDrawerTab('preview')">🌐 PREVIEW</button>
+                <button class="ide-drawer-tab" id="drawer-tab-search" onclick="switchDrawerTab('search')">🔍 SEARCH</button>
+                <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT</button>
                 <button class="ide-drawer-tab" id="drawer-tab-commits" onclick="switchDrawerTab('commits')">COMMITS</button>
                 <button class="ide-drawer-tab" id="drawer-tab-checkpoints" onclick="switchDrawerTab('checkpoints')">CHECKPOINTS</button>
                 <button class="ide-drawer-tab" id="drawer-tab-diagnostics" onclick="switchDrawerTab('diagnostics')">DIAGNOSTICS</button>
               </div>
               <div class="ide-drawer-actions">
-                <button class="ide-drawer-tool-btn" onclick="clearDrawerOutput()" title="Clear Output">CLEAR</button>
+                <button class="ide-drawer-tool-btn" onclick="clearDrawerOutput()" title="Clear Output / Screen">CLEAR</button>
                 <button class="ide-drawer-tool-btn" onclick="toggleIdePanel('terminal')" title="Minimize Drawer">▼ CLOSE</button>
               </div>
             </div>
             <div class="ide-drawer-body">
               <div class="ide-drawer-view active" id="drawer-view-output">
-                <div class="ide-command-runner-row">
-                  <span class="prompt-prefix">&gt;</span>
-                  <input type="text" class="ide-cmd-input" id="ide-terminal-cmd-input" placeholder="Execute project command (e.g. git status, git log -n 5, npm test, pytest)..." onkeydown="handleIdeTerminalCommand(event)" />
-                  <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
+                <!-- Native Interactive Terminal (xterm.js + ConPTY) Toolbar -->
+                <div class="ide-terminal-top-bar">
+                  <div class="ide-terminal-tabs-strip" id="ide-terminal-tabs-strip">
+                    <!-- Dynamic sessions: [PowerShell 1 ✕], [CMD 2 ✕] -->
+                  </div>
+                  <div class="ide-terminal-top-actions">
+                    <select class="ide-select-mini" id="ide-term-shell-select" title="Shell for new terminal">
+                      <option value="powershell">PowerShell</option>
+                      <option value="cmd">Command Prompt</option>
+                      <option value="pwsh">PowerShell 7</option>
+                      <option value="wsl">WSL (Linux)</option>
+                    </select>
+                    <button class="ide-mini-btn" onclick="createNewInteractiveTerminalTab()" title="Open New Terminal Session">＋ NEW</button>
+                    <button class="ide-mini-btn" onclick="clearCurrentTerminal()" title="Clear Terminal Screen">🧹 CLEAR</button>
+                    <button class="ide-mini-btn danger" onclick="killCurrentTerminalSession()" title="Kill Terminal Process">✕ KILL</button>
+                    <button class="ide-mini-btn" id="btn-toggle-agent-log" onclick="toggleAgentLogView()" title="Toggle Agent One-Shot Command Log">📜 LOG</button>
+                  </div>
                 </div>
-                <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Workspace console initialized. Ready for project commands.</pre>
+
+                <!-- Real Interactive xterm.js Viewport -->
+                <div class="ide-xterm-wrapper" id="ide-xterm-wrapper">
+                  <div class="ide-xterm-host" id="ide-xterm-host"></div>
+                </div>
+
+                <!-- Legacy Agent Command Log (collapsible) -->
+                <div class="ide-agent-cmd-log" id="ide-agent-cmd-log" style="display:none">
+                  <div class="ide-command-runner-row">
+                    <span class="prompt-prefix">&gt;</span>
+                    <input type="text" class="ide-cmd-input" id="ide-terminal-cmd-input" placeholder="Execute project command (e.g. git status, npm test, pytest)..." onkeydown="handleIdeTerminalCommand(event)" />
+                    <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
+                  </div>
+                  <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Agent Execution Log initialized.</pre>
+                </div>
               </div>
+
+              <!-- Web Application Live Preview Drawer View -->
+              <div class="ide-drawer-view" id="drawer-view-preview" style="display:none">
+                <div class="ide-preview-bar">
+                  <button class="ide-mini-btn" onclick="refreshPreviewFrame()" title="Refresh Web Preview">🔄</button>
+                  <div class="ide-preview-url-box">
+                    <span class="preview-url-icon">🌐</span>
+                    <input type="text" class="ide-preview-url-input" id="ide-preview-url-input" value="http://localhost:3000" placeholder="http://localhost:3000" onkeydown="handlePreviewUrlKey(event)" />
+                    <button class="ide-cmd-exec-btn" onclick="loadPreviewUrl()">GO</button>
+                  </div>
+                  <div class="ide-preview-viewport-group">
+                    <button class="ide-mini-btn active" id="btn-vp-full" onclick="setPreviewViewport('full')" title="Full Desktop View">🖥️ 100%</button>
+                    <button class="ide-mini-btn" id="btn-vp-tablet" onclick="setPreviewViewport('tablet')" title="Tablet View (768px)">📱 768px</button>
+                    <button class="ide-mini-btn" id="btn-vp-mobile" onclick="setPreviewViewport('mobile')" title="Mobile View (375px)">📱 375px</button>
+                  </div>
+                  <button class="ide-mini-btn" onclick="openPreviewExternal()" title="Open in default browser">↗ BROWSER</button>
+                  <button class="ide-mini-btn danger" onclick="stopActiveDevServer()" title="Stop Background Dev Server">⏹ STOP</button>
+                </div>
+                <div class="ide-preview-viewport" id="ide-preview-viewport">
+                  <iframe id="ide-preview-frame" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"></iframe>
+                </div>
+              </div>
+
               <div class="ide-drawer-view" id="drawer-view-search">
                 <div class="ide-command-runner-row">
                   <span class="prompt-prefix">🔍</span>
@@ -569,10 +628,15 @@
 
                   <div class="ide-git-diff-viewer" id="ide-git-diff-viewer" style="display:none">
                     <div class="ide-git-diff-header">
-                      <span id="ide-git-diff-title">GIT DIFF</span>
+                      <div class="ide-git-diff-header-left">
+                        <span id="ide-git-diff-title">GIT DIFF</span>
+                        <button class="ide-mini-btn" id="btn-toggle-diff-inline" onclick="toggleDiffInlineMode()" title="Toggle Inline / Side-by-Side">↔ INLINE</button>
+                        <button class="ide-mini-btn danger" id="btn-revert-diff-file" onclick="revertActiveDiffFile()" title="Revert uncommitted changes in this file">↺ REVERT CHANGE</button>
+                      </div>
                       <button class="ide-mini-btn" onclick="closeGitDiff()">× CLOSE DIFF</button>
                     </div>
-                    <pre class="ide-diff-content" id="ide-diff-content"></pre>
+                    <div class="ide-monaco-diff-box" id="ide-monaco-diff-box" style="height:320px;width:100%;background:var(--void)"></div>
+                    <pre class="ide-diff-content" id="ide-diff-content" style="display:none"></pre>
                   </div>
 
                   <div class="ide-git-summary-container" id="ide-git-summary-container">
@@ -914,6 +978,52 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal('modal-project-info')">CLOSE</button>
+    </div>
+  </div>
+<!-- Project Trust & Security Policy Modal -->
+<div class="modal-overlay" id="modal-project-trust" style="display:none">
+  <div class="modal" style="width:540px;max-width:92vw">
+    <div class="modal-header">
+      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
+        <span>🛡️</span> PROJECT TRUST & SECURITY POLICY
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-project-trust')">×</button>
+    </div>
+    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
+      <div style="background:var(--deep);border:1px solid var(--border);padding:10px;border-radius:2px">
+        <div style="color:var(--text-bright);font-weight:700;margin-bottom:4px" id="trust-modal-workspace-name">WORKSPACE: ...</div>
+        <div style="color:var(--text-muted);font-size:11px;word-break:break-all" id="trust-modal-workspace-path">...</div>
+      </div>
+      <div style="line-height:1.4;color:var(--text-primary)">
+        Configure the agent permission mode for this project. Autonomous development allows Clanker to execute routine build, test, and package manager commands directly in the integrated terminal without repeated approval prompts.
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
+          <input type="radio" name="trust-perm-mode" value="TRUSTED" checked style="margin-top:2px" />
+          <div>
+            <div style="color:var(--green);font-weight:700">TRUSTED WORKSPACE (Recommended)</div>
+            <div style="color:var(--text-muted);font-size:11px;line-height:1.3;margin-top:2px">Autonomous routine commands (npm, pip, git, build, test, dev servers). System-destructive operations remain strictly blocked by centralized policy.</div>
+          </div>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
+          <input type="radio" name="trust-perm-mode" value="ASK_FIRST" style="margin-top:2px" />
+          <div>
+            <div style="color:var(--cyan);font-weight:700">ASK FIRST</div>
+            <div style="color:var(--text-muted);font-size:11px;line-height:1.3;margin-top:2px">Requires user confirmation before running any modifying or server command.</div>
+          </div>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
+          <input type="radio" name="trust-perm-mode" value="RESTRICTED" style="margin-top:2px" />
+          <div>
+            <div style="color:var(--red);font-weight:700">RESTRICTED MODE</div>
+            <div style="color:var(--text-muted);font-size:11px;line-height:1.3;margin-top:2px">Read-only project access. Terminal execution of commands that modify files, run servers, or install packages is blocked.</div>
+          </div>
+        </label>
+      </div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn btn-ghost" onclick="closeModal('modal-project-trust')">CANCEL</button>
+      <button class="btn btn-primary" onclick="applyProjectTrustSelection()">APPLY PERMISSIONS</button>
     </div>
   </div>
 </div>

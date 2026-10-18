@@ -1,0 +1,211 @@
+"""
+Terminal Service — Native interactive PTY terminal process management on Windows 10.
+Uses pywinpty (Windows ConPTY) to run genuine interactive PowerShell, CMD, or WSL sessions
+with bidirectional WebSocket streaming, ANSI color handling, resize, and process lifecycle control.
+"""
+import os
+import shutil
+import uuid
+import socket
+import logging
+from pathlib import Path
+from typing import Dict, Any, Optional, List
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+try:
+    from winpty import PtyProcess
+    HAS_WINPTY = True
+except ImportError:
+    HAS_WINPTY = False
+    logger.warning("pywinpty is not installed. Interactive terminal sessions will not be available.")
+
+
+class TerminalService:
+    def __init__(self):
+        self._sessions: Dict[str, Dict[str, Any]] = {}
+
+    def get_available_shells(self) -> List[Dict[str, str]]:
+        """List detected available shells on the host machine."""
+        shells = []
+        # 1. Windows PowerShell
+        ps = shutil.which("powershell.exe") or r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        if Path(ps).exists():
+            shells.append({"id": "powershell", "name": "PowerShell", "path": ps})
+
+        # 2. Command Prompt
+        cmd = shutil.which("cmd.exe") or r"C:\Windows\System32\cmd.exe"
+        if Path(cmd).exists():
+            shells.append({"id": "cmd", "name": "Command Prompt", "path": cmd})
+
+        # 3. PowerShell 7 (pwsh)
+        pwsh = shutil.which("pwsh.exe")
+        if pwsh and Path(pwsh).exists():
+            shells.append({"id": "pwsh", "name": "PowerShell 7", "path": pwsh})
+
+        # 4. WSL
+        wsl = shutil.which("wsl.exe")
+        if wsl and Path(wsl).exists():
+            shells.append({"id": "wsl", "name": "WSL (Linux)", "path": wsl})
+
+        return shells
+
+    def create_session(
+        self,
+        folder_path: str = "",
+        shell_type: str = "powershell",
+        cols: int = 100,
+        rows: int = 28,
+        title: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Spawn a new interactive ConPTY process.
+        """
+        if not HAS_WINPTY:
+            raise RuntimeError("pywinpty is not available on this system.")
+
+        # Determine working directory
+        if folder_path and Path(folder_path).is_dir():
+            cwd = Path(folder_path).resolve()
+        else:
+            cwd = Path(os.getcwd()).resolve()
+
+        # Resolve shell executable
+        available = {s["id"]: s["path"] for s in self.get_available_shells()}
+        shell_exe = available.get(shell_type.lower())
+        if not shell_exe:
+            shell_exe = available.get("powershell", "powershell.exe")
+
+        # Configure environment (inject project venv if present)
+        env = os.environ.copy()
+        venv_scripts = cwd / "venv" / "Scripts"
+        dot_venv_scripts = cwd / ".venv" / "Scripts"
+        if venv_scripts.exists():
+            env["PATH"] = str(venv_scripts) + os.pathsep + env.get("PATH", "")
+            env["VIRTUAL_ENV"] = str(cwd / "venv")
+        elif dot_venv_scripts.exists():
+            env["PATH"] = str(dot_venv_scripts) + os.pathsep + env.get("PATH", "")
+            env["VIRTUAL_ENV"] = str(cwd / ".venv")
+
+        # Spawn ConPTY process
+        dimensions = (max(rows, 10), max(cols, 20))
+        pty = PtyProcess.spawn(
+            shell_exe,
+            dimensions=dimensions,
+            cwd=str(cwd),
+            env=env,
+        )
+
+        session_id = f"term-{uuid.uuid4().hex[:8]}"
+        display_title = title or f"{shell_type.upper()} ({len(self._sessions) + 1})"
+
+        session_info = {
+            "session_id": session_id,
+            "title": display_title,
+            "shell": shell_type,
+            "shell_exe": shell_exe,
+            "cwd": str(cwd),
+            "pid": pty.pid,
+            "created_at": datetime.now().isoformat(),
+            "cols": cols,
+            "rows": rows,
+            "_pty": pty,
+        }
+
+        self._sessions[session_id] = session_info
+        logger.info(f"Spawned native ConPTY terminal session '{session_id}' (PID {pty.pid}) in '{cwd}'")
+
+        return {
+            "session_id": session_id,
+            "title": display_title,
+            "shell": shell_type,
+            "cwd": str(cwd),
+            "pid": pty.pid,
+            "cols": cols,
+            "rows": rows,
+        }
+
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve session info dictionary."""
+        return self._sessions.get(session_id)
+
+    def write(self, session_id: str, data: str) -> bool:
+        """Write user keystroke / command data to the interactive terminal."""
+        sess = self._sessions.get(session_id)
+        if not sess:
+            return False
+        pty: PtyProcess = sess.get("_pty")
+        if not pty or not pty.isalive():
+            return False
+        try:
+            pty.write(data)
+            return True
+        except Exception as e:
+            logger.error(f"Error writing to terminal session {session_id}: {e}")
+            return False
+
+    def resize(self, session_id: str, cols: int, rows: int) -> bool:
+        """Resize terminal window dimensions."""
+        sess = self._sessions.get(session_id)
+        if not sess:
+            return False
+        pty: PtyProcess = sess.get("_pty")
+        if not pty or not pty.isalive():
+            return False
+        try:
+            r = max(rows, 5)
+            c = max(cols, 10)
+            pty.setwinsize(r, c)
+            sess["cols"] = c
+            sess["rows"] = r
+            return True
+        except Exception as e:
+            logger.error(f"Error resizing terminal session {session_id}: {e}")
+            return False
+
+    def close_session(self, session_id: str) -> bool:
+        """Gracefully terminate and clean up a terminal session."""
+        sess = self._sessions.pop(session_id, None)
+        if not sess:
+            return False
+        pty: PtyProcess = sess.get("_pty")
+        if pty:
+            try:
+                pty.terminate()
+            except Exception:
+                pass
+            try:
+                pty.close()
+            except Exception:
+                pass
+        logger.info(f"Closed terminal session {session_id}")
+        return True
+
+    def list_sessions(self) -> List[Dict[str, Any]]:
+        """List active interactive sessions, pruning any exited processes."""
+        active = []
+        for sid, sess in list(self._sessions.items()):
+            pty: PtyProcess = sess.get("_pty")
+            if pty and pty.isalive():
+                active.append({
+                    "session_id": sid,
+                    "title": sess["title"],
+                    "shell": sess["shell"],
+                    "cwd": sess["cwd"],
+                    "pid": sess["pid"],
+                    "cols": sess.get("cols", 80),
+                    "rows": sess.get("rows", 24),
+                    "created_at": sess["created_at"],
+                })
+            else:
+                self.close_session(sid)
+        return active
+
+    def cleanup_all(self):
+        """Clean up all running terminal processes on server shutdown."""
+        for sid in list(self._sessions.keys()):
+            self.close_session(sid)
+
+
+terminal_service = TerminalService()
