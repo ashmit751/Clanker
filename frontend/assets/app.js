@@ -2402,10 +2402,65 @@ async function loadIdeWorkspaces() {
 
     ideState.activeWorkspace = chosenWs || (list.length > 0 ? list[0].path : null);
     if (ideState.activeWorkspace) {
+      updateTerminalCwdPill(ideState.activeWorkspace);
       await switchWorkspace(ideState.activeWorkspace, false);
     }
   } catch (err) {
     toast(`Failed to load workspaces: ${err.message}`, "error");
+  }
+}
+
+function updateTerminalCwdPill(folderPath) {
+  const pill = document.getElementById("ide-term-cwd-pill");
+  const text = document.getElementById("ide-term-cwd-text");
+  if (!text) return;
+  if (!folderPath) {
+    text.textContent = "No workspace";
+    if (pill) pill.title = "No active repository selected";
+    return;
+  }
+  const parts = folderPath.split(/[\\/]/).filter(Boolean);
+  const shortName = parts.slice(-2).join("/");
+  text.textContent = shortName || folderPath;
+  if (pill) pill.title = `Terminal Working Directory: ${folderPath}`;
+}
+
+function syncTerminalToActiveWorkspace(folderPath) {
+  if (!folderPath) return;
+  updateTerminalCwdPill(folderPath);
+
+  if (!ideState.terminalSessions || ideState.terminalSessions.length === 0) {
+    createNewInteractiveTerminalTab();
+    return;
+  }
+
+  const repoName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
+
+  ideState.terminalSessions.forEach((s) => {
+    s.cwd = folderPath;
+    s.title = `${(s.shell || "POWERSHELL").toUpperCase()}: ${repoName}`;
+    if (s.ws && s.ws.readyState === WebSocket.OPEN) {
+      const shell = (s.shell || "").toLowerCase();
+      if (shell.includes("cmd")) {
+        s.ws.send(JSON.stringify({ type: "input", data: `cd /d "${folderPath}"\r\n` }));
+      } else if (shell.includes("wsl") || shell.includes("bash")) {
+        let wslPath = folderPath.replace(/\\/g, "/");
+        if (wslPath.length > 1 && wslPath[1] === ":") {
+          wslPath = `/mnt/${wslPath[0].toLowerCase()}${wslPath.slice(2)}`;
+        }
+        s.ws.send(JSON.stringify({ type: "input", data: `cd "${wslPath}"\r\n` }));
+      } else {
+        s.ws.send(JSON.stringify({ type: "input", data: `Set-Location -LiteralPath '${folderPath}'\r\n` }));
+      }
+    }
+  });
+
+  renderTerminalTabs();
+
+  const log = document.getElementById("ide-terminal-log");
+  if (log) {
+    log.textContent += `\n[WORKSPACE SWITCHED] Terminal directory set to: ${folderPath}\n`;
+    log.scrollTop = log.scrollHeight;
   }
 }
 
@@ -2422,6 +2477,11 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
   ideState.activeTabPath = null;
   renderIdeTabs();
 
+  const selectEl = document.getElementById("ide-workspace-select");
+  if (selectEl && selectEl.value !== folderPath) {
+    selectEl.value = folderPath;
+  }
+
   if (ideState.monacoEditor) {
     ideState.monacoEditor.setValue("// Select a file from the explorer on the left to begin editing...");
   }
@@ -2430,6 +2490,15 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
 
   document.getElementById("ide-status-filepath").textContent = "NO FILE LOADED";
   document.getElementById("ide-active-file-pill").textContent = "NO ACTIVE FILE";
+
+  // ALWAYS match terminal folder path to selected workspace repository
+  updateTerminalCwdPill(folderPath);
+
+  // Sync active workspace to backend and navigate all active terminals
+  API.post("/api/workspace/active", { folder_path: folderPath, navigate_terminals: true }).catch(() => {});
+
+  // Navigate active client-side xterm/PTY sessions to the repository directory
+  syncTerminalToActiveWorkspace(folderPath);
 
   await refreshFileTree();
   await refreshGitStatus();
