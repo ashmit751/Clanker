@@ -156,7 +156,7 @@ class TerminalService:
         else:
             # PowerShell: Set-Location supports literal path with special characters
             escaped_ps = path_str.replace("'", "''")
-            nav_cmd = f"\x03\r\nSet-Location -LiteralPath '{escaped_ps}'\r\n"
+            nav_cmd = f"\x03\rSet-Location -LiteralPath '{escaped_ps}'\r"
 
         success = self.write(session_id, nav_cmd)
         if success:
