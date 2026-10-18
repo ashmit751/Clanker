@@ -504,3 +504,56 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
     finally:
         stop_event.set()
         reader_task.cancel()
+
+
+# ─── Error Intelligence & Command Planning Routes ─────────────────────────────
+
+class DiagnoseErrorRequest(BaseModel):
+    command: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: int = 1
+    shell_type: str = "powershell"
+    cwd: str = ""
+
+
+class PlanCommandRequest(BaseModel):
+    command: str
+    folder_path: str = ""
+    shell_type: str = "powershell"
+
+
+@router.post("/diagnostics/diagnose")
+def diagnose_error_route(req: DiagnoseErrorRequest):
+    """Analyze a failed terminal operation and return structured root-cause diagnosis."""
+    from app.services.error_intelligence_service import error_intelligence_service
+    diag = error_intelligence_service.diagnose_error(
+        command=req.command,
+        stdout=req.stdout,
+        stderr=req.stderr,
+        exit_code=req.exit_code,
+        shell_type=req.shell_type,
+        cwd=req.cwd,
+    )
+    return diag.model_dump()
+
+
+@router.post("/command/plan")
+def plan_command_route(req: PlanCommandRequest):
+    """Deconstruct and validate a command string into structured execution steps."""
+    from app.services.command_planner_service import command_planner_service
+    target = req.folder_path or str(workspace_service.get_active_workspace())
+    plan = command_planner_service.plan_command(
+        raw_command=req.command,
+        workspace_root=target,
+        shell_type=req.shell_type,
+    )
+    return plan.model_dump()
+
+
+@router.get("/diagnostics/kb")
+def get_error_kb_route():
+    """Retrieve verified error patterns and learned recovery rules."""
+    from app.services.recovery_engine_service import recovery_engine_service
+    return recovery_engine_service._kb_data
+

@@ -919,6 +919,41 @@ class WorkspaceService:
                 logger.error(f"Failed to launch background server process: {e}")
                 return {"success": False, "error": str(e)}
 
+        # Check for compound commands and plan structured execution steps
+        from app.services.command_planner_service import command_planner_service
+        from app.services.shell_service import shell_service
+        from app.services.error_intelligence_service import error_intelligence_service
+
+        raw_steps = shell_service.split_compound_command(command)
+        if len(raw_steps) > 1 and not is_server_launch:
+            plan = command_planner_service.plan_command(command, str(p))
+            plan_res = shell_service.execute_plan(plan.steps, default_cwd=str(p))
+
+            combined_output = "\n".join(s.output for s in plan_res.completed_steps if s.output)
+            diag_dict = None
+            if not plan_res.success and plan_res.failed_step:
+                failed = plan_res.failed_step
+                diag = error_intelligence_service.diagnose_error(
+                    command=failed.command,
+                    stdout=failed.stdout,
+                    stderr=failed.stderr,
+                    exit_code=failed.exit_code,
+                    cwd=str(p),
+                )
+                diag_dict = diag.model_dump()
+
+            return {
+                "success": plan_res.success,
+                "exit_code": 0 if plan_res.success else (plan_res.failed_step.exit_code if plan_res.failed_step else 1),
+                "command": command,
+                "cwd": str(p),
+                "stdout": "\n".join(s.stdout for s in plan_res.completed_steps if s.stdout),
+                "stderr": plan_res.failed_step.stderr if plan_res.failed_step else "",
+                "output": combined_output,
+                "diagnosis": diag_dict,
+                "aborted_steps": plan_res.aborted_step_ids,
+            }
+
         try:
             res = subprocess.run(
                 command,
@@ -930,6 +965,17 @@ class WorkspaceService:
                 timeout=max(5, min(180, timeout)),
                 errors="replace",
             )
+            diag_dict = None
+            if res.returncode != 0:
+                diag = error_intelligence_service.diagnose_error(
+                    command=command,
+                    stdout=res.stdout,
+                    stderr=res.stderr,
+                    exit_code=res.returncode,
+                    cwd=str(p),
+                )
+                diag_dict = diag.model_dump()
+
             return {
                 "success": res.returncode == 0,
                 "exit_code": res.returncode,
@@ -938,21 +984,38 @@ class WorkspaceService:
                 "stdout": res.stdout,
                 "stderr": res.stderr,
                 "output": (res.stdout + ("\n" + res.stderr if res.stderr else "")).strip(),
+                "diagnosis": diag_dict,
             }
         except subprocess.TimeoutExpired:
+            diag = error_intelligence_service.diagnose_error(
+                command=command,
+                stdout="",
+                stderr=f"Command timed out after {timeout} seconds",
+                exit_code=124,
+                cwd=str(p),
+            )
             return {
                 "success": False,
-                "exit_code": -1,
+                "exit_code": 124,
                 "command": command,
                 "error": f"Command timed out after {timeout} seconds",
+                "diagnosis": diag.model_dump(),
             }
         except Exception as e:
             logger.error(f"Command execution error: {e}")
+            diag = error_intelligence_service.diagnose_error(
+                command=command,
+                stdout="",
+                stderr=str(e),
+                exit_code=1,
+                cwd=str(p),
+            )
             return {
                 "success": False,
-                "exit_code": -1,
+                "exit_code": 1,
                 "command": command,
                 "error": str(e),
+                "diagnosis": diag.model_dump(),
             }
 
     def stop_background_process(self, pid: int) -> Dict[str, Any]:

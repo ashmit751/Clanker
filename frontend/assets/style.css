@@ -3149,6 +3149,18 @@ body::after {
 .ide-bottom-drawer.collapsed {
   display: none;
 }
+.ide-bottom-drawer.maximized {
+  height: calc(100% - 34px) !important;
+  max-height: calc(100% - 34px) !important;
+  flex: 1 !important;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  top: 34px;
+  z-index: 45;
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.85);
+}
 .ide-bottom-drawer.resizing {
   transition: none !important;
 }
@@ -4101,6 +4113,59 @@ body.resizing-y .ide-resizer {
 .ide-diag-sub {
   font-size: 10px;
   color: var(--text-secondary);
+}
+
+.ide-diag-section-header {
+  font-family: var(--font-hud);
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  color: var(--cyan);
+  margin-top: 14px;
+  margin-bottom: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ide-kb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+.ide-kb-item {
+  background: var(--deep);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--cyan);
+  padding: 8px 12px;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.ide-kb-sig {
+  font-weight: 700;
+  color: var(--amber);
+  margin-right: 8px;
+}
+.ide-kb-cat {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(0, 240, 255, 0.1);
+  color: var(--cyan);
+  border: 1px solid rgba(0, 240, 255, 0.3);
+  text-transform: uppercase;
+}
+.ide-kb-fix {
+  margin-top: 4px;
+  padding: 4px 8px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  color: var(--green);
+  font-size: 11px;
+  word-break: break-all;
 }
 
 /* Status Bar Interactive Controls */

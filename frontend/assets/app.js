@@ -2850,6 +2850,22 @@ function switchDrawerTab(tabName) {
   }
 }
 
+function toggleDrawerMaximize() {
+  const drw = document.getElementById("ide-bottom-drawer");
+  if (!drw) return;
+  if (drw.classList.contains("collapsed")) {
+    toggleIdePanel("terminal");
+  }
+  const isMax = drw.classList.toggle("maximized");
+  const btn = document.getElementById("btn-toggle-drawer-max");
+  if (btn) {
+    btn.innerHTML = isMax ? "🗕 RESTORE" : "🗖 MAX";
+    btn.title = isMax ? "Restore Terminal Drawer Height" : "Expand / Maximize Terminal All The Way Down";
+  }
+  toast(isMax ? "Terminal maximized to full workspace height" : "Terminal drawer restored", "info", 2000);
+  setTimeout(fitActiveTerminal, 120);
+}
+
 function openGlobalSearchDrawer() {
   switchDrawerTab("search");
 }
@@ -4966,7 +4982,28 @@ async function loadDiagnostics() {
   if (!container) return;
   container.innerHTML = '<div class="empty-state">RUNNING SYSTEM DIAGNOSTICS...</div>';
   try {
-    const diag = await API.get("/api/workspace/diagnostics");
+    const [diag, kb] = await Promise.all([
+      API.get("/api/workspace/diagnostics").catch(e => ({ error: e.message })),
+      API.get("/api/workspace/diagnostics/kb").catch(() => ({ patterns: [] })),
+    ]);
+
+    const patterns = (kb && kb.patterns) || [];
+    const patternHtml = patterns.length > 0
+      ? patterns.map(p => `
+          <div class="ide-kb-item">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+              <div>
+                <span class="ide-kb-sig">${escHtml(p.signature || "RECOVERY_PATTERN")}</span>
+                <span class="ide-kb-cat">${escHtml(p.category || "GENERAL")}</span>
+              </div>
+              <span style="font-size:9px;color:var(--text-muted);">${escHtml((p.recorded_at || "").slice(0, 10))}</span>
+            </div>
+            <div style="color:var(--text-secondary);font-size:11px;margin-bottom:4px;">${escHtml(p.cause || "")}</div>
+            <div class="ide-kb-fix"><strong>Safe Fix:</strong> <code>${escHtml(p.fix_pattern || "")}</code></div>
+          </div>
+        `).join("")
+      : '<div style="color:var(--text-muted);font-size:11px;padding:8px;">No learned error patterns recorded yet.</div>';
+
     container.innerHTML = `
       <div class="ide-diag-grid">
         <div class="ide-diag-card">
@@ -4991,10 +5028,18 @@ async function loadDiagnostics() {
           <span class="ide-diag-sub">${escHtml(diag.workspace?.active_path || "No active project path")}</span>
         </div>
         <div class="ide-diag-card">
-          <span class="ide-diag-title">◈ CLANKER DATABASE</span>
-          <span class="ide-diag-value" style="color:var(--green)">CONNECTED</span>
-          <span class="ide-diag-sub">SQLite Task, Memory & Conversation Store</span>
+          <span class="ide-diag-title">◈ SELF-RECOVERY & ERROR ENGINE</span>
+          <span class="ide-diag-value" style="color:var(--cyan)">ACTIVE</span>
+          <span class="ide-diag-sub">Multi-step runner · Stop-on-failure · ${patterns.length} verified rules</span>
         </div>
+      </div>
+
+      <div class="ide-diag-section-header">
+        <span>LEARNED ERROR IMMUNITY & RECOVERY RULES (${patterns.length})</span>
+        <button class="ide-mini-btn" onclick="loadDiagnostics()" style="font-size:9px;">SYNC KB</button>
+      </div>
+      <div class="ide-kb-list">
+        ${patternHtml}
       </div>
     `;
   } catch (err) {
