@@ -50,7 +50,7 @@ const state = {
   voiceReplyEnabled: true,
   voiceAutoSend: true,
   deliberationMode: localStorage.getItem("clanker_deliberation") === "true",
-  selectedVoice: localStorage.getItem("clanker_voice") || "en-US-AvaNeural",
+  selectedVoice: localStorage.getItem("clanker_voice") || "en-US-JennyNeural",
   isRecording: false,
   isSpeaking: false,
   recognition: null,
@@ -1842,7 +1842,7 @@ async function loadVoices() {
     const data = await API.get("/api/voice/voices");
     if (!data || !data.voices || data.voices.length === 0) return;
 
-    const currentVoice = state.selectedVoice || data.current || "en-US-AvaNeural";
+    const currentVoice = state.selectedVoice || data.current || "en-US-JennyNeural";
     select.innerHTML = "";
 
     const recommended = data.voices.filter(v => v.is_recommended);
@@ -1949,12 +1949,12 @@ async function speakText(rawText, forceSpeak = false) {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000); // 7s timeout fallback
-    const chosenVoice = state.selectedVoice || "en-US-AvaNeural";
+    const chosenVoice = state.selectedVoice || "en-US-JennyNeural";
 
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean, rate: "+10%", voice: chosenVoice }),
+      body: JSON.stringify({ text: clean, rate: "+0%", voice: chosenVoice }),
       signal: controller.signal,
     });
     clearTimeout(timer);

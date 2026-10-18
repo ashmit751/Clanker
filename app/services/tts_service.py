@@ -8,9 +8,9 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# Premium neural female voices (e.g. en-US-AvaNeural, en-US-JennyNeural, en-US-AriaNeural, en-GB-SoniaNeural)
-DEFAULT_VOICE = "en-US-AvaNeural"
-DEFAULT_RATE = "+10%"
+# Expressive neural voices — Jenny is warm, clear, dynamic & lifelike (no robotic deadpan)
+DEFAULT_VOICE = "en-US-JennyNeural"
+DEFAULT_RATE = "+0%"
 
 
 class TTSService:
@@ -46,18 +46,20 @@ class TTSService:
             return self._cached_voices
 
         recommended_ids = {
-            "en-US-AvaNeural",
-            "en-US-JennyNeural",
-            "en-US-AriaNeural",
-            "en-GB-SoniaNeural",
-            "en-US-EmmaNeural",
-            "en-CA-ClaraNeural",
-            "en-AU-NatashaNeural",
-            "en-IN-NeerjaExpressiveNeural",
-            "en-US-ChristopherNeural",
-            "en-US-GuyNeural",
-            "en-GB-RyanNeural",
-            "en-US-BrianNeural",
+            "en-US-JennyNeural",           # Warm, expressive, conversational female (Flagship)
+            "en-US-EmmaNeural",            # Gentle, friendly, engaging female
+            "en-GB-SoniaNeural",           # Sophisticated, crisp British female
+            "en-GB-LibbyNeural",           # Expressive, lively British female
+            "en-US-AriaNeural",            # Confident, crisp assistant female
+            "en-US-MichelleNeural",        # Calm, natural professional female
+            "en-US-AvaNeural",             # Smooth neural female
+            "en-CA-ClaraNeural",           # Clear Canadian female
+            "en-AU-NatashaNeural",         # Natural Australian female
+            "en-IN-NeerjaExpressiveNeural",# Expressive Indian female
+            "en-US-GuyNeural",             # Natural conversational male
+            "en-US-ChristopherNeural",     # Authoritative male
+            "en-GB-RyanNeural",            # Warm British male
+            "en-US-BrianNeural",           # Dynamic male
         }
 
         try:
@@ -79,12 +81,15 @@ class TTSService:
         except Exception as e:
             logger.warning(f"Could not load full edge-tts voices list: {e}")
             return [
-                {"id": "en-US-AvaNeural", "name": "Ava (Neural, Smooth & Natural)", "gender": "Female", "locale": "en-US", "is_recommended": True},
-                {"id": "en-US-JennyNeural", "name": "Jenny (Neural, Clear & Expressive)", "gender": "Female", "locale": "en-US", "is_recommended": True},
+                {"id": "en-US-JennyNeural", "name": "Jenny (Neural, Expressive & Lifelike)", "gender": "Female", "locale": "en-US", "is_recommended": True},
+                {"id": "en-US-EmmaNeural", "name": "Emma (Neural, Warm & Friendly)", "gender": "Female", "locale": "en-US", "is_recommended": True},
+                {"id": "en-GB-SoniaNeural", "name": "Sonia (Neural, Sophisticated British)", "gender": "Female", "locale": "en-GB", "is_recommended": True},
+                {"id": "en-GB-LibbyNeural", "name": "Libby (Neural, Expressive British)", "gender": "Female", "locale": "en-GB", "is_recommended": True},
                 {"id": "en-US-AriaNeural", "name": "Aria (Neural, Crisp Assistant)", "gender": "Female", "locale": "en-US", "is_recommended": True},
-                {"id": "en-GB-SoniaNeural", "name": "Sonia (Neural, British English)", "gender": "Female", "locale": "en-GB", "is_recommended": True},
-                {"id": "en-US-ChristopherNeural", "name": "Christopher (Neural, Authoritative)", "gender": "Male", "locale": "en-US", "is_recommended": True},
+                {"id": "en-US-MichelleNeural", "name": "Michelle (Neural, Calm & Natural)", "gender": "Female", "locale": "en-US", "is_recommended": True},
+                {"id": "en-US-AvaNeural", "name": "Ava (Neural, Smooth)", "gender": "Female", "locale": "en-US", "is_recommended": True},
                 {"id": "en-US-GuyNeural", "name": "Guy (Neural, Casual & Conversational)", "gender": "Male", "locale": "en-US", "is_recommended": True},
+                {"id": "en-US-ChristopherNeural", "name": "Christopher (Neural, Authoritative)", "gender": "Male", "locale": "en-US", "is_recommended": True},
                 {"id": "en-GB-RyanNeural", "name": "Ryan (Neural, British English)", "gender": "Male", "locale": "en-GB", "is_recommended": True},
             ]
 
