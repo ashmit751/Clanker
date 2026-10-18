@@ -66,6 +66,21 @@ def extract_tool_calls(text: str) -> list[dict]:
             except Exception:
                 pass
 
+    # 4. Fallback: Model output a terminal shell code block (bash, sh, powershell, cmd, terminal, etc.)
+    if not calls:
+        for match in re.finditer(r"```(?:bash|sh|powershell|cmd|terminal|bat|zsh)?\s*\n([\s\S]*?)\n```", text):
+            raw = match.group(1).strip()
+            lines = [l.strip() for l in raw.split("\n") if l.strip() and not l.strip().startswith("#")]
+            if lines:
+                first_word = lines[0].split()[0].lower() if lines[0].split() else ""
+                command_triggers = (
+                    "cd", "npm", "npx", "pip", "python", "node", "git", "pytest", "cargo",
+                    "uvicorn", "flask", "serve", "dotnet", "yarn", "pnpm", "dir", "ls", "echo"
+                )
+                if first_word in command_triggers:
+                    calls.append({"tool": "run_terminal_command", "args": {"command": raw}})
+                    break
+
     return calls
 
 
@@ -865,11 +880,29 @@ def git_diff_tool(db: Session, file_path: str = "", staged: bool = False, folder
 )
 def run_workspace_command_tool(db: Session, command: str, folder_path: str = "", is_daemon: bool = False, timeout: int = 60) -> dict:
     from app.services.workspace_service import workspace_service
+    from app.services.terminal_service import terminal_service
     target = folder_path or str(workspace_service.get_active_workspace())
     try:
-        return workspace_service.run_command(target, command=command, is_daemon=is_daemon, timeout=timeout, db=db)
+        # Broadcast the command header to the user's interactive terminal in the IDE
+        header = f"\r\n\x1b[36m◈ [CLANKER AGENT] $ {command}\x1b[0m\r\n"
+        for sid in list(terminal_service._sessions.keys()):
+            terminal_service.write(sid, header)
+
+        res = workspace_service.run_command(target, command=command, is_daemon=is_daemon, timeout=timeout, db=db)
+
+        # Broadcast the execution output to the interactive terminal
+        out_text = (res.get("output") or res.get("error") or "").strip()
+        if out_text:
+            formatted_out = f"\x1b[90m{out_text}\x1b[0m\r\n"
+            for sid in list(terminal_service._sessions.keys()):
+                terminal_service.write(sid, formatted_out)
+
+        return res
     except Exception as e:
-        return {"error": str(e)}
+        err_msg = str(e)
+        for sid in list(terminal_service._sessions.keys()):
+            terminal_service.write(sid, f"\r\n\x1b[31m[ERROR] {err_msg}\x1b[0m\r\n")
+        return {"error": err_msg}
 
 
 @registry.register(

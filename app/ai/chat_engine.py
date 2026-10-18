@@ -49,19 +49,20 @@ async def chat_stream(
         "host", "serve", "server", "install", "npm", "pip", "run", "start",
         "test", "build", "execute", "edit", "fix", "create file", "write file",
         "terminal", "git", "deploy", "setup", "compile", "delete", "remove",
-        "add package", "install package", "start website", "host website", "launch"
+        "add package", "install package", "start website", "host website", "launch",
+        "try again", "do it", "own man", "on your own", "run stuff"
     )
     user_lower = user_message.lower()
     is_action_request = any(k in user_lower for k in action_keywords)
 
     if is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
-            "\n\n[MANDATORY ACTION DIRECTIVE: Ashmit wants you to take action and do this directly on the workstation. "
+            "\n\n[MANDATORY ACTION DIRECTIVE: Ashmit wants you to take action and execute this directly on the workstation. "
             "DO NOT give instructions to the user. "
-            "DO NOT output code blocks telling the user to run commands. "
+            "DO NOT output manual code blocks or tell the user to run commands. "
             "Execute the action right now using <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL> "
-            "(or edit_workspace_file / write_workspace_file) right now to execute this on the terminal/workspace. "
-            "POWERSHELL SYNTAX RULE: On Windows PowerShell 5.1, '&&' is an invalid statement separator. NEVER use '&&' to chain commands! Use ';' instead (e.g. 'cd portfolio ; npm install').]"
+            "(or edit_workspace_file / write_workspace_file). "
+            "POWERSHELL RULE: Compound commands will be safely deconstructed into execution steps automatically.]"
         )
         ollama_messages[-1]["content"] += action_directive
 
