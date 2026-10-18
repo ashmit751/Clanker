@@ -396,7 +396,7 @@ async function executeCommandFromChat(btn) {
     try {
       const res = await API.post("/api/workspace/terminal/run", {
         command: rawCommand,
-        folder_path: "",
+        folder_path: ideState.activeWorkspace || "",
       });
       if (res.output) {
         toast(`Completed:\n${res.output.slice(0, 80)}`, "success");
@@ -3000,6 +3000,9 @@ async function initInteractiveTerminal() {
       for (const s of list) {
         attachInteractiveTerminalSession(s);
       }
+      if (ideState.activeWorkspace) {
+        syncTerminalToActiveWorkspace(ideState.activeWorkspace);
+      }
       return;
     }
   } catch (_) {}
@@ -3009,7 +3012,10 @@ async function initInteractiveTerminal() {
 async function createNewInteractiveTerminalTab(explicitShell = null) {
   const shellSelect = document.getElementById("ide-term-shell-select");
   const shell = explicitShell || (shellSelect ? shellSelect.value : "powershell");
-  const folder = ideState.activeWorkspace || "";
+  const selectEl = document.getElementById("ide-workspace-select");
+  const folder = (selectEl && selectEl.value) || ideState.activeWorkspace || "";
+  const repoName = folder ? folder.split(/[\\/]/).filter(Boolean).pop() : "";
+  const title = repoName ? `${shell.toUpperCase()}: ${repoName}` : null;
 
   try {
     const res = await API.post("/api/workspace/terminal/session/create", {
@@ -3017,6 +3023,7 @@ async function createNewInteractiveTerminalTab(explicitShell = null) {
       shell: shell,
       cols: 100,
       rows: 28,
+      title: title,
     });
     if (res && res.session_id) {
       attachInteractiveTerminalSession(res);
@@ -3112,10 +3119,12 @@ function attachInteractiveTerminalSession(sessionInfo) {
     }
   });
 
+  const repoName = (sessionInfo.cwd || ideState.activeWorkspace || "").split(/[\\/]/).filter(Boolean).pop() || "Terminal";
   const sessionObj = {
     session_id: sessionId,
-    title: sessionInfo.title || `${sessionInfo.shell.toUpperCase()} (${ideState.terminalSessions.length + 1})`,
+    title: sessionInfo.title || `${sessionInfo.shell.toUpperCase()}: ${repoName}`,
     shell: sessionInfo.shell,
+    cwd: sessionInfo.cwd || ideState.activeWorkspace || "",
     xterm: term,
     fitAddon: fitAddon,
     ws: ws,

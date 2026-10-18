@@ -4,6 +4,7 @@ Exposes secure project exploration, file read/write, and git status endpoints.
 """
 import asyncio
 import socket
+from pathlib import Path
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
