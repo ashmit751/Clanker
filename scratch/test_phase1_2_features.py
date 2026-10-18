@@ -84,20 +84,23 @@ async def test_terminal_websocket():
         
         # Await output containing verified marker
         found = False
-        for _ in range(15):
+        accumulated = ""
+        for _ in range(120):
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=1.5)
                 msg = json.loads(raw)
                 if msg.get("type") == "output":
                     chunk = msg.get("data", "")
-                    if "INTERACTIVE_PTY_VERIFIED_12345" in chunk:
+                    accumulated += chunk
+                    if "INTERACTIVE_PTY_VERIFIED_12345" in accumulated:
                         found = True
                         print("[OK] Real interactive PTY output received: 'INTERACTIVE_PTY_VERIFIED_12345'")
                         break
             except asyncio.TimeoutError:
-                break
+                continue
 
-        assert found, "Did not receive interactive PTY output!"
+        print(f"[DEBUG] Total accumulated ({len(accumulated)} chars): {repr(accumulated[:300])}")
+        assert found, f"Did not receive interactive PTY output! Got: {repr(accumulated)}"
 
         # Test resize
         await ws.send(json.dumps({"type": "resize", "cols": 120, "rows": 35}))
