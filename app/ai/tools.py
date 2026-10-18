@@ -883,25 +883,22 @@ def run_workspace_command_tool(db: Session, command: str, folder_path: str = "",
     from app.services.terminal_service import terminal_service
     target = folder_path or str(workspace_service.get_active_workspace())
     try:
-        # Broadcast the command header to the user's interactive terminal in the IDE
+        # Broadcast the command header to the user's interactive terminal in the IDE (virtual display only)
         header = f"\r\n\x1b[36m◈ [CLANKER AGENT] $ {command}\x1b[0m\r\n"
-        for sid in list(terminal_service._sessions.keys()):
-            terminal_service.write(sid, header)
+        terminal_service.broadcast_virtual_output(header)
 
         res = workspace_service.run_command(target, command=command, is_daemon=is_daemon, timeout=timeout, db=db)
 
-        # Broadcast the execution output to the interactive terminal
+        # Broadcast the execution output to the interactive terminal (virtual display only)
         out_text = (res.get("output") or res.get("error") or "").strip()
         if out_text:
             formatted_out = f"\x1b[90m{out_text}\x1b[0m\r\n"
-            for sid in list(terminal_service._sessions.keys()):
-                terminal_service.write(sid, formatted_out)
+            terminal_service.broadcast_virtual_output(formatted_out)
 
         return res
     except Exception as e:
         err_msg = str(e)
-        for sid in list(terminal_service._sessions.keys()):
-            terminal_service.write(sid, f"\r\n\x1b[31m[ERROR] {err_msg}\x1b[0m\r\n")
+        terminal_service.broadcast_virtual_output(f"\r\n\x1b[31m[ERROR] {err_msg}\x1b[0m\r\n")
         return {"error": err_msg}
 
 

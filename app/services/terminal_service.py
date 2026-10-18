@@ -113,6 +113,7 @@ class TerminalService:
             "cols": cols,
             "rows": rows,
             "_pty": pty,
+            "_listeners": [],
         }
 
         self._sessions[session_id] = session_info
@@ -175,6 +176,40 @@ class TerminalService:
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         """Retrieve session info dictionary."""
         return self._sessions.get(session_id)
+
+    def add_listener(self, session_id: str, callback) -> None:
+        """Register a WebSocket or client callback to receive direct visual outputs."""
+        sess = self._sessions.get(session_id)
+        if sess and "_listeners" in sess:
+            sess["_listeners"].append(callback)
+
+    def remove_listener(self, session_id: str, callback) -> None:
+        """Unregister a client callback."""
+        sess = self._sessions.get(session_id)
+        if sess and "_listeners" in sess:
+            try:
+                sess["_listeners"].remove(callback)
+            except ValueError:
+                pass
+
+    def send_virtual_output(self, session_id: str, data: str) -> None:
+        """
+        Send ANSI formatted output directly to the xterm.js front-end terminal
+        WITHOUT piping it into PowerShell stdin (preventing syntax/parser errors).
+        """
+        sess = self._sessions.get(session_id)
+        if not sess or not sess.get("_listeners"):
+            return
+        for cb in list(sess["_listeners"]):
+            try:
+                cb(data)
+            except Exception as e:
+                logger.debug(f"Failed delivering virtual output: {e}")
+
+    def broadcast_virtual_output(self, data: str) -> None:
+        """Broadcast ANSI output directly to all active interactive terminal frontends."""
+        for sid in list(self._sessions.keys()):
+            self.send_virtual_output(sid, data)
 
     def write(self, session_id: str, data: str) -> bool:
         """Write user keystroke / command data to the interactive terminal."""

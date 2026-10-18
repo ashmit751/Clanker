@@ -525,7 +525,18 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
         except Exception:
             pass
 
-    reader_task = asyncio.create_task(pty_reader())
+    # Virtual output callback allowing backend tools to display text in xterm without feeding stdin
+    loop = asyncio.get_event_loop()
+    def on_virtual_output(data: str):
+        try:
+            asyncio.run_coroutine_threadsafe(
+                websocket.send_json({"type": "output", "data": data}),
+                loop,
+            )
+        except Exception:
+            pass
+
+    terminal_service.add_listener(session_id, on_virtual_output)
 
     try:
         while True:
@@ -546,6 +557,7 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
     finally:
         stop_event.set()
         reader_task.cancel()
+        terminal_service.remove_listener(session_id, on_virtual_output)
 
 
 # ─── Error Intelligence & Command Planning Routes ─────────────────────────────
