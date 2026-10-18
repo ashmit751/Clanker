@@ -4007,14 +4007,16 @@ async function sendIdeMessage() {
               if (agentBadge) agentBadge.textContent = "EXECUTING TERMINAL";
               const cmdMatch = tText.match(/executing `([^`]+)`/);
               const executedCmd = cmdMatch ? cmdMatch[1] : tText;
+              const normCmd = normalizeCommandForTerminal(executedCmd);
+              ideState._lastExecutedCommand = executedCmd;
               const activeTerm = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
               if (activeTerm && activeTerm.xterm) {
-                activeTerm.xterm.write(`\r\n\x1b[36m[CLANKER AGENT] $ ${executedCmd}\x1b[0m\r\n`);
+                activeTerm.xterm.write(`\r\n\x1b[36m[CLANKER AGENT] $ ${normCmd}\x1b[0m\r\n`);
               }
               const termLog = document.getElementById("ide-terminal-log");
               if (termLog) {
                 const timeStr = new Date().toLocaleTimeString();
-                termLog.textContent += `\n[${timeStr}] [CLANKER AGENT] $ ${executedCmd}\n`;
+                termLog.textContent += `\n[${timeStr}] [CLANKER AGENT] $ ${normCmd}\n`;
                 termLog.scrollTop = termLog.scrollHeight;
               }
             } else if (tText.includes("Executing directive:")) {
