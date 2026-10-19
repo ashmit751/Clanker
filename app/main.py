@@ -18,6 +18,7 @@ from app.routes import (
     voice_routes,
     notification_routes,
     workspace_routes,
+    setup_routes,
 )
 from app.services.scheduler_service import scheduler_service
 
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(voice_routes.router)
     app.include_router(notification_routes.router)
     app.include_router(workspace_routes.router)
+    app.include_router(setup_routes.router)
 
     # Serve static frontend
     static_dir = Path("frontend")

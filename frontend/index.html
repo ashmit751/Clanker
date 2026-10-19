@@ -113,6 +113,11 @@
             <option value="">LOADING...</option>
           </select>
 
+          <!-- Local AI Setup Button -->
+          <button class="btn btn-secondary active-cyan" id="btn-open-setup-wizard" onclick="openLocalAiSetupWizard()" title="Scan PC and Setup Local AI Models" style="font-size:11px;padding:4px 10px;height:28px;display:flex;align-items:center;gap:6px">
+            <span style="color:var(--cyan)">⚡</span> LOCAL AI SETUP
+          </button>
+
           <!-- Chat-specific actions -->
           <div id="chat-actions" class="hidden">
             <button class="icon-btn" id="btn-pin-chat" title="Pin session to always stay on top" onclick="togglePinCurrentConversation()">
@@ -300,6 +305,10 @@
               </button>
               <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
               <div class="ide-tech-pill ide-trust-pill" id="ide-trust-badge" onclick="openProjectTrustModal()" title="Project Trust & Security Permission Policy">🛡️ TRUSTED</div>
+              <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openLocalAiSetupWizard()" title="Setup Local AI Models">
+                <span class="ide-btn-icon">⚡</span>
+                <span class="ide-btn-label">AI SETUP</span>
+              </button>
               <button class="ide-tool-btn ide-btn-compact" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN</button>
               <button class="ide-tool-btn ide-btn-compact" onclick="openQuickOpenModal()" title="Quick Open File (Ctrl+P)">⚡ QUICK OPEN</button>
               <button class="ide-tool-btn ide-btn-icon-only" onclick="refreshFileTree()" title="Refresh Explorer">🔄</button>
@@ -740,9 +749,10 @@
                 <label class="form-label">REQUEST TIMEOUT (SECONDS)</label>
                 <input type="number" class="form-input" id="setting-timeout" placeholder="120" />
               </div>
-              <div style="display:flex;gap:8px">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="btn btn-primary" onclick="saveOllamaSettings()">SAVE CONFIG</button>
                 <button class="btn btn-secondary" onclick="testOllamaConnection()">▶ TEST CONNECTION</button>
+                <button class="btn btn-secondary active-cyan" onclick="openLocalAiSetupWizard(); closeModal('modal-settings')">⚡ LOCAL AI SETUP WIZARD</button>
               </div>
               <div id="connection-test-result" style="margin-top:10px;font-family:var(--font-mono);font-size:10px;letter-spacing:1px"></div>
             </div>
@@ -1090,6 +1100,232 @@
     <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
       <button class="btn btn-ghost" onclick="closeModal('modal-create-repo')">CANCEL</button>
       <button class="btn btn-primary" id="btn-submit-create-repo" onclick="submitCreateGitHubRepo()">⚡ CREATE ON GITHUB</button>
+    </div>
+  </div>
+</div>
+
+<!-- Local AI Model Setup Wizard Modal -->
+<div class="modal-overlay" id="modal-local-ai-setup">
+  <div class="modal setup-wizard-modal">
+    <div class="modal-header" style="padding:14px 18px;border-bottom:1px solid var(--border)">
+      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:10px;font-size:14px;letter-spacing:1px">
+        <span>⚡</span> CLANKER // LOCAL AI HARDWARE SCAN & MODEL SETUP
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-local-ai-setup')">×</button>
+    </div>
+
+    <!-- Wizard Stepper Indicator -->
+    <div class="wizard-stepper">
+      <div class="wizard-step-item active" id="wizard-step-tab-1" onclick="switchWizardStep(1)">
+        <div class="wizard-step-num">1</div>
+        <span>SCAN & CHOOSE MODEL</span>
+      </div>
+      <div class="wizard-step-connector" id="wizard-conn-1"></div>
+      <div class="wizard-step-item" id="wizard-step-tab-2" onclick="switchWizardStep(2)">
+        <div class="wizard-step-num">2</div>
+        <span>STORAGE & INSTALL</span>
+      </div>
+      <div class="wizard-step-connector" id="wizard-conn-2"></div>
+      <div class="wizard-step-item" id="wizard-step-tab-3" onclick="switchWizardStep(3)">
+        <div class="wizard-step-num">3</div>
+        <span>CONNECT & TEST</span>
+      </div>
+    </div>
+
+    <!-- Wizard Body Content -->
+    <div class="wizard-body-content">
+      
+      <!-- STEP 1: SCAN HARDWARE & CHOOSE MODEL -->
+      <div id="setup-step-view-1">
+        <!-- Hardware Telemetry Header -->
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);letter-spacing:1px">
+            DETECTED HARDWARE PROFILE //
+          </div>
+          <button class="btn btn-secondary" onclick="scanHardwareAndLoadRecommendations(true)" style="font-size:10.5px;padding:3px 8px;display:flex;align-items:center;gap:5px">
+            <span>🔄</span> RESCAN HARDWARE
+          </button>
+        </div>
+
+        <div class="hw-telemetry-grid" id="setup-hw-grid">
+          <div class="hw-card">
+            <div class="hw-card-label"><span>GPU & VRAM</span><span>🎮</span></div>
+            <div class="hw-card-value" id="setup-hw-gpu">DETECTING...</div>
+            <div class="hw-card-sub" id="setup-hw-vram">Scanning VRAM...</div>
+          </div>
+          <div class="hw-card">
+            <div class="hw-card-label"><span>SYSTEM RAM</span><span>🧠</span></div>
+            <div class="hw-card-value" id="setup-hw-ram">DETECTING...</div>
+            <div class="hw-card-sub" id="setup-hw-ram-avail">Scanning RAM...</div>
+          </div>
+          <div class="hw-card">
+            <div class="hw-card-label"><span>PROCESSOR</span><span>⚡</span></div>
+            <div class="hw-card-value" id="setup-hw-cpu">DETECTING...</div>
+            <div class="hw-card-sub" id="setup-hw-cpu-cores">Scanning cores...</div>
+          </div>
+          <div class="hw-card">
+            <div class="hw-card-label"><span>OLLAMA ENGINE</span><span>🦙</span></div>
+            <div class="hw-card-value" id="setup-hw-ollama">DETECTING...</div>
+            <div class="hw-card-sub" id="setup-hw-models-count">Checking models...</div>
+          </div>
+        </div>
+
+        <!-- Recommendation Banner -->
+        <div style="margin-top:16px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div style="font-size:13px;font-weight:700;color:var(--text-bright)">RECOMMENDED OLLAMA MODELS</div>
+            <div style="font-size:11px;color:var(--text-muted)">Resource-aware recommendations tailored to your detected GPU VRAM and System RAM.</div>
+          </div>
+          <div style="font-family:var(--font-mono);font-size:10px;color:var(--cyan)" id="setup-rec-status">
+            EVALUATING...
+          </div>
+        </div>
+
+        <!-- Model Cards Grid -->
+        <div class="model-cards-grid" id="setup-model-cards-grid">
+          <div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--text-muted);font-family:var(--font-mono)">
+            SCANNING SYSTEM & GENERATING RECOMMENDATIONS...
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: CHOOSE LOCATION & DOWNLOAD -->
+      <div id="setup-step-view-2" style="display:none">
+        <div style="background:var(--deep);border:1px solid var(--border);padding:12px;border-radius:3px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);letter-spacing:1px">SELECTED MODEL:</div>
+            <div style="font-size:16px;font-weight:700;color:var(--text-bright)" id="step2-model-title">No Model Selected</div>
+            <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)" id="step2-model-tag">tag: none</div>
+          </div>
+          <div style="display:flex;gap:12px;font-family:var(--font-mono);font-size:11px">
+            <div><span style="color:var(--text-muted)">DOWNLOAD:</span> <strong id="step2-model-size" style="color:var(--text-bright)">-</strong></div>
+            <div><span style="color:var(--text-muted)">EST. VRAM:</span> <strong id="step2-model-vram" style="color:var(--cyan)">-</strong></div>
+          </div>
+        </div>
+
+        <div style="margin-top:14px">
+          <div style="font-size:13px;font-weight:700;color:var(--text-bright);margin-bottom:4px">SELECT STORAGE LOCATION</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px">
+            Ollama manages model storage centrally via <code style="color:var(--cyan)">OLLAMA_MODELS</code>. Choose the drive where your models will be stored.
+          </div>
+          <div class="drive-picker-grid" id="setup-drives-grid">
+            <!-- Drive Cards -->
+          </div>
+        </div>
+
+        <!-- Download Action & Live Monitor Area -->
+        <div style="margin-top:14px" id="setup-download-area">
+          <div class="download-monitor-box" id="setup-download-monitor" style="display:none">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-family:var(--font-mono);font-size:12px;color:var(--cyan);font-weight:700" id="dl-status-text">
+                PREPARING DOWNLOAD...
+              </span>
+              <span style="font-family:var(--font-mono);font-size:12px;color:var(--text-bright);font-weight:700" id="dl-percent-text">
+                0.0%
+              </span>
+            </div>
+
+            <div class="download-progress-bar-wrap">
+              <div class="download-progress-bar-fill" id="dl-progress-bar" style="width:0%"></div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;font-family:var(--font-mono);font-size:11px;color:var(--text-muted)">
+              <div>
+                <span>TRANSFERRED: </span>
+                <strong style="color:var(--text-bright)" id="dl-bytes-text">0.00 GB / 0.00 GB</strong>
+              </div>
+              <div>
+                <span>SPEED: </span>
+                <strong style="color:var(--green)" id="dl-speed-text">0.0 MB/s</strong>
+              </div>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;margin-top:6px">
+              <button class="btn btn-ghost" onclick="cancelModelDownload()" style="font-size:11px;color:var(--red);border-color:var(--red)">
+                ABORT DOWNLOAD
+              </button>
+            </div>
+          </div>
+
+          <div id="setup-install-ready-box" style="display:flex;justify-content:space-between;align-items:center;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.08);padding:14px;border-radius:3px">
+            <div id="setup-install-notice" style="font-size:12px;color:var(--text-primary)">
+              Click Start Download to pull this model through the official Ollama interface.
+            </div>
+            <button class="btn btn-primary" id="btn-start-model-download" onclick="startModelDownload()" style="font-size:12px;padding:8px 18px">
+              ⬇ START DOWNLOAD
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: CONNECT & VERIFY -->
+      <div id="setup-step-view-3" style="display:none">
+        <div style="text-align:center;margin-bottom:12px">
+          <div style="font-size:15px;font-weight:700;color:var(--text-bright)">MODEL VERIFICATION & ACTIVATION</div>
+          <div style="font-size:11.5px;color:var(--text-muted)">Connecting Clanker to the model, verifying inference, and confirming GPU acceleration.</div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px" id="setup-verification-stepper">
+          <div class="verification-step-row" id="verify-step-1">
+            <span class="step-icon">⚪</span>
+            <span class="step-text">Confirming model installation in local Ollama repository...</span>
+          </div>
+          <div class="verification-step-row" id="verify-step-2">
+            <span class="step-icon">⚪</span>
+            <span class="step-text">Configuring active model and persisting configuration...</span>
+          </div>
+          <div class="verification-step-row" id="verify-step-3">
+            <span class="step-icon">⚪</span>
+            <span class="step-text">Sending real test prompt to model and reading response...</span>
+          </div>
+          <div class="verification-step-row" id="verify-step-4">
+            <span class="step-icon">⚪</span>
+            <span class="step-text">Checking GPU compute acceleration and active device layers...</span>
+          </div>
+        </div>
+
+        <!-- Success Hero Card -->
+        <div id="setup-success-hero" style="display:none;margin-top:14px;background:linear-gradient(135deg, rgba(0, 240, 255, 0.08), rgba(0, 255, 136, 0.08));border:1px solid var(--green);padding:20px;border-radius:4px;text-align:center">
+          <div style="font-size:32px;margin-bottom:6px">🎉</div>
+          <div style="font-size:18px;font-weight:700;color:var(--green);letter-spacing:1px">YOUR LOCAL AI IS READY!</div>
+          <div style="font-size:12.5px;color:var(--text-bright);margin-top:4px" id="setup-success-model-name">
+            Model Active: qwen3:8b
+          </div>
+          <div style="display:flex;justify-content:center;gap:18px;margin-top:12px;font-family:var(--font-mono);font-size:11px">
+            <div><span style="color:var(--text-muted)">STATUS:</span> <strong style="color:var(--green)">ONLINE</strong></div>
+            <div><span style="color:var(--text-muted)">ACCELERATION:</span> <strong id="setup-success-accel" style="color:var(--cyan)">NVIDIA CUDA (GPU)</strong></div>
+            <div><span style="color:var(--text-muted)">INFERENCE LATENCY:</span> <strong id="setup-success-latency" style="color:var(--text-bright)">-</strong></div>
+          </div>
+          <div style="margin-top:12px;padding:8px 12px;background:rgba(0,0,0,0.3);border-radius:2px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);text-align:left">
+            <span style="color:var(--cyan)">Test Response:</span> <span id="setup-success-test-response">"..."</span>
+          </div>
+          <div style="display:flex;justify-content:center;gap:12px;margin-top:16px">
+            <button class="btn btn-primary" onclick="finishWizardAndStartChatting()">
+              💬 START CHATTING
+            </button>
+            <button class="btn btn-secondary" onclick="finishWizardAndOpenIde()">
+              💻 OPEN IN IDE
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Wizard Footer Controls -->
+    <div class="modal-footer" style="padding:12px 18px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
+      <button class="btn btn-ghost" id="btn-wizard-back" onclick="wizardGoBack()" style="display:none">
+        ◀ BACK
+      </button>
+      <div style="flex:1"></div>
+      <div style="display:flex;gap:10px">
+        <button class="btn btn-ghost" onclick="closeModal('modal-local-ai-setup')">
+          CLOSE
+        </button>
+        <button class="btn btn-primary" id="btn-wizard-next" onclick="wizardGoNext()">
+          CONTINUE TO STORAGE ▶
+        </button>
+      </div>
     </div>
   </div>
 </div>
