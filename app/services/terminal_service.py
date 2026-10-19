@@ -102,14 +102,25 @@ class TerminalService:
         repo_name = cwd.name or str(cwd)
         display_title = title or f"{shell_type.upper()}: {repo_name}"
 
+        from app.services.shell_service import shell_service
+        detected_sh = shell_service.get_shell(shell_type)
+        shell_ver = detected_sh.version if detected_sh else "unknown"
+        now_iso = datetime.now().isoformat()
+
         session_info = {
             "session_id": session_id,
             "title": display_title,
             "shell": shell_type,
+            "shell_version": shell_ver,
             "shell_exe": shell_exe,
             "cwd": str(cwd),
             "pid": pty.pid,
-            "created_at": datetime.now().isoformat(),
+            "status": "RUNNING",
+            "exit_code": None,
+            "is_interactive": True,
+            "is_dev_server": False,
+            "created_at": now_iso,
+            "last_activity": now_iso,
             "cols": cols,
             "rows": rows,
             "_pty": pty,
@@ -117,14 +128,21 @@ class TerminalService:
         }
 
         self._sessions[session_id] = session_info
-        logger.info(f"Spawned native ConPTY terminal session '{session_id}' (PID {pty.pid}) in '{cwd}'")
+        logger.info(f"Spawned native ConPTY terminal session '{session_id}' (PID {pty.pid}, {shell_type} {shell_ver}) in '{cwd}'")
 
         return {
             "session_id": session_id,
             "title": display_title,
             "shell": shell_type,
+            "shell_version": shell_ver,
             "cwd": str(cwd),
             "pid": pty.pid,
+            "status": "RUNNING",
+            "exit_code": None,
+            "is_interactive": True,
+            "is_dev_server": False,
+            "created_at": now_iso,
+            "last_activity": now_iso,
             "cols": cols,
             "rows": rows,
         }
@@ -252,12 +270,31 @@ class TerminalService:
             logger.error(f"Error resizing terminal session {session_id}: {e}")
             return False
 
+    @staticmethod
+    def kill_process_tree(pid: int) -> bool:
+        """
+        Safely terminate a process and all of its child processes on Windows
+        without killing unrelated host processes.
+        """
+        if not pid:
+            return False
+        import subprocess
+        try:
+            res = subprocess.run(["taskkill", "/pid", str(pid), "/t", "/f"], capture_output=True, timeout=5)
+            return res.returncode == 0
+        except Exception as e:
+            logger.debug(f"Failed to tree-kill PID {pid}: {e}")
+            return False
+
     def close_session(self, session_id: str) -> bool:
-        """Gracefully terminate and clean up a terminal session."""
+        """Gracefully terminate and clean up a terminal session and its process tree."""
         sess = self._sessions.pop(session_id, None)
         if not sess:
             return False
         pty: PtyProcess = sess.get("_pty")
+        pid = sess.get("pid")
+        if pid:
+            self.kill_process_tree(pid)
         if pty:
             try:
                 pty.terminate()
@@ -267,24 +304,31 @@ class TerminalService:
                 pty.close()
             except Exception:
                 pass
-        logger.info(f"Closed terminal session {session_id}")
+        logger.info(f"Closed terminal session {session_id} (PID {pid})")
         return True
 
     def list_sessions(self) -> List[Dict[str, Any]]:
-        """List active interactive sessions, pruning any exited processes."""
+        """List active interactive sessions, pruning any exited processes and returning full metadata."""
         active = []
         for sid, sess in list(self._sessions.items()):
             pty: PtyProcess = sess.get("_pty")
-            if pty and pty.isalive():
+            is_alive = pty and pty.isalive()
+            if is_alive:
                 active.append({
                     "session_id": sid,
                     "title": sess["title"],
                     "shell": sess["shell"],
+                    "shell_version": sess.get("shell_version", "unknown"),
                     "cwd": sess["cwd"],
                     "pid": sess["pid"],
+                    "status": "RUNNING",
+                    "exit_code": None,
+                    "is_interactive": sess.get("is_interactive", True),
+                    "is_dev_server": sess.get("is_dev_server", False),
                     "cols": sess.get("cols", 80),
                     "rows": sess.get("rows", 24),
                     "created_at": sess["created_at"],
+                    "last_activity": sess.get("last_activity", sess["created_at"]),
                 })
             else:
                 self.close_session(sid)

@@ -3785,8 +3785,15 @@ function openPreviewExternal() {
 async function stopActiveDevServer() {
   try {
     toast("Stopping dev server...", "info");
-    await runIdeTerminalCommand("taskkill /f /im node.exe ; taskkill /f /im python.exe");
-    toast("Server stop command issued", "info");
+    const procs = await API.get("/api/workspace/processes");
+    if (Array.isArray(procs) && procs.length > 0) {
+      for (const p of procs) {
+        await API.post("/api/workspace/processes/stop", { pid: p.pid });
+      }
+      toast(`Stopped ${procs.length} active server process(es) safely.`, "success");
+    } else {
+      toast("No active managed dev servers are running.", "info");
+    }
   } catch (err) {
     toast(`Failed to stop server: ${err.message}`, "error");
   }

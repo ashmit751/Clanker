@@ -853,6 +853,23 @@ class WorkspaceService:
 
         if is_server_launch:
             try:
+                # Check if dev server is already running for this workspace directory
+                if hasattr(self, "_bg_processes"):
+                    for bpid, binfo in list(self._bg_processes.items()):
+                        if binfo.get("cwd") == str(p) and binfo["process"].poll() is None:
+                            logger.info(f"Dev server for {p} is already running on PID {bpid} ({binfo.get('url', 'URL unknown')})")
+                            return {
+                                "success": True,
+                                "status": "RUNNING_IN_BACKGROUND",
+                                "pid": bpid,
+                                "command": binfo["command"],
+                                "cwd": str(p),
+                                "url": binfo.get("url"),
+                                "port": binfo.get("port"),
+                                "verified_live": binfo.get("verified_live", True),
+                                "message": f"Dev server already running for this project (PID {bpid}) at {binfo.get('url', 'http://localhost')}",
+                            }
+
                 proc = subprocess.Popen(
                     command,
                     shell=True,
@@ -872,27 +889,64 @@ class WorkspaceService:
                     try:
                         for line in iter(proc.stdout.readline, ""):
                             startup_lines.append(line)
-                            if len(startup_lines) >= 20:
+                            if len(startup_lines) >= 35:
                                 break
                     except Exception:
                         pass
 
                 t = threading.Thread(target=read_stdout, daemon=True)
                 t.start()
-                t.join(timeout=2.5)
+                t.join(timeout=3.0)
 
                 poll = proc.poll()
                 startup_output = "".join(startup_lines).strip()
 
                 if poll is not None:
-                    # Exited immediately (error or completed)
+                    # Exited immediately (e.g. port conflict or error)
+                    from app.services.error_intelligence_service import error_intelligence_service
+                    diag = error_intelligence_service.diagnose_error(
+                        command=command,
+                        stdout=startup_output,
+                        stderr="",
+                        exit_code=poll,
+                        cwd=str(p),
+                    )
                     return {
                         "success": poll == 0,
                         "exit_code": poll,
                         "command": command,
                         "cwd": str(p),
                         "output": startup_output or f"Process exited immediately with code {poll}",
+                        "diagnosis": diag.model_dump(),
                     }
+
+                # Detect host URL and port from startup output
+                import re
+                detected_url = None
+                detected_port = None
+                url_match = re.search(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(?P<port>\d+)[^\s]*", startup_output)
+                if url_match:
+                    detected_port = int(url_match.group("port"))
+                    detected_url = f"http://localhost:{detected_port}"
+
+                # Active HTTP readiness probe
+                verified_live = False
+                if detected_url:
+                    import urllib.request
+                    import urllib.error
+                    for _ in range(6):
+                        try:
+                            req = urllib.request.Request(detected_url, headers={"User-Agent": "Clanker-Readiness-Probe"})
+                            with urllib.request.urlopen(req, timeout=0.6) as resp:
+                                if resp.status < 500:
+                                    verified_live = True
+                                    break
+                        except urllib.error.HTTPError:
+                            # HTTP 404 / 403 / 401 proves the web server is alive and responding
+                            verified_live = True
+                            break
+                        except Exception:
+                            time.sleep(0.5)
 
                 # Successfully running in background
                 if not hasattr(self, "_bg_processes"):
@@ -901,19 +955,25 @@ class WorkspaceService:
                     "pid": proc.pid,
                     "command": command,
                     "cwd": str(p),
+                    "url": detected_url,
+                    "port": detected_port,
+                    "verified_live": verified_live,
                     "started_at": datetime.now().isoformat(),
                     "process": proc,
                 }
 
-                logger.info(f"Launched background server process (PID {proc.pid}): {command}")
+                logger.info(f"Launched background server process (PID {proc.pid}): {command} -> URL: {detected_url} (verified: {verified_live})")
                 return {
                     "success": True,
                     "status": "RUNNING_IN_BACKGROUND",
                     "pid": proc.pid,
                     "command": command,
                     "cwd": str(p),
+                    "url": detected_url,
+                    "port": detected_port,
+                    "verified_live": verified_live,
                     "output": startup_output or f"Server process {proc.pid} started successfully in background.",
-                    "message": f"Dev server launched and running in background (PID: {proc.pid}). Output:\n{startup_output}",
+                    "message": f"Dev server running at {detected_url or 'http://localhost'} (PID: {proc.pid}, verified: {verified_live}). Output:\n{startup_output}",
                 }
             except Exception as e:
                 logger.error(f"Failed to launch background server process: {e}")
@@ -1019,24 +1079,29 @@ class WorkspaceService:
             }
 
     def stop_background_process(self, pid: int) -> Dict[str, Any]:
-        """Stop a running background dev server or process."""
+        """Stop a running background dev server or process, killing the entire process tree cleanly."""
         if not hasattr(self, "_bg_processes") or pid not in self._bg_processes:
             return {"error": f"No active background process with PID {pid} found."}
         try:
             info = self._bg_processes[pid]
             proc = info["process"]
-            proc.terminate()
+            from app.services.terminal_service import terminal_service
+            terminal_service.kill_process_tree(pid)
             try:
-                proc.wait(timeout=3.0)
+                proc.terminate()
+                proc.wait(timeout=1.5)
             except Exception:
-                proc.kill()
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
             del self._bg_processes[pid]
-            return {"success": True, "message": f"Process {pid} ({info['command']}) stopped."}
+            return {"success": True, "message": f"Process {pid} ({info['command']}) stopped cleanly."}
         except Exception as e:
             return {"error": str(e)}
 
     def list_background_processes(self) -> List[Dict[str, Any]]:
-        """List currently running background dev servers and processes."""
+        """List currently running background dev servers and processes with live port and URL."""
         if not hasattr(self, "_bg_processes"):
             return []
         active = []
@@ -1047,6 +1112,9 @@ class WorkspaceService:
                     "pid": pid,
                     "command": info["command"],
                     "cwd": info["cwd"],
+                    "url": info.get("url"),
+                    "port": info.get("port"),
+                    "verified_live": info.get("verified_live", False),
                     "started_at": info["started_at"],
                 })
             else:

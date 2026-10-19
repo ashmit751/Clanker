@@ -58,10 +58,31 @@ class ErrorIntelligenceService:
         project_root: str = "",
         previous_attempts: int = 0,
     ) -> ErrorDiagnosis:
-        """
-        Produce a structured diagnosis for a failed operation using deterministic rules first,
-        falling back to AI context evaluation if ambiguous.
-        """
+        diag = self._evaluate_diagnosis(
+            command=command,
+            stdout=stdout,
+            stderr=stderr,
+            exit_code=exit_code,
+            shell_type=shell_type,
+            cwd=cwd,
+            project_root=project_root,
+        )
+        if previous_attempts >= 2:
+            diag.auto_recovery_permitted = False
+            diag.human_input_needed = True
+            diag.evidence.append(f"Bounded retry limit reached ({previous_attempts}/2). Automated retries suspended to prevent loops.")
+        return diag
+
+    def _evaluate_diagnosis(
+        self,
+        command: str,
+        stdout: str,
+        stderr: str,
+        exit_code: int,
+        shell_type: str = "powershell",
+        cwd: str = "",
+        project_root: str = "",
+    ) -> ErrorDiagnosis:
         combined_text = f"{stderr}\n{stdout}\n{command}".strip()
         cwd_path = Path(cwd or project_root or ".").resolve()
 

@@ -895,6 +895,15 @@ def run_workspace_command_tool(db: Session, command: str, folder_path: str = "",
             formatted_out = f"\x1b[90m{out_text}\x1b[0m\r\n"
             terminal_service.broadcast_virtual_output(formatted_out)
 
+        if res.get("url"):
+            terminal_service.broadcast_virtual_output(f"\x1b[32m✔ [SERVER LIVE] {res['url']} (PID: {res.get('pid')})\x1b[0m\r\n")
+
+        if res.get("aborted_steps"):
+            terminal_service.broadcast_virtual_output(f"\x1b[33m⚠ [STOP-ON-FAILURE] Aborted dependent steps: {', '.join(res['aborted_steps'])}\x1b[0m\r\n")
+
+        if res.get("diagnosis") and res.get("diagnosis").get("likely_root_cause"):
+            terminal_service.broadcast_virtual_output(f"\x1b[33m💡 [DIAGNOSIS] {res['diagnosis']['likely_root_cause']}\x1b[0m\r\n")
+
         return res
     except Exception as e:
         err_msg = str(e)

@@ -251,6 +251,25 @@ def run_command(req: RunCommandRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/processes")
+def list_processes():
+    """List running background dev servers and hosted processes."""
+    return workspace_service.list_background_processes()
+
+
+class StopProcessRequest(BaseModel):
+    pid: int
+
+
+@router.post("/processes/stop")
+def stop_process(req: StopProcessRequest):
+    """Safely terminate a managed development server and its child process tree."""
+    res = workspace_service.stop_background_process(req.pid)
+    if "error" in res:
+        raise HTTPException(status_code=400, detail=res["error"])
+    return res
+
+
 class GitFileTargetRequest(BaseModel):
     folder_path: str
     file_path: str

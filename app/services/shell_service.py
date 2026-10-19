@@ -24,6 +24,20 @@ class ShellType(str, Enum):
     WSL = "wsl"                # WSL Linux Bash
 
 
+class ExecutionState(str, Enum):
+    PLANNED = "PLANNED"
+    VALIDATING = "VALIDATING"
+    READY = "READY"
+    RUNNING = "RUNNING"
+    WAITING_FOR_INPUT = "WAITING_FOR_INPUT"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    TIMED_OUT = "TIMED_OUT"
+    CANCELLED = "CANCELLED"
+    BLOCKED = "BLOCKED"
+    UNKNOWN = "UNKNOWN"
+
+
 class ShellInfo(BaseModel):
     shell_type: ShellType
     name: str
@@ -32,6 +46,30 @@ class ShellInfo(BaseModel):
     is_available: bool = True
     supports_ampersand_chain: bool = False  # '&&' support
     statement_separator: str = ";"
+
+
+class CommandOperation(BaseModel):
+    operation_id: str
+    command: str
+    executable: Optional[str] = None
+    args: List[str] = Field(default_factory=list)
+    cwd: str = ""
+    env: Dict[str, str] = Field(default_factory=dict)
+    shell_type: str = "powershell"
+    purpose: str = ""
+    expected_result: str = ""
+    timeout: int = 60
+    is_daemon: bool = False
+    depends_on: Optional[str] = None
+    permission_requirements: str = "TRUSTED"
+    status: ExecutionState = ExecutionState.PLANNED
+    output: str = ""
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: Optional[int] = None
+    duration_ms: int = 0
+    error_summary: Optional[str] = None
+    request_id: Optional[str] = None
 
 
 class ExecutionStep(BaseModel):
@@ -44,6 +82,11 @@ class ExecutionStep(BaseModel):
     timeout: int = 60
     stop_on_failure: bool = True
     description: Optional[str] = None
+    purpose: Optional[str] = None
+    expected_result: Optional[str] = None
+    depends_on: Optional[str] = None
+    is_daemon: bool = False
+    request_id: Optional[str] = None
 
 
 class StepResult(BaseModel):
@@ -51,15 +94,18 @@ class StepResult(BaseModel):
     command: str
     exit_code: int
     success: bool
+    status: ExecutionState = ExecutionState.UNKNOWN
     stdout: str = ""
     stderr: str = ""
     output: str = ""
     duration_ms: int = 0
     error_summary: Optional[str] = None
+    operation: Optional[CommandOperation] = None
 
 
 class PlanExecutionResult(BaseModel):
     success: bool
+    state: ExecutionState = ExecutionState.UNKNOWN
     completed_steps: List[StepResult] = Field(default_factory=list)
     failed_step: Optional[StepResult] = None
     aborted_step_ids: List[str] = Field(default_factory=list)
@@ -69,6 +115,7 @@ class PlanExecutionResult(BaseModel):
 class ShellService:
     def __init__(self):
         self._shells_cache: Optional[Dict[ShellType, ShellInfo]] = None
+        self._idempotency_cache: Dict[str, StepResult] = {}
 
     def detect_available_shells(self) -> Dict[ShellType, ShellInfo]:
         """Detect all available shells and their exact versions on the host system."""
@@ -82,7 +129,7 @@ class ShellService:
         if Path(ps_exe).exists():
             ps_ver = "5.1"
             try:
-                p = subprocess.run([ps_exe, "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], capture_output=True, text=True, timeout=4)
+                p = subprocess.run([ps_exe, "-NoProfile", "-Command", "Write-Output $PSVersionTable.PSVersion.ToString()"], capture_output=True, text=True, timeout=4)
                 if p.returncode == 0 and p.stdout.strip():
                     ps_ver = p.stdout.strip()
             except Exception:
@@ -99,11 +146,11 @@ class ShellService:
             )
 
         # 2. PowerShell 7+ (pwsh.exe)
-        pwsh_exe = shutil.which("pwsh.exe") or r"C:\Program Files\PowerShell\7\pwsh.exe"
-        if Path(pwsh_exe).exists():
+        pwsh_path = shutil.which("pwsh.exe") or r"C:\Program Files\PowerShell\7\pwsh.exe"
+        if Path(pwsh_path).exists():
             pwsh_ver = "7.0"
             try:
-                p = subprocess.run([pwsh_exe, "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"], capture_output=True, text=True, timeout=4)
+                p = subprocess.run([pwsh_path, "-NoProfile", "-Command", "Write-Output $PSVersionTable.PSVersion.ToString()"], capture_output=True, text=True, timeout=4)
                 if p.returncode == 0 and p.stdout.strip():
                     pwsh_ver = p.stdout.strip()
             except Exception:
@@ -111,7 +158,7 @@ class ShellService:
             shells[ShellType.PWSH] = ShellInfo(
                 shell_type=ShellType.PWSH,
                 name=f"PowerShell {pwsh_ver}",
-                executable=pwsh_exe,
+                executable=pwsh_path,
                 version=pwsh_ver,
                 is_available=True,
                 supports_ampersand_chain=True,
@@ -121,11 +168,20 @@ class ShellService:
         # 3. Windows Command Prompt (cmd.exe)
         cmd_exe = shutil.which("cmd.exe") or r"C:\Windows\System32\cmd.exe"
         if Path(cmd_exe).exists():
+            cmd_ver = "10.0"
+            try:
+                p = subprocess.run([cmd_exe, "/c", "ver"], capture_output=True, text=True, timeout=4)
+                if p.returncode == 0 and p.stdout.strip():
+                    m = re.search(r"\[Version\s+([0-9.]+)\]", p.stdout)
+                    if m:
+                        cmd_ver = m.group(1)
+            except Exception:
+                pass
             shells[ShellType.CMD] = ShellInfo(
                 shell_type=ShellType.CMD,
                 name="Command Prompt",
                 executable=cmd_exe,
-                version="10.0",
+                version=cmd_ver,
                 is_available=True,
                 supports_ampersand_chain=True,
                 statement_separator="&&",
@@ -153,15 +209,23 @@ class ShellService:
                 statement_separator="&&",
             )
 
-        # 5. WSL Linux Bash
+        # 5. WSL Linux Bash (Check if distributions are genuinely installed)
         wsl_exe = shutil.which("wsl.exe") or r"C:\Windows\System32\wsl.exe"
         if Path(wsl_exe).exists():
+            wsl_functional = False
+            wsl_ver = "2.0"
+            try:
+                p = subprocess.run([wsl_exe, "-l", "-q"], capture_output=True, text=True, timeout=3)
+                if p.returncode == 0 and p.stdout.strip():
+                    wsl_functional = True
+            except Exception:
+                pass
             shells[ShellType.WSL] = ShellInfo(
                 shell_type=ShellType.WSL,
                 name="WSL (Linux)",
                 executable=wsl_exe,
-                version="2.0",
-                is_available=True,
+                version=wsl_ver,
+                is_available=wsl_functional,
                 supports_ampersand_chain=True,
                 statement_separator="&&",
             )
@@ -170,18 +234,25 @@ class ShellService:
         return shells
 
     def get_shell(self, shell_type: Optional[str] = None) -> ShellInfo:
-        """Get detected ShellInfo for requested shell, falling back to PowerShell or CMD."""
+        """Get detected ShellInfo for requested shell, falling back to an available shell."""
         shells = self.detect_available_shells()
         if shell_type:
             try:
                 st = ShellType(shell_type.lower())
-                if st in shells:
+                if st in shells and shells[st].is_available:
                     return shells[st]
             except ValueError:
                 pass
 
         # Defaults: Prefer PowerShell 5.1 or CMD on Windows
-        return shells.get(ShellType.POWERSHELL) or shells.get(ShellType.CMD) or list(shells.values())[0]
+        ps = shells.get(ShellType.POWERSHELL)
+        if ps and ps.is_available:
+            return ps
+        cmd = shells.get(ShellType.CMD)
+        if cmd and cmd.is_available:
+            return cmd
+        available = [s for s in shells.values() if s.is_available]
+        return available[0] if available else shells[ShellType.POWERSHELL]
 
     def split_compound_command(self, raw_command: str) -> List[str]:
         """
@@ -274,21 +345,57 @@ class ShellService:
     ) -> StepResult:
         """
         Execute an individual structured step with exact exit-code and output capture.
+        Enforces execution state transitions, working directory validation, and request idempotency.
         """
         import time
+
+        # 1. Idempotency Check
+        if step.request_id and step.request_id in self._idempotency_cache:
+            logger.info(f"Returning cached result for idempotent request '{step.request_id}'")
+            return self._idempotency_cache[step.request_id]
+
         t0 = time.time()
         cwd = Path(step.cwd or default_cwd).resolve()
+
+        op = CommandOperation(
+            operation_id=step.id,
+            command=step.command,
+            executable=step.program or shell_info.executable,
+            args=step.args,
+            cwd=str(cwd),
+            env=step.env,
+            shell_type=shell_info.shell_type.value,
+            purpose=step.purpose or step.description or "",
+            expected_result=step.expected_result or "",
+            timeout=step.timeout,
+            is_daemon=step.is_daemon,
+            depends_on=step.depends_on,
+            status=ExecutionState.VALIDATING,
+            request_id=step.request_id,
+        )
+
+        # 2. Validate Working Directory
         if not cwd.exists():
-            return StepResult(
+            op.status = ExecutionState.FAILED
+            op.exit_code = 1
+            op.stderr = f"Working directory does not exist: {cwd}"
+            op.output = op.stderr
+            op.error_summary = f"DirectoryNotFound: {cwd}"
+            res = StepResult(
                 step_id=step.id,
                 command=step.command,
                 exit_code=1,
                 success=False,
-                stderr=f"Working directory does not exist: {cwd}",
-                output=f"Working directory does not exist: {cwd}",
+                status=ExecutionState.FAILED,
+                stderr=op.stderr,
+                output=op.output,
                 duration_ms=0,
-                error_summary=f"DirectoryNotFound: {cwd}",
+                error_summary=op.error_summary,
+                operation=op,
             )
+            if step.request_id:
+                self._idempotency_cache[step.request_id] = res
+            return res
 
         # Build execution environment (inherit system PATH + project venvs)
         env = os.environ.copy()
@@ -303,112 +410,211 @@ class ShellService:
             env["VIRTUAL_ENV"] = str(cwd / ".venv")
 
         cmd = step.command.strip()
+        op.status = ExecutionState.RUNNING
 
         # Handle directory change steps (e.g. cd <folder>)
         cd_match = re.match(r"^cd\s+(.+)$", cmd, re.IGNORECASE)
         if cd_match:
             target_sub = cd_match.group(1).strip().strip('"').strip("'")
             new_target = (cwd / target_sub).resolve()
+            dur = int((time.time() - t0) * 1000)
             if not new_target.exists():
-                dur = int((time.time() - t0) * 1000)
                 err_msg = f"cd: The system cannot find the path specified: '{new_target}'"
-                return StepResult(
+                op.status = ExecutionState.FAILED
+                op.exit_code = 1
+                op.stderr = err_msg
+                op.output = err_msg
+                op.duration_ms = dur
+                op.error_summary = f"PathNotFound: {target_sub}"
+                res = StepResult(
                     step_id=step.id,
                     command=cmd,
                     exit_code=1,
                     success=False,
+                    status=ExecutionState.FAILED,
                     stderr=err_msg,
                     output=err_msg,
                     duration_ms=dur,
-                    error_summary=f"PathNotFound: {target_sub}",
+                    error_summary=op.error_summary,
+                    operation=op,
                 )
+                if step.request_id:
+                    self._idempotency_cache[step.request_id] = res
+                return res
+            else:
+                op.status = ExecutionState.SUCCEEDED
+                op.exit_code = 0
+                op.output = f"Changed directory to {new_target}"
+                op.duration_ms = dur
+                res = StepResult(
+                    step_id=step.id,
+                    command=cmd,
+                    exit_code=0,
+                    success=True,
+                    status=ExecutionState.SUCCEEDED,
+                    output=op.output,
+                    duration_ms=dur,
+                    operation=op,
+                )
+                if step.request_id:
+                    self._idempotency_cache[step.request_id] = res
+                return res
 
         try:
-            # Shell-specific invocation
-            st = shell_info.shell_type
-            if st in (ShellType.POWERSHELL, ShellType.PWSH):
+            # 3. Invocation: Direct program execution or shell adapter
+            if step.program:
                 proc = subprocess.run(
-                    [shell_info.executable, "-NoProfile", "-NonInteractive", "-Command", cmd],
+                    [step.program] + step.args,
                     cwd=str(cwd),
                     env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=step.timeout,
-                    errors="replace",
-                )
-            elif st == ShellType.CMD:
-                proc = subprocess.run(
-                    f'"{shell_info.executable}" /c {cmd}',
-                    cwd=str(cwd),
-                    env=env,
-                    shell=True,
                     capture_output=True,
                     text=True,
                     timeout=step.timeout,
                     errors="replace",
                 )
             else:
-                proc = subprocess.run(
-                    cmd,
-                    cwd=str(cwd),
-                    env=env,
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=step.timeout,
-                    errors="replace",
-                )
+                st = shell_info.shell_type
+                if st in (ShellType.POWERSHELL, ShellType.PWSH):
+                    proc = subprocess.run(
+                        [shell_info.executable, "-NoProfile", "-NonInteractive", "-Command", cmd],
+                        cwd=str(cwd),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=step.timeout,
+                        errors="replace",
+                    )
+                elif st == ShellType.CMD:
+                    proc = subprocess.run(
+                        f'"{shell_info.executable}" /c {cmd}',
+                        cwd=str(cwd),
+                        env=env,
+                        shell=True,
+                        capture_output=True,
+                        text=True,
+                        timeout=step.timeout,
+                        errors="replace",
+                    )
+                else:
+                    proc = subprocess.run(
+                        cmd,
+                        cwd=str(cwd),
+                        env=env,
+                        shell=True,
+                        capture_output=True,
+                        text=True,
+                        timeout=step.timeout,
+                        errors="replace",
+                    )
 
             dur = int((time.time() - t0) * 1000)
             combined_output = (proc.stdout + ("\n" + proc.stderr if proc.stderr else "")).strip()
 
-            return StepResult(
+            op_status = ExecutionState.SUCCEEDED if proc.returncode == 0 else ExecutionState.FAILED
+            op.status = op_status
+            op.exit_code = proc.returncode
+            op.stdout = proc.stdout
+            op.stderr = proc.stderr
+            op.output = combined_output
+            op.duration_ms = dur
+
+            res = StepResult(
                 step_id=step.id,
                 command=cmd,
                 exit_code=proc.returncode,
                 success=proc.returncode == 0,
+                status=op_status,
                 stdout=proc.stdout,
                 stderr=proc.stderr,
                 output=combined_output,
                 duration_ms=dur,
+                operation=op,
             )
+            if step.request_id:
+                self._idempotency_cache[step.request_id] = res
+            return res
 
         except subprocess.TimeoutExpired:
             dur = int((time.time() - t0) * 1000)
             msg = f"Step timed out after {step.timeout}s: {cmd}"
-            return StepResult(
+            op.status = ExecutionState.TIMED_OUT
+            op.exit_code = 124
+            op.stderr = msg
+            op.output = msg
+            op.duration_ms = dur
+            op.error_summary = "TimeoutExpired"
+            res = StepResult(
                 step_id=step.id,
                 command=cmd,
                 exit_code=124,
                 success=False,
+                status=ExecutionState.TIMED_OUT,
                 stderr=msg,
                 output=msg,
                 duration_ms=dur,
                 error_summary="TimeoutExpired",
+                operation=op,
             )
+            if step.request_id:
+                self._idempotency_cache[step.request_id] = res
+            return res
+        except KeyboardInterrupt:
+            dur = int((time.time() - t0) * 1000)
+            msg = f"Step cancelled by user: {cmd}"
+            op.status = ExecutionState.CANCELLED
+            op.exit_code = 130
+            op.stderr = msg
+            op.output = msg
+            op.duration_ms = dur
+            op.error_summary = "Cancelled"
+            res = StepResult(
+                step_id=step.id,
+                command=cmd,
+                exit_code=130,
+                success=False,
+                status=ExecutionState.CANCELLED,
+                stderr=msg,
+                output=msg,
+                duration_ms=dur,
+                error_summary="Cancelled",
+                operation=op,
+            )
+            return res
         except Exception as e:
             dur = int((time.time() - t0) * 1000)
-            return StepResult(
+            op.status = ExecutionState.FAILED
+            op.exit_code = 1
+            op.stderr = str(e)
+            op.output = str(e)
+            op.duration_ms = dur
+            op.error_summary = type(e).__name__
+            res = StepResult(
                 step_id=step.id,
                 command=cmd,
                 exit_code=1,
                 success=False,
+                status=ExecutionState.FAILED,
                 stderr=str(e),
                 output=str(e),
                 duration_ms=dur,
                 error_summary=type(e).__name__,
+                operation=op,
             )
+            if step.request_id:
+                self._idempotency_cache[step.request_id] = res
+            return res
 
     def execute_plan(
         self,
         steps: List[ExecutionStep],
         shell_type: Optional[str] = None,
         default_cwd: str = "",
+        listener_callback=None,
     ) -> PlanExecutionResult:
         """
-        Execute a sequence of dependent steps.
+        Execute a sequence of dependent steps line-by-line.
         Stops immediately on failure of any step with stop_on_failure=True.
-        Tracks completed, failed, and aborted steps.
+        Tracks completed, failed, and aborted steps with full execution state.
         """
         shell_info = self.get_shell(shell_type)
         completed: List[StepResult] = []
@@ -426,7 +632,19 @@ class ShellService:
             # Update working directory if step modifies it or has specific cwd
             current_step_cwd = step.cwd or active_cwd
 
+            if listener_callback:
+                try:
+                    listener_callback(step, "START", None)
+                except Exception:
+                    pass
+
             res = self.execute_step(step, shell_info, current_step_cwd)
+
+            if listener_callback:
+                try:
+                    listener_callback(step, "DONE", res)
+                except Exception:
+                    pass
 
             # Check if this step changed working directory successfully
             cd_match = re.match(r"^cd\s+(.+)$", step.command.strip(), re.IGNORECASE)
@@ -447,8 +665,11 @@ class ShellService:
                         aborted.append(remaining.id)
                     break
 
+        overall_state = ExecutionState.SUCCEEDED if failed is None else ExecutionState.FAILED
+
         return PlanExecutionResult(
             success=failed is None,
+            state=overall_state,
             completed_steps=completed,
             failed_step=failed,
             aborted_step_ids=aborted,
