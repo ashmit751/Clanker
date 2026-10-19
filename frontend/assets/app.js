@@ -2425,7 +2425,7 @@ function updateTerminalCwdPill(folderPath) {
   if (pill) pill.title = `Terminal Working Directory: ${folderPath}`;
 }
 
-function syncTerminalToActiveWorkspace(folderPath) {
+function syncTerminalToActiveWorkspace(folderPath, sendKeystrokes = false) {
   if (!folderPath) return;
   updateTerminalCwdPill(folderPath);
 
@@ -2439,7 +2439,7 @@ function syncTerminalToActiveWorkspace(folderPath) {
   ideState.terminalSessions.forEach((s) => {
     s.cwd = folderPath;
     s.title = `${(s.shell || "POWERSHELL").toUpperCase()}: ${repoName}`;
-    if (s.ws && s.ws.readyState === WebSocket.OPEN) {
+    if (sendKeystrokes && s.ws && s.ws.readyState === WebSocket.OPEN) {
       const shell = (s.shell || "").toLowerCase();
       if (shell.includes("cmd")) {
         s.ws.send(JSON.stringify({ type: "input", data: `cd /d "${folderPath}"\r\n` }));
@@ -3988,11 +3988,15 @@ async function sendIdeMessage() {
   }
 
   const isFirstMessage = !ideState.conversationId;
+  const rootName = ideState.activeWorkspace ? (ideState.activeWorkspace.split(/[\\/]/).filter(Boolean).pop() || "") : "";
   let contextHeader = `[PROJECT ROOT: ${ideState.activeWorkspace || "None"}]\n`;
+  if (ideState.activeWorkspace) {
+    contextHeader += `[WORKING DIRECTORY: The terminal and all tools are ALREADY executing directly inside "${ideState.activeWorkspace}". DO NOT run 'cd ${rootName}' or duplicate the project folder name. Run all commands like 'npm start' directly from this project root.]\n`;
+  }
 
-  // Only inject the project tree on the first exchange to avoid prompt bloat on every turn
-  if (isFirstMessage && ideState.fileTree) {
-    const treeSummary = formatProjectTreeSummary(ideState.fileTree, 35);
+  // Inject project structure so model knows existing files and scripts
+  if (ideState.fileTree) {
+    const treeSummary = formatProjectTreeSummary(ideState.fileTree, 30);
     if (treeSummary) {
       contextHeader += `[PROJECT STRUCTURE]:\n${treeSummary}\n\n`;
     }

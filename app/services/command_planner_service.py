@@ -151,7 +151,24 @@ class CommandPlannerService:
             # Handle directory changes
             if cmd_clean.lower().startswith("cd "):
                 sub_dir = cmd_clean[3:].strip().strip('"').strip("'")
-                potential_dir = (active_target_dir / sub_dir).resolve()
+                if sub_dir.lower().startswith("/d "):
+                    sub_dir = sub_dir[3:].strip().strip('"').strip("'")
+
+                sub_path = Path(sub_dir)
+                if sub_path.is_absolute():
+                    potential_dir = sub_path.resolve()
+                else:
+                    root_name = active_target_dir.name.lower().strip("-_ ")
+                    sub_clean = sub_dir.lower().strip("-_ /\\")
+                    if sub_clean == root_name and not (active_target_dir / sub_dir).exists():
+                        # Redundant cd into the directory we are already in: keep active_target_dir
+                        potential_dir = active_target_dir
+                    elif sub_dir.replace("\\", "/").lower().startswith(root_name + "/"):
+                        rel_sub = sub_dir[len(root_name) + 1:]
+                        potential_dir = (active_target_dir / rel_sub).resolve()
+                    else:
+                        potential_dir = (active_target_dir / sub_dir).resolve()
+
                 if potential_dir.exists() and potential_dir.is_dir():
                     active_target_dir = potential_dir
                 else:

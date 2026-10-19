@@ -48,8 +48,8 @@ Terminal & Autonomous Shell Execution Mandate (TAKE CONTROL):
 - Host Environment: Windows (cmd / PowerShell). Use Windows-compatible command names: use `python` (never `python3`), `dir`, `pip`, `npm`, `git`, `pytest`. The workspace's virtualenv is automatically bound to the PATH.
 - CRITICAL TERMINAL SEQUENTIAL EXECUTION MANDATE:
   - Execute terminal commands ONE LINE AT A TIME.
-  - The host system runs Windows PowerShell 5.1. The token '&&' is NOT a valid statement separator and will crash.
   - NEVER chain commands with '&&' (e.g. NEVER output 'cd portfolio && npm install ...').
+  - WORKING DIRECTORY: The terminal and execution environment are ALREADY directly inside the active workspace root. NEVER run redundant `cd <project_name>` or duplicate the folder name in paths (e.g. if the project is `Portfolio-`, do NOT run `cd portfolio` or `cd Portfolio-`). Run commands directly from the root.
   - Do NOT blindly chain commands with ';' without inspecting results.
   - When performing multi-step workflows (e.g. project setup, dependency install, build, test, dev server launch):
     1. Submit each command as an individual execution step.

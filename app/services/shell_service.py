@@ -413,10 +413,26 @@ class ShellService:
         op.status = ExecutionState.RUNNING
 
         # Handle directory change steps (e.g. cd <folder>)
-        cd_match = re.match(r"^cd\s+(.+)$", cmd, re.IGNORECASE)
+        cd_match = re.match(r"^cd(?:\s+/d)?\s+(.+)$", cmd, re.IGNORECASE)
         if cd_match:
             target_sub = cd_match.group(1).strip().strip('"').strip("'")
-            new_target = (cwd / target_sub).resolve()
+            if target_sub.lower().startswith("/d "):
+                target_sub = target_sub[3:].strip().strip('"').strip("'")
+
+            target_path = Path(target_sub)
+            if target_path.is_absolute():
+                new_target = target_path.resolve()
+            else:
+                root_name = cwd.name.lower().strip("-_ ")
+                sub_clean = target_sub.lower().strip("-_ /\\")
+                if sub_clean == root_name and not (cwd / target_sub).exists():
+                    new_target = cwd
+                elif target_sub.replace("\\", "/").lower().startswith(root_name + "/"):
+                    rel_sub = target_sub[len(root_name) + 1:]
+                    new_target = (cwd / rel_sub).resolve()
+                else:
+                    new_target = (cwd / target_sub).resolve()
+
             dur = int((time.time() - t0) * 1000)
             if not new_target.exists():
                 err_msg = f"cd: The system cannot find the path specified: '{new_target}'"
@@ -649,10 +665,25 @@ class ShellService:
                     pass
 
             # Check if this step changed working directory successfully
-            cd_match = re.match(r"^cd\s+(.+)$", step.command.strip(), re.IGNORECASE)
+            cd_match = re.match(r"^cd(?:\s+/d)?\s+(.+)$", step.command.strip(), re.IGNORECASE)
             if cd_match and res.success:
                 sub = cd_match.group(1).strip().strip('"').strip("'")
-                active_cwd = str((Path(current_step_cwd) / sub).resolve())
+                if sub.lower().startswith("/d "):
+                    sub = sub[3:].strip().strip('"').strip("'")
+                sub_p = Path(sub)
+                if sub_p.is_absolute():
+                    active_cwd = str(sub_p.resolve())
+                else:
+                    curr_p = Path(current_step_cwd)
+                    root_name = curr_p.name.lower().strip("-_ ")
+                    sub_clean = sub.lower().strip("-_ /\\")
+                    if sub_clean == root_name and not (curr_p / sub).exists():
+                        active_cwd = str(curr_p.resolve())
+                    elif sub.replace("\\", "/").lower().startswith(root_name + "/"):
+                        rel_sub = sub[len(root_name) + 1:]
+                        active_cwd = str((curr_p / rel_sub).resolve())
+                    else:
+                        active_cwd = str((curr_p / sub).resolve())
 
             if res.success:
                 completed.append(res)
