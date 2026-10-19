@@ -924,10 +924,22 @@ class WorkspaceService:
                 import re
                 detected_url = None
                 detected_port = None
-                url_match = re.search(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(?P<port>\d+)[^\s]*", startup_output)
+                url_match = re.search(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::\]|\[::1\]|\[[a-fA-F0-9:]+\]):(?P<port>\d+)", startup_output)
                 if url_match:
                     detected_port = int(url_match.group("port"))
                     detected_url = f"http://localhost:{detected_port}"
+                else:
+                    # Fallback 1: check startup output for port mentions, e.g. "port 9183" or "Port: 3000"
+                    port_match = re.search(r"(?:port\s+|listening\s+on\s+(?:port\s+)?)(?P<port>\d{4,5})", startup_output, re.IGNORECASE)
+                    if port_match:
+                        detected_port = int(port_match.group("port"))
+                        detected_url = f"http://localhost:{detected_port}"
+                    else:
+                        # Fallback 2: parse port from command line e.g. "http.server 9183" or "--port 3000"
+                        cmd_port = re.search(r"(?:--port\s+|-p\s+|http\.server\s+)(?P<port>\d{4,5})", command, re.IGNORECASE)
+                        if cmd_port:
+                            detected_port = int(cmd_port.group("port"))
+                            detected_url = f"http://localhost:{detected_port}"
 
                 # Active HTTP readiness probe
                 verified_live = False

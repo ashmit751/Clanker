@@ -29,7 +29,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from app.services.shell_service import shell_service, ShellType, ExecutionStep, ExecutionState
+from app.services.shell_service import shell_service, ShellType, ExecutionStep, ExecutionState, StepResult
 from app.services.command_planner_service import command_planner_service
 from app.services.workspace_service import workspace_service
 from app.services.terminal_service import terminal_service
@@ -470,7 +470,7 @@ if __name__ == "__main__":
         test_n_bounded_error_recovery()
         test_o_existing_functionality()
         print("\n=======================================================")
-        print("🎉 ALL 15 AUTOMATED TESTS (A THROUGH O) PASSED PERFECTLY!")
+        print("[SUCCESS] ALL 15 AUTOMATED TESTS (A THROUGH O) PASSED PERFECTLY!")
         print("=======================================================")
     finally:
         cleanup_sandbox()
