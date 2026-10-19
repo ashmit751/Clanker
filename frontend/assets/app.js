@@ -3718,6 +3718,115 @@ async function applyProjectTrustSelection() {
   }
 }
 
+// ─── GitHub Repository Creation Modal ───────────────────────────────────────
+
+function openCreateRepoModal() {
+  const nameInput = document.getElementById("create-repo-name-input");
+  if (nameInput) nameInput.value = "";
+  const descInput = document.getElementById("create-repo-desc-input");
+  if (descInput) descInput.value = "";
+  const preview = document.getElementById("create-repo-path-preview");
+  if (preview) preview.textContent = "C:\\Users\\win10\\Documents\\GitHub\\<repo-name>";
+  const statusDiv = document.getElementById("create-repo-status");
+  if (statusDiv) {
+    statusDiv.style.display = "none";
+    statusDiv.textContent = "";
+  }
+  const btn = document.getElementById("btn-submit-create-repo");
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = "⚡ CREATE ON GITHUB";
+  }
+  openModal("modal-create-repo");
+  setTimeout(() => {
+    if (nameInput) nameInput.focus();
+  }, 100);
+}
+
+function updateRepoPreviewPath() {
+  const raw = (document.getElementById("create-repo-name-input")?.value || "").trim();
+  const clean = raw.replace(/[^a-zA-Z0-9_\-\.]/g, "-");
+  const preview = document.getElementById("create-repo-path-preview");
+  if (preview) {
+    preview.textContent = clean ? `C:\\Users\\win10\\Documents\\GitHub\\${clean}` : "C:\\Users\\win10\\Documents\\GitHub\\<repo-name>";
+  }
+}
+
+async function submitCreateGitHubRepo() {
+  const nameInput = document.getElementById("create-repo-name-input");
+  const rawName = (nameInput?.value || "").trim();
+  if (!rawName) {
+    toast("Please enter a repository name", "warning");
+    if (nameInput) nameInput.focus();
+    return;
+  }
+  const name = rawName.replace(/[^a-zA-Z0-9_\-\.]/g, "-");
+  const desc = (document.getElementById("create-repo-desc-input")?.value || "").trim();
+  const isPrivate = document.querySelector('input[name="create-repo-visibility"]:checked')?.value === "private";
+
+  const statusDiv = document.getElementById("create-repo-status");
+  const btn = document.getElementById("btn-submit-create-repo");
+
+  try {
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "CREATING ON GITHUB...";
+    }
+    if (statusDiv) {
+      statusDiv.style.display = "block";
+      statusDiv.style.background = "rgba(0, 240, 255, 0.1)";
+      statusDiv.style.border = "1px solid var(--cyan)";
+      statusDiv.style.color = "var(--cyan)";
+      statusDiv.innerHTML = `<span>⏳</span> Creating repository <strong>${name}</strong> on GitHub and initializing workspace...`;
+    }
+
+    const res = await API.post("/api/workspace/github/create-repo", {
+      name: name,
+      description: desc,
+      is_private: isPrivate
+    });
+
+    if (res.success || res.path) {
+      toast(`Repository ${res.name || name} created successfully on GitHub!`, "success");
+      closeModal("modal-create-repo");
+
+      // Reload workspaces and switch to the new repo
+      await loadIdeWorkspaces();
+      if (res.path) {
+        await switchWorkspace(res.path, false);
+      }
+
+      // Add a helpful notification in the chat
+      appendIdeChatMessage(
+        "assistant",
+        `### 🐙 New GitHub Repository Created\n\n` +
+        `- **Repository**: [${res.html_url || name}](${res.html_url || '#'})\n` +
+        `- **Workspace Directory**: \`${res.path}\`\n` +
+        `- **Default Branch**: \`main\`\n` +
+        `- **Terminals Navigated**: \`${res.terminals_navigated || 1}\`\n\n` +
+        `The repository has been initialized, pushed to GitHub, and set as your active workspace. You can now execute terminal tests, create files, or build your project.`
+      );
+    } else {
+      throw new Error(res.message || "Unknown error creating repository");
+    }
+  } catch (err) {
+    console.error("Create GitHub repo failed:", err);
+    if (statusDiv) {
+      statusDiv.style.display = "block";
+      statusDiv.style.background = "rgba(255, 0, 85, 0.1)";
+      statusDiv.style.border = "1px solid var(--red)";
+      statusDiv.style.color = "var(--red)";
+      statusDiv.innerHTML = `<span>❌</span> Error: ${err.message || err}`;
+    }
+    toast(`Failed to create repository: ${err.message || err}`, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "⚡ CREATE ON GITHUB";
+    }
+  }
+}
+
 // ─── Web Application Live Preview Panel ─────────────────────────────────────
 
 function openPreviewDrawerTab(url = null) {

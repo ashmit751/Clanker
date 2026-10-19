@@ -209,6 +209,31 @@ def git_pull(req: GitPullRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class CreateGitHubRepoRequest(BaseModel):
+    name: str
+    description: Optional[str] = ""
+    is_private: Optional[bool] = False
+    token: Optional[str] = None
+
+
+@router.post("/github/create-repo")
+def create_github_repo(req: CreateGitHubRepoRequest, db: Session = Depends(get_db)):
+    """Create a new repository on GitHub and initialize it as a local workspace repository."""
+    try:
+        return workspace_service.create_github_repository(
+            name=req.name,
+            description=req.description or "",
+            is_private=bool(req.is_private),
+            token=req.token,
+            db=db,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to create GitHub repository: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/git/diff")
 def git_diff(
     folder_path: str = Query(...),

@@ -294,6 +294,10 @@
                   <option value="">LOADING WORKSPACES...</option>
                 </select>
               </div>
+              <button class="ide-tool-btn ide-btn-compact active-accent" onclick="openCreateRepoModal()" title="Create New Repository on GitHub">
+                <span class="ide-btn-icon">🐙</span>
+                <span class="ide-btn-label">NEW REPO</span>
+              </button>
               <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
               <div class="ide-tech-pill ide-trust-pill" id="ide-trust-badge" onclick="openProjectTrustModal()" title="Project Trust & Security Permission Policy">🛡️ TRUSTED</div>
               <button class="ide-tool-btn ide-btn-compact" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN</button>
@@ -475,6 +479,7 @@
 
               <!-- Quick Action Command Chips -->
               <div class="ide-quick-chips">
+                <button class="ide-chip-btn active-cyan" onclick="openCreateRepoModal()" title="Create New Repository on GitHub">🐙 + NEW REPO</button>
                 <button class="ide-chip-btn" onclick="sendQuickPrompt('Explain this code and its architecture thoroughly.')">⚡ EXPLAIN</button>
                 <button class="ide-chip-btn" onclick="sendQuickPrompt('Find bugs, potential edge case failures, or logic issues in this code.')">🐞 FIND BUGS</button>
                 <button class="ide-chip-btn" onclick="sendQuickPrompt('Refactor this code for cleaner readability, performance, and best practices.')">♻ REFACTOR</button>
@@ -496,6 +501,9 @@
               <!-- Chat Input Box -->
               <div class="ide-chat-input-box">
                 <div class="ide-chat-options-row">
+                  <button class="control-chip-btn active-cyan" id="ide-create-repo-chip-btn" title="Create New Repository on GitHub" onclick="openCreateRepoModal()">
+                    <span class="chip-icon">🐙</span><span class="chip-label">+ CREATE REPO</span>
+                  </button>
                   <button class="control-chip-btn" id="ide-deliberation-btn" title="Toggle Dual-Mind Deliberation for Coding" onclick="toggleIdeDeliberation()">
                     <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
                   </button>
@@ -1029,6 +1037,59 @@
     <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
       <button class="btn btn-ghost" onclick="closeModal('modal-project-trust')">CANCEL</button>
       <button class="btn btn-primary" onclick="applyProjectTrustSelection()">APPLY PERMISSIONS</button>
+    </div>
+  </div>
+</div>
+
+<!-- GitHub Create Repository Modal -->
+<div class="modal-overlay" id="modal-create-repo">
+  <div class="modal" style="width:540px;max-width:92vw">
+    <div class="modal-header">
+      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
+        <span>🐙</span> CREATE REPOSITORY ON GITHUB
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-create-repo')">×</button>
+    </div>
+    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
+      <div style="background:var(--deep);border:1px solid var(--border);padding:10px;border-radius:2px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+          <span style="color:var(--text-bright);font-weight:700">GITHUB ACCOUNT:</span>
+          <span style="color:var(--green);font-weight:700" id="create-repo-github-user">ashmit751 (Authenticated)</span>
+        </div>
+        <div style="color:var(--text-muted);font-size:11px">Local Git workspace root: C:\Users\win10\Documents\GitHub\</div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label for="create-repo-name-input" style="color:var(--text-bright);font-weight:700">REPOSITORY NAME <span style="color:var(--cyan)">*</span></label>
+        <input type="text" id="create-repo-name-input" class="ide-input" placeholder="e.g. clanker-test-repo" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateRepoPreviewPath()" onkeydown="if(event.key==='Enter') submitCreateGitHubRepo()" />
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label for="create-repo-desc-input" style="color:var(--text-muted);font-weight:700">DESCRIPTION (Optional)</label>
+        <input type="text" id="create-repo-desc-input" class="ide-input" placeholder="Repository created by Clanker AI Assistant" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:12px;border-radius:2px" />
+      </div>
+
+      <div style="display:flex;gap:16px;align-items:center;padding:8px 10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text-primary)">
+          <input type="radio" name="create-repo-visibility" value="public" checked />
+          <span>🌐 Public Repository</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text-primary)">
+          <input type="radio" name="create-repo-visibility" value="private" />
+          <span>🔒 Private Repository</span>
+        </label>
+      </div>
+
+      <div style="background:var(--deep);border:1px dashed var(--border);padding:10px;border-radius:2px">
+        <div style="color:var(--text-muted);font-size:11px;margin-bottom:2px">LOCAL WORKSPACE DIRECTORY:</div>
+        <div style="color:var(--cyan);font-weight:700;word-break:break-all" id="create-repo-path-preview">C:\Users\win10\Documents\GitHub\&lt;repo-name&gt;</div>
+      </div>
+
+      <div id="create-repo-status" style="display:none;padding:8px;border-radius:2px;font-size:11px"></div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn btn-ghost" onclick="closeModal('modal-create-repo')">CANCEL</button>
+      <button class="btn btn-primary" id="btn-submit-create-repo" onclick="submitCreateGitHubRepo()">⚡ CREATE ON GITHUB</button>
     </div>
   </div>
 </div>

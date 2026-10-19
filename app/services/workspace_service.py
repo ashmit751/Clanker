@@ -689,6 +689,168 @@ class WorkspaceService:
             logger.error(f"Git pull failed: {e}")
             return {"success": False, "error": str(e)}
 
+    def create_github_repository(
+        self,
+        name: str,
+        description: str = "",
+        is_private: bool = False,
+        token: Optional[str] = None,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """
+        Create a new remote repository on GitHub via API, initialize it locally in
+        the user's GitHub directory, push the initial commit, and switch active workspace.
+        """
+        import re
+        import json
+        import urllib.request
+        import urllib.error
+
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("Repository name cannot be empty.")
+        if not re.match(r"^[A-Za-z0-9_.-]+$", clean_name):
+            raise ValueError("Repository name contains invalid characters. Use letters, numbers, hyphens, and underscores.")
+
+        # 1. Resolve GitHub token
+        gh_token = token or os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
+        gh_user = None
+
+        if not gh_token:
+            # Try git credential fill
+            try:
+                proc = subprocess.run(
+                    ["git", "credential", "fill"],
+                    input="protocol=https\nhost=github.com\n",
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                if proc.returncode == 0:
+                    pw_match = re.search(r"^password=(.+)$", proc.stdout, re.MULTILINE)
+                    un_match = re.search(r"^username=(.+)$", proc.stdout, re.MULTILINE)
+                    if pw_match:
+                        gh_token = pw_match.group(1).strip()
+                    if un_match:
+                        gh_user = un_match.group(1).strip()
+            except Exception as e:
+                logger.debug(f"Failed to extract credentials from git credential manager: {e}")
+
+        if not gh_token:
+            raise ValueError(
+                "No GitHub token found. Please configure a GitHub token with 'repo' scope or store it in Windows Credential Manager."
+            )
+
+        # 2. Call GitHub REST API to create repository
+        api_url = "https://api.github.com/user/repos"
+        payload = json.dumps({
+            "name": clean_name,
+            "description": description or f"Created via Clanker AI Assistant",
+            "private": bool(is_private),
+            "auto_init": False,
+        }).encode("utf-8")
+
+        headers = {
+            "Authorization": f"token {gh_token}",
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "Clanker-AI-Assistant",
+            "Content-Type": "application/json",
+        }
+
+        req = urllib.request.Request(api_url, data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                repo_data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            try:
+                err_json = json.loads(err_body)
+                msg = err_json.get("message", err_body)
+                errors = err_json.get("errors", [])
+                if errors:
+                    msg += ": " + "; ".join(er.get("message", str(er)) for er in errors)
+            except Exception:
+                msg = err_body
+            raise ValueError(f"GitHub API Error ({e.code}): {msg}")
+        except Exception as e:
+            raise ValueError(f"Failed to connect to GitHub API: {e}")
+
+        clone_url = repo_data.get("clone_url")
+        html_url = repo_data.get("html_url")
+        owner_login = repo_data.get("owner", {}).get("login") or gh_user or "ashmit751"
+
+        # 3. Create local repository directory
+        gh_dir = Path.home() / "Documents" / "GitHub"
+        gh_dir.mkdir(parents=True, exist_ok=True)
+        target_dir = (gh_dir / clean_name).resolve()
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        # 4. Initialize local git repository
+        try:
+            # git init
+            subprocess.run(["git", "init"], cwd=str(target_dir), check=True, capture_output=True, text=True, timeout=10)
+            subprocess.run(["git", "checkout", "-B", "main"], cwd=str(target_dir), check=True, capture_output=True, text=True, timeout=10)
+
+            # Write initial README
+            readme_path = target_dir / "README.md"
+            if not readme_path.exists():
+                readme_path.write_text(
+                    f"# {clean_name}\n\n{description or 'Repository created with Clanker AI Assistant.'}\n\n## Getting Started\n\n```bash\n# Development commands\n```\n",
+                    encoding="utf-8"
+                )
+
+            # git add & commit
+            subprocess.run(["git", "add", "."], cwd=str(target_dir), check=True, capture_output=True, text=True, timeout=10)
+            subprocess.run(["git", "commit", "-m", "Initial commit from Clanker"], cwd=str(target_dir), check=True, capture_output=True, text=True, timeout=10)
+
+            # git remote add origin
+            rem_chk = subprocess.run(["git", "remote"], cwd=str(target_dir), capture_output=True, text=True, timeout=5)
+            if "origin" in rem_chk.stdout:
+                subprocess.run(["git", "remote", "set-url", "origin", clone_url], cwd=str(target_dir), check=True, capture_output=True, text=True, timeout=5)
+            else:
+                subprocess.run(["git", "remote", "add", "origin", clone_url], cwd=str(target_dir), check=True, capture_output=True, text=True, timeout=5)
+
+            # git push
+            push_res = subprocess.run(["git", "push", "-u", "origin", "main"], cwd=str(target_dir), capture_output=True, text=True, timeout=30)
+            logger.info(f"Pushed initial commit to GitHub ({clone_url}): {push_res.stdout or push_res.stderr}")
+        except Exception as e:
+            logger.warning(f"Local git setup warning for {clean_name}: {e}")
+
+        # 5. Register in DB Project table if db provided
+        if db:
+            from app.models.project import Project
+            try:
+                existing = db.scalars(select(Project).where(Project.name == clean_name)).first()
+                if not existing:
+                    proj = Project(
+                        name=clean_name,
+                        description=description,
+                        folder_path=str(target_dir),
+                        status="active"
+                    )
+                    db.add(proj)
+                    db.commit()
+            except Exception as e:
+                logger.warning(f"Failed to record project in DB: {e}")
+
+        # 6. Switch active workspace to this new repo and navigate terminals
+        self.set_active_workspace(str(target_dir))
+        from app.services.terminal_service import terminal_service
+        nav_count = terminal_service.navigate_all_sessions(str(target_dir))
+
+        logger.info(f"Created new GitHub repository {clean_name} at {target_dir}")
+        return {
+            "success": True,
+            "name": clean_name,
+            "owner": owner_login,
+            "path": str(target_dir),
+            "html_url": html_url,
+            "clone_url": clone_url,
+            "is_private": is_private,
+            "terminals_navigated": nav_count,
+            "message": f"Successfully created GitHub repository '{owner_login}/{clean_name}' and initialized local workspace.",
+        }
+
     def git_diff(
         self,
         folder_path: str,
