@@ -475,8 +475,10 @@ class ShellService:
             else:
                 st = shell_info.shell_type
                 if st in (ShellType.POWERSHELL, ShellType.PWSH):
+                    ps_target = f"& {cmd}" if (cmd.startswith('"') or cmd.startswith("'")) and not cmd.startswith("&") else cmd
+                    ps_cmd = f"{ps_target} ; if ($LASTEXITCODE -ne $null -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}"
                     proc = subprocess.run(
-                        [shell_info.executable, "-NoProfile", "-NonInteractive", "-Command", cmd],
+                        [shell_info.executable, "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
                         cwd=str(cwd),
                         env=env,
                         capture_output=True,
