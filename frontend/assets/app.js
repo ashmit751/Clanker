@@ -93,6 +93,7 @@ const pageLabels = {
   dashboard: "SYSTEM DASHBOARD",
   chat: "COMMS INTERFACE",
   ide: "CLANKER CODE",
+  automation: "AUTOMATION WORKSPACE",
   tasks: "TASK REGISTRY",
   memory: "MEMORY BANK",
   settings: "SYSTEM CONFIGURATION",
@@ -102,6 +103,7 @@ const pageSubs = {
   dashboard: "CLANKER v1.0 — OPERATIONAL",
   chat: "SECURE LOCAL INFERENCE CHANNEL",
   ide: "LOCAL WORKSPACE & AI CODING AGENT",
+  automation: "VISUAL WORKFLOW ENGINE · n8n INSPIRED",
   tasks: "DIRECTIVE MANAGEMENT SYSTEM",
   memory: "LONG-TERM MEMORY STORAGE",
   settings: "SYSTEM PARAMETERS & CONFIG",
@@ -142,6 +144,11 @@ function showPage(name) {
   if (name === "ide") {
     initIde();
     setTimeout(() => { if (ideState.monacoEditor) ideState.monacoEditor.layout(); }, 120);
+  }
+  if (name === "automation") {
+    if (typeof initAutomation === "function") {
+      initAutomation();
+    }
   }
 }
 
