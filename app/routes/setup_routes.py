@@ -30,6 +30,10 @@ class ConnectModelRequest(BaseModel):
     model: str
 
 
+class SetStorageDirRequest(BaseModel):
+    storage_path: str
+
+
 @router.get("/scan-hardware")
 def scan_hardware():
     """
@@ -73,6 +77,51 @@ def get_drives():
     except Exception as e:
         logger.error(f"Drive detection error: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to list drives: {e}")
+
+
+@router.post("/set-storage-dir")
+def set_storage_dir(req: SetStorageDirRequest):
+    """
+    Step 2: Configure and persist OLLAMA_MODELS storage directory.
+    Validates drive and folder path, creates folder if needed, tests write permission,
+    and updates Windows user environment variable OLLAMA_MODELS as well as current process env.
+    """
+    import os
+    import subprocess
+    import platform
+    from pathlib import Path
+
+    raw_path = req.storage_path.strip()
+    if not raw_path:
+        raise HTTPException(status_code=400, detail="Storage path cannot be empty.")
+
+    target = Path(raw_path).resolve()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        # Test write permission with probe file
+        test_file = target / ".clanker_probe"
+        test_file.touch(exist_ok=True)
+        test_file.unlink(missing_ok=True)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Cannot write to path '{target}': {e}")
+
+    # Set process environment
+    os.environ["OLLAMA_MODELS"] = str(target)
+
+    # Persist to Windows User environment
+    if platform.system().lower() == "windows":
+        try:
+            escaped_path = str(target).replace("'", "''")
+            cmd = ["powershell", "-NoProfile", "-Command", f"[Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '{escaped_path}', 'User')"]
+            subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        except Exception as e:
+            logger.warning(f"Could not persist OLLAMA_MODELS to Windows user env: {e}")
+
+    return {
+        "success": True,
+        "storage_path": str(target),
+        "message": f"Ollama storage directory configured to {target}",
+    }
 
 
 @router.post("/pull-stream")

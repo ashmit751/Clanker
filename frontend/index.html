@@ -1187,6 +1187,20 @@
             SCANNING SYSTEM & GENERATING RECOMMENDATIONS...
           </div>
         </div>
+
+        <!-- Custom / Other Model Input Bar -->
+        <div style="margin-top:14px;background:rgba(255,255,255,0.02);border:1px dashed rgba(0,240,255,0.25);padding:10px 14px;border-radius:3px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div>
+            <div style="font-size:12px;font-weight:700;color:var(--text-bright)">DOWNLOAD ANOTHER MODEL FROM OLLAMA REGISTRY</div>
+            <div style="font-size:10.5px;color:var(--text-muted)">Need a specific model? Enter any Ollama model name and tag:</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex:1;max-width:380px">
+            <input type="text" id="setup-custom-model-input" class="input" placeholder="e.g. llama3.2:1b or mistral:7b" style="flex:1;font-family:var(--font-mono);font-size:11.5px;padding:6px 10px;background:rgba(0,0,0,0.5);border:1px solid var(--border);border-radius:2px;color:var(--text-bright)" onkeydown="if(event.key==='Enter') selectCustomWizardModel()" />
+            <button class="btn btn-secondary" onclick="selectCustomWizardModel()" style="font-size:11px;padding:6px 12px;white-space:nowrap">
+              SELECT MODEL ▶
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- STEP 2: CHOOSE LOCATION & DOWNLOAD -->
@@ -1204,12 +1218,33 @@
         </div>
 
         <div style="margin-top:14px">
-          <div style="font-size:13px;font-weight:700;color:var(--text-bright);margin-bottom:4px">SELECT STORAGE LOCATION</div>
+          <div style="font-size:13px;font-weight:700;color:var(--text-bright);margin-bottom:4px">SELECT INSTALLATION DRIVE & DIRECTORY</div>
           <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px">
-            Ollama manages model storage centrally via <code style="color:var(--cyan)">OLLAMA_MODELS</code>. Choose the drive where your models will be stored.
+            Click on a drive below to choose where the model will be installed. Ollama manages model storage via <code style="color:var(--cyan)">OLLAMA_MODELS</code>.
           </div>
           <div class="drive-picker-grid" id="setup-drives-grid">
             <!-- Drive Cards -->
+          </div>
+
+          <!-- Configured Storage Path Box -->
+          <div class="storage-path-config-card" style="margin-top:12px;background:rgba(0,240,255,0.03);border:1px solid rgba(0,240,255,0.2);padding:12px 14px;border-radius:4px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+              <div style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan);display:flex;align-items:center;gap:6px">
+                <span>📁</span> OLLAMA STORAGE DIRECTORY ON CHOSEN DRIVE:
+              </div>
+              <span id="storage-dir-verified-badge" style="font-family:var(--font-mono);font-size:10px;color:var(--green)">
+                ✓ Active Location
+              </span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input type="text" id="setup-storage-dir-input" class="input" style="flex:1;font-family:var(--font-mono);font-size:12px;background:rgba(0,0,0,0.5);border:1px solid var(--border);color:var(--text-bright);padding:7px 10px;border-radius:3px" placeholder="e.g. E:\OllamaModels" />
+              <button class="btn btn-secondary" id="btn-apply-storage-dir" onclick="applyCustomStorageDir()" style="font-size:11px;padding:7px 14px;white-space:nowrap;display:flex;align-items:center;gap:6px">
+                <span>💾</span> SET THIS LOCATION
+              </button>
+            </div>
+            <div style="font-size:10.5px;color:var(--text-muted);margin-top:6px" id="storage-dir-hint">
+              Changing the drive updates your Windows <code style="color:var(--cyan)">OLLAMA_MODELS</code> environment variable and aligns Ollama storage.
+            </div>
           </div>
         </div>
 

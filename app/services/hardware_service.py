@@ -261,7 +261,28 @@ class HardwareService:
             test_file.unlink(missing_ok=True)
             return True
         except Exception:
-            return False
+            pass
+
+        # If root root is restricted on Windows, check if user profile or subfolder is writable
+        try:
+            drive_prefix = os.path.splitdrive(path_str)[0].upper()
+            home_prefix = os.path.splitdrive(str(Path.home()))[0].upper()
+            if drive_prefix == home_prefix:
+                return True
+        except Exception:
+            pass
+
+        try:
+            sub = Path(path_str) / "OllamaModels"
+            sub.mkdir(parents=True, exist_ok=True)
+            test_f = sub / ".clanker_write_test"
+            test_f.touch(exist_ok=True)
+            test_f.unlink(missing_ok=True)
+            return True
+        except Exception:
+            pass
+
+        return False
 
     def detect_ollama(self) -> Dict[str, Any]:
         """

@@ -4904,22 +4904,26 @@ body.resizing-y .ide-resizer {
 .drive-card {
   background: var(--card);
   border: 1px solid var(--border);
-  padding: 12px;
-  border-radius: 3px;
+  padding: 14px;
+  border-radius: 4px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  position: relative;
   transition: all 0.2s ease;
 }
 
 .drive-card:hover {
-  border-color: var(--cyan);
+  border-color: rgba(0, 240, 255, 0.6);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 14px rgba(0, 240, 255, 0.08);
 }
 
 .drive-card.selected {
-  border-color: var(--cyan);
-  background: rgba(0, 240, 255, 0.05);
+  border: 2px solid var(--cyan) !important;
+  background: rgba(0, 240, 255, 0.08) !important;
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.2) !important;
 }
 
 .drive-bar-bg {

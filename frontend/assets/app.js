@@ -5749,6 +5749,47 @@ function selectWizardModel(modelTag) {
   }
 }
 
+function selectCustomWizardModel() {
+  const input = document.getElementById("setup-custom-model-input");
+  const tag = input ? input.value.trim() : "";
+  if (!tag) {
+    toast("Please enter an Ollama model tag, e.g. llama3.2:1b or mistral:7b", "warning");
+    return;
+  }
+
+  const customModel = {
+    id: `custom-${tag.replace(/[^a-zA-Z0-9]/g, "-")}`,
+    name: `Custom (${tag})`,
+    tag: tag,
+    parameters: "Selected",
+    quantization: "Q4_K_M",
+    download_size_gb: 2.0,
+    estimated_vram_gb: 3.0,
+    strengths: `User-specified model tag: ${tag}`,
+    rating: "RECOMMENDED",
+    rating_reason: "Directly specified model from Ollama library.",
+    is_installed: false,
+  };
+
+  setupWizardState.selectedModel = customModel;
+
+  // Clear card selections
+  document.querySelectorAll(".model-card").forEach((card) => {
+    card.classList.remove("selected");
+    const btn = card.querySelector("button");
+    if (btn) {
+      btn.className = "btn btn-secondary";
+      btn.textContent = "SELECT THIS MODEL";
+    }
+  });
+
+  const btnNext = document.getElementById("btn-wizard-next");
+  if (btnNext) btnNext.disabled = false;
+
+  toast(`Selected model "${tag}". Proceeding to choose drive...`, "info");
+  switchWizardStep(2);
+}
+
 async function loadDrivesForStep2() {
   const model = setupWizardState.selectedModel;
   if (!model) return;
@@ -5769,6 +5810,8 @@ async function loadDrivesForStep2() {
   try {
     const data = await API.get("/api/setup/drives");
     const drives = data.drives || [];
+    setupWizardState.ollamaModelsDir = data.ollama_models_dir || "";
+    setupWizardState.drives = drives;
 
     if (grid) grid.innerHTML = "";
 
@@ -5777,30 +5820,57 @@ async function loadDrivesForStep2() {
 
     drives.forEach((d) => {
       const isSelected = setupWizardState.selectedDrive === d.mountpoint;
+      const cardId = `drive-card-${d.mountpoint.replace(/[^a-zA-Z0-9]/g, '_')}`;
       const card = document.createElement("div");
       card.className = `drive-card ${isSelected ? 'selected' : ''}`;
+      card.id = cardId;
       card.onclick = () => selectWizardDrive(d.mountpoint);
 
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center">
-          <div style="font-weight:700;font-size:14px;color:var(--text-bright)">
-            💾 Drive ${d.mountpoint}
+          <div style="font-weight:700;font-size:14px;color:var(--text-bright);display:flex;align-items:center;gap:6px">
+            <span>💾</span> Drive ${d.mountpoint}
           </div>
-          ${d.is_current_ollama_storage ? '<span style="font-family:var(--font-mono);font-size:9.5px;color:var(--cyan);background:rgba(0,240,255,0.15);padding:2px 6px;border-radius:2px">ACTIVE OLLAMA DIR</span>' : ''}
+          <div class="drive-card-header-right" style="display:flex;gap:6px;align-items:center">
+            ${d.is_current_ollama_storage ? '<span style="font-family:var(--font-mono);font-size:9.5px;color:var(--cyan);background:rgba(0,240,255,0.15);padding:2px 6px;border-radius:2px;font-weight:700">ACTIVE OLLAMA DIR</span>' : ''}
+            ${isSelected ? '<span class="drive-selected-badge" style="font-family:var(--font-mono);font-size:9.5px;color:var(--green);background:rgba(0,255,136,0.15);padding:2px 6px;border-radius:2px;font-weight:700">✓ SELECTED FOR INSTALL</span>' : ''}
+          </div>
         </div>
         <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)">
-          ${d.free_gb} GB Free / ${d.total_gb} GB Total
+          <strong style="color:var(--text-bright)">${d.free_gb} GB Free</strong> / ${d.total_gb} GB Total
         </div>
         <div class="drive-bar-bg">
           <div class="drive-bar-fill" style="width:${d.percent_used}%"></div>
         </div>
         <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10px;margin-top:2px">
           <span style="color:${d.is_writable ? 'var(--green)' : 'var(--red)'}">${d.is_writable ? '✓ Writable' : '✕ Read-only'}</span>
-          <span style="color:${d.free_gb >= model.download_size_gb ? 'var(--green)' : 'var(--red)'}">${d.free_gb >= model.download_size_gb ? '✓ Sufficient Space' : '✕ Insufficient Space'}</span>
+          <span style="color:${d.free_gb >= model.download_size_gb ? 'var(--green)' : 'var(--red)'}">${d.free_gb >= model.download_size_gb ? `✓ Sufficient Space (${d.free_gb} GB > ${model.download_size_gb} GB)` : '✕ Insufficient Space'}</span>
         </div>
       `;
       grid.appendChild(card);
     });
+
+    // Populate Target Directory Input
+    const dirInput = document.getElementById("setup-storage-dir-input");
+    const verifiedBadge = document.getElementById("storage-dir-verified-badge");
+    if (dirInput && setupWizardState.selectedDrive) {
+      const activeDir = setupWizardState.ollamaModelsDir;
+      const mountClean = setupWizardState.selectedDrive.toUpperCase().replace(/\\+$/, "");
+      if (activeDir && activeDir.toUpperCase().startsWith(mountClean)) {
+        dirInput.value = activeDir;
+        if (verifiedBadge) {
+          verifiedBadge.textContent = "✓ Active Ollama Location";
+          verifiedBadge.style.color = "var(--green)";
+        }
+      } else {
+        const slash = setupWizardState.selectedDrive.endsWith("\\") ? "" : "\\";
+        dirInput.value = `${setupWizardState.selectedDrive}${slash}OllamaModels`;
+        if (verifiedBadge) {
+          verifiedBadge.textContent = "⚠ Requires Set Location";
+          verifiedBadge.style.color = "var(--yellow)";
+        }
+      }
+    }
 
     // Check if model already installed
     updateStep2InstallButtonState();
@@ -5813,8 +5883,87 @@ async function loadDrivesForStep2() {
 
 function selectWizardDrive(mountpoint) {
   setupWizardState.selectedDrive = mountpoint;
-  document.querySelectorAll(".drive-card").forEach(el => el.classList.remove("selected"));
+  
+  // Clear selection from all cards
+  document.querySelectorAll(".drive-card").forEach(el => {
+    el.classList.remove("selected");
+    const oldBadge = el.querySelector(".drive-selected-badge");
+    if (oldBadge) oldBadge.remove();
+  });
+
+  // Highlight selected card
+  const cardId = `drive-card-${mountpoint.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const card = document.getElementById(cardId);
+  if (card) {
+    card.classList.add("selected");
+    const rightHeader = card.querySelector(".drive-card-header-right");
+    if (rightHeader) {
+      const badge = document.createElement("span");
+      badge.className = "drive-selected-badge";
+      badge.style = "font-family:var(--font-mono);font-size:9.5px;color:var(--green);background:rgba(0,255,136,0.15);padding:2px 6px;border-radius:2px;font-weight:700";
+      badge.textContent = "✓ SELECTED FOR INSTALL";
+      rightHeader.appendChild(badge);
+    }
+  }
+
+  // Update target directory input box
+  const dirInput = document.getElementById("setup-storage-dir-input");
+  const verifiedBadge = document.getElementById("storage-dir-verified-badge");
+  const activeDir = setupWizardState.ollamaModelsDir || "";
+
+  if (dirInput) {
+    const mountClean = mountpoint.toUpperCase().replace(/\\+$/, "");
+    const activeClean = activeDir.toUpperCase();
+    if (activeClean && activeClean.startsWith(mountClean)) {
+      dirInput.value = activeDir;
+      if (verifiedBadge) {
+        verifiedBadge.textContent = "✓ Active Ollama Location";
+        verifiedBadge.style.color = "var(--green)";
+      }
+    } else {
+      const slash = mountpoint.endsWith("\\") ? "" : "\\";
+      dirInput.value = `${mountpoint}${slash}OllamaModels`;
+      if (verifiedBadge) {
+        verifiedBadge.textContent = "⚠ Requires Set Location";
+        verifiedBadge.style.color = "var(--yellow)";
+      }
+    }
+  }
+
   updateStep2InstallButtonState();
+}
+
+async function applyCustomStorageDir() {
+  const dirInput = document.getElementById("setup-storage-dir-input");
+  if (!dirInput || !dirInput.value.trim()) {
+    toast("Please enter a valid directory path", "warning");
+    return;
+  }
+  const path = dirInput.value.trim();
+  const btn = document.getElementById("btn-apply-storage-dir");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "SAVING...";
+  }
+
+  try {
+    const res = await API.post("/api/setup/set-storage-dir", { storage_path: path });
+    toast(`Ollama storage location set to ${res.storage_path}!`, "success");
+    setupWizardState.ollamaModelsDir = res.storage_path;
+    const verifiedBadge = document.getElementById("storage-dir-verified-badge");
+    if (verifiedBadge) {
+      verifiedBadge.textContent = "✓ Active Ollama Location";
+      verifiedBadge.style.color = "var(--green)";
+    }
+    await loadDrivesForStep2();
+  } catch (err) {
+    toast(`Failed to set storage directory: ${err.message}`, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = "<span>💾</span> SET THIS LOCATION";
+    }
+  }
 }
 
 function updateStep2InstallButtonState() {
@@ -5824,6 +5973,9 @@ function updateStep2InstallButtonState() {
   const isInstalled = model.is_installed;
   const noticeEl = document.getElementById("setup-install-notice");
   const btnDownload = document.getElementById("btn-start-model-download");
+  const selectedDrive = setupWizardState.selectedDrive || "E:\\";
+  const targetDirInput = document.getElementById("setup-storage-dir-input");
+  const targetDir = targetDirInput?.value || `${selectedDrive}\\OllamaModels`;
 
   if (isInstalled) {
     if (noticeEl) {
@@ -5836,10 +5988,10 @@ function updateStep2InstallButtonState() {
     }
   } else {
     if (noticeEl) {
-      noticeEl.innerHTML = `Ready to download <strong>${model.name}</strong> (~${model.download_size_gb} GB) to drive <strong>${setupWizardState.selectedDrive || 'default'}</strong>.`;
+      noticeEl.innerHTML = `Ready to download <strong>${model.name}</strong> (~${model.download_size_gb} GB) to drive <strong>${selectedDrive}</strong> (<code>${targetDir}</code>).`;
     }
     if (btnDownload) {
-      btnDownload.textContent = "⬇ START DOWNLOAD";
+      btnDownload.textContent = `⬇ START DOWNLOAD TO DRIVE ${selectedDrive}`;
       btnDownload.className = "btn btn-primary";
       btnDownload.onclick = () => startModelDownload();
     }
