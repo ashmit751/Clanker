@@ -11,6 +11,11 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
+# Ensure repo root is on sys.path
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 BASE_URL = "http://127.0.0.1:7842"
 
 def post_json(endpoint: str, data: dict):
