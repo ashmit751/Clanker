@@ -287,5 +287,288 @@ class ModelSetupService:
         hw = hardware_service.detect_gpus()
         return hw.get("has_nvidia", False)
 
+    def get_recommended_storage_path(self) -> str:
+        """Find the writable drive with the most free space and return recommended path."""
+        drives = hardware_service.detect_drives()
+        if not drives:
+            return str(Path.home() / ".ollama" / "models")
+        # Drives are sorted descending by free_gb
+        best_drive = drives[0]
+        mount = best_drive.get("mountpoint", "C:\\")
+        slash = "" if mount.endswith("\\") else "\\"
+        return f"{mount}{slash}OllamaModels"
+
+    def validate_storage_path(self, path_str: str, required_gb: float = 0.0) -> Dict[str, Any]:
+        """
+        Validate path: checks drive accessibility, existence, write permissions,
+        disk space vs required_gb, and compares with active Ollama directory.
+        Handles paths with spaces and Unicode.
+        """
+        clean_path = (path_str or "").strip()
+        if not clean_path:
+            return {
+                "valid": False,
+                "path": "",
+                "warning": "Path cannot be empty.",
+                "message": "Please specify a directory path.",
+            }
+
+        try:
+            drive_prefix = os.path.splitdrive(clean_path)[0].upper()
+            if drive_prefix and not drive_prefix.endswith("\\"):
+                drive_mount = drive_prefix + "\\"
+            else:
+                drive_mount = drive_prefix or "C:\\"
+
+            if drive_prefix and not os.path.exists(drive_mount):
+                return {
+                    "valid": False,
+                    "path": clean_path,
+                    "drive": drive_mount,
+                    "drive_exists": False,
+                    "warning": f"Drive '{drive_mount}' is disconnected or unavailable.",
+                    "message": f"Drive {drive_mount} does not exist on this machine.",
+                }
+
+            target = Path(clean_path).resolve()
+            drive_mount = os.path.splitdrive(str(target))[0] + "\\"
+        except Exception as e:
+            return {
+                "valid": False,
+                "path": clean_path,
+                "warning": f"Invalid path syntax: {e}",
+                "message": str(e),
+            }
+
+        import psutil
+        total_gb = 0.0
+        free_gb = 0.0
+        used_gb = 0.0
+        percent_used = 0.0
+        try:
+            usage = psutil.disk_usage(drive_mount if os.path.exists(drive_mount) else str(target.parent))
+            total_gb = round(usage.total / (1024 ** 3), 1)
+            free_gb = round(usage.free / (1024 ** 3), 1)
+            used_gb = round(usage.used / (1024 ** 3), 1)
+            percent_used = usage.percent
+        except Exception as e:
+            logger.warning(f"Could not read disk usage for {clean_path}: {e}")
+
+        exists = target.exists()
+        is_writable = False
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            test_file = target / ".clanker_probe"
+            test_file.touch(exist_ok=True)
+            test_file.unlink(missing_ok=True)
+            is_writable = True
+        except PermissionError:
+            return {
+                "valid": False,
+                "path": str(target),
+                "drive": drive_mount,
+                "drive_exists": True,
+                "exists": exists,
+                "is_writable": False,
+                "free_gb": free_gb,
+                "total_gb": total_gb,
+                "warning": f"Directory '{target}' is read-only or requires administrator privileges.",
+                "message": "Permission denied: unable to write to this folder.",
+            }
+        except Exception as e:
+            return {
+                "valid": False,
+                "path": str(target),
+                "drive": drive_mount,
+                "drive_exists": True,
+                "exists": exists,
+                "is_writable": False,
+                "free_gb": free_gb,
+                "total_gb": total_gb,
+                "warning": f"Could not create or access directory: {e}",
+                "message": str(e),
+            }
+
+        buffer_gb = 1.0
+        sufficient_space = free_gb >= (required_gb + buffer_gb)
+        warning = None
+        if required_gb > 0 and not sufficient_space:
+            warning = f"Insufficient disk space! Model requires {required_gb:.1f} GB (+{buffer_gb:.1f} GB safety margin), but only {free_gb:.1f} GB is available on {drive_mount}."
+
+        current_ollama = os.environ.get("OLLAMA_MODELS") or str(hardware_service.get_ollama_models_dir())
+        is_current_ollama = False
+        try:
+            if current_ollama:
+                is_current_ollama = Path(current_ollama).resolve() == target
+        except Exception:
+            pass
+
+        requires_restart = not is_current_ollama
+
+        return {
+            "valid": True,
+            "path": str(target),
+            "drive": drive_mount,
+            "drive_exists": True,
+            "exists": target.exists(),
+            "is_writable": is_writable,
+            "total_gb": total_gb,
+            "free_gb": free_gb,
+            "used_gb": used_gb,
+            "percent_used": percent_used,
+            "required_gb": required_gb,
+            "sufficient_space": sufficient_space,
+            "is_current_ollama": is_current_ollama,
+            "requires_restart": requires_restart,
+            "warning": warning,
+            "message": f"Ready to store models in '{target}' on Drive {drive_mount} ({free_gb} GB free).",
+        }
+
+    def browse_folder_native(self) -> Dict[str, Any]:
+        """Open native Windows FolderBrowserDialog."""
+        import platform
+        import subprocess
+
+        if platform.system().lower() != "windows":
+            return {"cancelled": True, "message": "Native folder dialog is only supported on Windows."}
+
+        try:
+            cmd = [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                "$dialog.Description = 'Select Ollama Model Storage Folder'; "
+                "$dialog.ShowNewFolderButton = $true; "
+                "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dialog.SelectedPath }"
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            selected = res.stdout.strip()
+            if selected and Path(selected).exists():
+                return {"path": selected, "cancelled": False}
+            return {"cancelled": True}
+        except Exception as e:
+            logger.warning(f"Native folder browse error: {e}")
+            return {"cancelled": True, "error": str(e)}
+
+    def restart_ollama(self, target_models_dir: Optional[str] = None) -> bool:
+        """Gracefully terminate running Ollama and relaunch detached with updated environment."""
+        import subprocess
+        import urllib.request
+        import platform
+
+        if platform.system().lower() == "windows":
+            subprocess.run(["taskkill", "/F", "/IM", "ollama.exe"], capture_output=True, text=True)
+            time.sleep(1.5)
+
+            if target_models_dir:
+                os.environ["OLLAMA_MODELS"] = str(target_models_dir)
+                escaped = str(target_models_dir).replace("'", "''")
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", f"[Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '{escaped}', 'User')"],
+                    capture_output=True, text=True, timeout=5
+                )
+
+            # Launch detached independent Windows process
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden"],
+                capture_output=True, text=True, timeout=5
+            )
+        else:
+            subprocess.run(["pkill", "-f", "ollama serve"], capture_output=True, text=True)
+            time.sleep(1.5)
+            env = os.environ.copy()
+            if target_models_dir:
+                env["OLLAMA_MODELS"] = str(target_models_dir)
+                os.environ["OLLAMA_MODELS"] = str(target_models_dir)
+            try:
+                subprocess.Popen(["ollama", "serve"], env=env)
+            except Exception as e:
+                logger.error(f"Failed to spawn ollama serve: {e}")
+                return False
+
+        t0 = time.time()
+        while time.time() - t0 < 12:
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=1.5) as resp:
+                    if resp.status == 200:
+                        return True
+            except Exception:
+                time.sleep(0.5)
+        return False
+
+    def configure_and_restart_ollama(self, target_path: str, restart_service: bool = True) -> Dict[str, Any]:
+        """
+        Configure Windows user environment variable OLLAMA_MODELS, persist in .env,
+        restart Ollama service to apply changes, verify connectivity, and preserve existing model data.
+        """
+        val = self.validate_storage_path(target_path)
+        if not val.get("valid"):
+            raise ValueError(val.get("warning") or val.get("message") or "Invalid storage path.")
+
+        clean_path = val["path"]
+        old_dir = os.environ.get("OLLAMA_MODELS")
+
+        import platform
+        import subprocess
+        if platform.system().lower() == "windows":
+            try:
+                escaped = str(clean_path).replace("'", "''")
+                cmd = ["powershell", "-NoProfile", "-Command", f"[Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '{escaped}', 'User')"]
+                subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+            except Exception as e:
+                logger.warning(f"Could not persist OLLAMA_MODELS user env var: {e}")
+
+        os.environ["OLLAMA_MODELS"] = clean_path
+        self._persist_storage_dir_to_env(clean_path)
+
+        restarted = False
+        online = False
+        if restart_service:
+            restarted = self.restart_ollama(clean_path)
+            online = restarted
+        else:
+            try:
+                import urllib.request
+                with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=2) as resp:
+                    online = (resp.status == 200)
+            except Exception:
+                online = False
+
+        old_models_preserved = []
+        if old_dir and Path(old_dir).exists() and Path(old_dir).resolve() != Path(clean_path).resolve():
+            manifest_dir = Path(old_dir) / "manifests"
+            if manifest_dir.exists():
+                for f in manifest_dir.glob("**/*"):
+                    if f.is_file():
+                        old_models_preserved.append(f.name)
+
+        return {
+            "success": True,
+            "storage_path": clean_path,
+            "restarted": restarted,
+            "ollama_online": online,
+            "old_storage_path": old_dir,
+            "existing_models_preserved_count": len(old_models_preserved),
+            "message": f"Storage directory configured to '{clean_path}'. Ollama service {'restarted & verified' if restarted else 'running'}. Existing models in '{old_dir}' preserved.",
+        }
+
+    def _persist_storage_dir_to_env(self, storage_path: str):
+        """Persist storage directory setting into .env file."""
+        env_path = Path(".env")
+        try:
+            if env_path.exists():
+                content = env_path.read_text(encoding="utf-8")
+                if re.search(r"^OLLAMA_MODELS_DIR=.*$", content, re.MULTILINE):
+                    new_content = re.sub(r"^OLLAMA_MODELS_DIR=.*$", f"OLLAMA_MODELS_DIR={storage_path}", content, flags=re.MULTILINE)
+                else:
+                    new_content = content + f"\nOLLAMA_MODELS_DIR={storage_path}\n"
+                env_path.write_text(new_content, encoding="utf-8")
+                logger.info(f"Persisted OLLAMA_MODELS_DIR={storage_path} to .env")
+        except Exception as e:
+            logger.warning(f"Could not persist OLLAMA_MODELS_DIR to .env: {e}")
+
 
 model_setup_service = ModelSetupService()

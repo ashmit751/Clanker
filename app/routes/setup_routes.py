@@ -30,8 +30,14 @@ class ConnectModelRequest(BaseModel):
     model: str
 
 
+class ValidatePathRequest(BaseModel):
+    storage_path: str
+    required_gb: Optional[float] = 0.0
+
+
 class SetStorageDirRequest(BaseModel):
     storage_path: str
+    restart_service: Optional[bool] = True
 
 
 @router.get("/scan-hardware")
@@ -79,49 +85,57 @@ def get_drives():
         raise HTTPException(status_code=500, detail=f"Failed to list drives: {e}")
 
 
+@router.post("/validate-path")
+def validate_storage_path(req: ValidatePathRequest):
+    """
+    Step 2: Validate chosen storage path, disk space, writability, and readiness.
+    """
+    try:
+        return model_setup_service.validate_storage_path(req.storage_path, req.required_gb or 0.0)
+    except Exception as e:
+        logger.error(f"Path validation error: {e}")
+        return {"valid": False, "warning": str(e), "message": str(e)}
+
+
+@router.post("/browse-folder")
+def browse_folder():
+    """
+    Step 2: Open native Windows folder selection dialog.
+    """
+    try:
+        return model_setup_service.browse_folder_native()
+    except Exception as e:
+        logger.error(f"Browse folder error: {e}")
+        return {"cancelled": True, "error": str(e)}
+
+
+@router.get("/recommended-storage")
+def get_recommended_storage():
+    """
+    Step 2: Return recommended default storage path based on drive analysis.
+    """
+    rec = model_setup_service.get_recommended_storage_path()
+    return {"recommended_path": rec}
+
+
 @router.post("/set-storage-dir")
 def set_storage_dir(req: SetStorageDirRequest):
     """
     Step 2: Configure and persist OLLAMA_MODELS storage directory.
-    Validates drive and folder path, creates folder if needed, tests write permission,
-    and updates Windows user environment variable OLLAMA_MODELS as well as current process env.
+    Validates drive and folder path, updates Windows user environment variable OLLAMA_MODELS,
+    restarts Ollama service to apply the configuration, verifies connectivity,
+    and preserves existing models in previous directories.
     """
-    import os
-    import subprocess
-    import platform
-    from pathlib import Path
-
-    raw_path = req.storage_path.strip()
-    if not raw_path:
-        raise HTTPException(status_code=400, detail="Storage path cannot be empty.")
-
-    target = Path(raw_path).resolve()
     try:
-        target.mkdir(parents=True, exist_ok=True)
-        # Test write permission with probe file
-        test_file = target / ".clanker_probe"
-        test_file.touch(exist_ok=True)
-        test_file.unlink(missing_ok=True)
+        return model_setup_service.configure_and_restart_ollama(
+            target_path=req.storage_path,
+            restart_service=req.restart_service if req.restart_service is not None else True,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Cannot write to path '{target}': {e}")
-
-    # Set process environment
-    os.environ["OLLAMA_MODELS"] = str(target)
-
-    # Persist to Windows User environment
-    if platform.system().lower() == "windows":
-        try:
-            escaped_path = str(target).replace("'", "''")
-            cmd = ["powershell", "-NoProfile", "-Command", f"[Environment]::SetEnvironmentVariable('OLLAMA_MODELS', '{escaped_path}', 'User')"]
-            subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-        except Exception as e:
-            logger.warning(f"Could not persist OLLAMA_MODELS to Windows user env: {e}")
-
-    return {
-        "success": True,
-        "storage_path": str(target),
-        "message": f"Ollama storage directory configured to {target}",
-    }
+        logger.error(f"Storage dir configuration error: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to configure storage directory: {e}")
 
 
 @router.post("/pull-stream")

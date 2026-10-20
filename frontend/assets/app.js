@@ -5933,36 +5933,137 @@ function selectWizardDrive(mountpoint) {
   updateStep2InstallButtonState();
 }
 
-async function applyCustomStorageDir() {
-  const dirInput = document.getElementById("setup-storage-dir-input");
-  if (!dirInput || !dirInput.value.trim()) {
-    toast("Please enter a valid directory path", "warning");
-    return;
-  }
-  const path = dirInput.value.trim();
-  const btn = document.getElementById("btn-apply-storage-dir");
+async function browseStorageFolder() {
+  const btn = document.getElementById("btn-browse-storage-dir");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "SAVING...";
+    btn.innerHTML = "<span>⏳</span> Opening...";
   }
 
   try {
-    const res = await API.post("/api/setup/set-storage-dir", { storage_path: path });
-    toast(`Ollama storage location set to ${res.storage_path}!`, "success");
-    setupWizardState.ollamaModelsDir = res.storage_path;
-    const verifiedBadge = document.getElementById("storage-dir-verified-badge");
-    if (verifiedBadge) {
-      verifiedBadge.textContent = "✓ Active Ollama Location";
-      verifiedBadge.style.color = "var(--green)";
+    const res = await API.post("/api/setup/browse-folder");
+    if (!res.cancelled && res.path) {
+      const dirInput = document.getElementById("setup-storage-dir-input");
+      if (dirInput) {
+        dirInput.value = res.path;
+        await validateAndUpdateStorageUI(res.path);
+      }
+      toast(`Selected folder: ${res.path}`, "info");
     }
-    await loadDrivesForStep2();
   } catch (err) {
-    toast(`Failed to set storage directory: ${err.message}`, "error");
+    console.warn("Browse error:", err);
+    toast("Folder browse was cancelled or not supported", "info");
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.innerHTML = "<span>💾</span> SET THIS LOCATION";
+      btn.innerHTML = "<span>📁</span> Browse...";
     }
+  }
+}
+
+async function useRecommendedStorageLocation() {
+  try {
+    const res = await API.get("/api/setup/recommended-storage");
+    const recPath = res.recommended_path || "E:\\OllamaModels";
+    const dirInput = document.getElementById("setup-storage-dir-input");
+    if (dirInput) {
+      dirInput.value = recPath;
+      await validateAndUpdateStorageUI(recPath);
+    }
+    toast(`Restored recommended location: ${recPath}`, "success");
+  } catch (err) {
+    toast(`Could not fetch recommended location: ${err.message}`, "error");
+  }
+}
+
+let _validateStorageTimeout = null;
+function debounceValidateStoragePath() {
+  clearTimeout(_validateStorageTimeout);
+  _validateStorageTimeout = setTimeout(() => {
+    const dirInput = document.getElementById("setup-storage-dir-input");
+    if (dirInput) validateAndUpdateStorageUI(dirInput.value.trim());
+  }, 350);
+}
+
+async function validateAndUpdateStorageUI(pathStr) {
+  const model = setupWizardState.selectedModel;
+  const reqGb = model ? (model.download_size_gb || 0.0) : 0.0;
+
+  const availSpaceText = document.getElementById("storage-available-space-text");
+  const reqSpaceText = document.getElementById("storage-required-space-text");
+  const statusBadge = document.getElementById("storage-validation-status-badge");
+  const warningBox = document.getElementById("storage-path-warning-box");
+  const verifiedBadge = document.getElementById("storage-dir-verified-badge");
+  const btnDownload = document.getElementById("btn-start-model-download");
+  const noticeEl = document.getElementById("setup-install-notice");
+
+  if (reqSpaceText) reqSpaceText.textContent = `${reqGb} GB`;
+
+  try {
+    const val = await API.post("/api/setup/validate-path", {
+      storage_path: pathStr,
+      required_gb: reqGb
+    });
+
+    setupWizardState.pathValidation = val;
+
+    if (availSpaceText) {
+      availSpaceText.textContent = `${val.free_gb || 0} GB Free on ${val.drive || 'Drive'}`;
+    }
+
+    if (val.valid) {
+      if (val.sufficient_space) {
+        if (statusBadge) {
+          statusBadge.textContent = `✓ Sufficient space available (${val.free_gb} GB > ${reqGb} GB)`;
+          statusBadge.style.color = "var(--green)";
+        }
+        if (warningBox) warningBox.style.display = "none";
+      } else {
+        if (statusBadge) {
+          statusBadge.textContent = "⚠ Insufficient disk space";
+          statusBadge.style.color = "var(--red)";
+        }
+        if (warningBox) {
+          warningBox.style.display = "block";
+          warningBox.textContent = val.warning || `Low disk space! Model requires ${reqGb} GB but only ${val.free_gb} GB is free.`;
+        }
+      }
+
+      if (verifiedBadge) {
+        if (val.is_current_ollama) {
+          verifiedBadge.textContent = "✓ Active Ollama Location";
+          verifiedBadge.style.color = "var(--green)";
+        } else {
+          verifiedBadge.textContent = "⚠ Requires Service Restart";
+          verifiedBadge.style.color = "var(--yellow)";
+        }
+      }
+
+      if (noticeEl && model) {
+        noticeEl.innerHTML = `Ready to install <strong>${model.name}</strong> (~${model.download_size_gb} GB) to <code>${val.path}</code> (${val.free_gb} GB free on Drive ${val.drive}). ${val.requires_restart ? '<span style="color:var(--yellow)">Ollama will restart with this destination.</span>' : ''}`;
+      }
+
+      if (btnDownload) {
+        btnDownload.disabled = false;
+        btnDownload.textContent = model.is_installed ? "⚡ CONNECT & VERIFY ▶" : `⬇ INSTALL MODEL TO ${val.drive || ''}`;
+      }
+
+    } else {
+      if (statusBadge) {
+        statusBadge.textContent = "✕ Inaccessible or invalid path";
+        statusBadge.style.color = "var(--red)";
+      }
+      if (warningBox) {
+        warningBox.style.display = "block";
+        warningBox.textContent = val.warning || val.message || "Invalid path.";
+      }
+      if (btnDownload && !model.is_installed) {
+        btnDownload.disabled = true;
+      }
+    }
+
+  } catch (err) {
+    console.warn("Validation error:", err);
   }
 }
 
@@ -5976,6 +6077,10 @@ function updateStep2InstallButtonState() {
   const selectedDrive = setupWizardState.selectedDrive || "E:\\";
   const targetDirInput = document.getElementById("setup-storage-dir-input");
   const targetDir = targetDirInput?.value || `${selectedDrive}\\OllamaModels`;
+
+  if (targetDirInput && targetDirInput.value) {
+    validateAndUpdateStorageUI(targetDirInput.value);
+  }
 
   if (isInstalled) {
     if (noticeEl) {
@@ -5991,7 +6096,7 @@ function updateStep2InstallButtonState() {
       noticeEl.innerHTML = `Ready to download <strong>${model.name}</strong> (~${model.download_size_gb} GB) to drive <strong>${selectedDrive}</strong> (<code>${targetDir}</code>).`;
     }
     if (btnDownload) {
-      btnDownload.textContent = `⬇ START DOWNLOAD TO DRIVE ${selectedDrive}`;
+      btnDownload.textContent = `⬇ INSTALL MODEL TO ${selectedDrive}`;
       btnDownload.className = "btn btn-primary";
       btnDownload.onclick = () => startModelDownload();
     }
@@ -6015,6 +6120,26 @@ async function startModelDownload() {
   const progressBar = document.getElementById("dl-progress-bar");
   const bytesText = document.getElementById("dl-bytes-text");
   const speedText = document.getElementById("dl-speed-text");
+
+  const dirInput = document.getElementById("setup-storage-dir-input");
+  const targetPath = dirInput ? dirInput.value.trim() : "";
+
+  // Check if storage directory needs configuration / restart
+  if (targetPath) {
+    const val = setupWizardState.pathValidation;
+    if (val && val.requires_restart) {
+      if (statusText) statusText.textContent = `Configuring OLLAMA_MODELS to ${targetPath} and restarting daemon...`;
+      try {
+        const configRes = await API.post("/api/setup/set-storage-dir", {
+          storage_path: targetPath,
+          restart_service: true
+        });
+        toast(configRes.message, "info");
+      } catch (err) {
+        console.warn("Storage configuration warning:", err);
+      }
+    }
+  }
 
   if (statusText) statusText.textContent = `Connecting to Ollama to pull ${model.tag}...`;
   if (percentText) percentText.textContent = "0.0%";

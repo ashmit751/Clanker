@@ -1218,32 +1218,57 @@
         </div>
 
         <div style="margin-top:14px">
-          <div style="font-size:13px;font-weight:700;color:var(--text-bright);margin-bottom:4px">SELECT INSTALLATION DRIVE & DIRECTORY</div>
-          <div style="font-size:11px;color:var(--text-muted);margin-bottom:10px">
-            Click on a drive below to choose where the model will be installed. Ollama manages model storage via <code style="color:var(--cyan)">OLLAMA_MODELS</code>.
+          <div style="font-size:13.5px;font-weight:700;color:var(--text-bright);margin-bottom:4px">CHOOSE MODEL STORAGE LOCATION</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-bottom:12px">
+            Select the drive and folder where Ollama will store model weights (<code style="color:var(--cyan)">OLLAMA_MODELS</code>).
           </div>
           <div class="drive-picker-grid" id="setup-drives-grid">
             <!-- Drive Cards -->
           </div>
 
           <!-- Configured Storage Path Box -->
-          <div class="storage-path-config-card" style="margin-top:12px;background:rgba(0,240,255,0.03);border:1px solid rgba(0,240,255,0.2);padding:12px 14px;border-radius:4px">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-              <div style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan);display:flex;align-items:center;gap:6px">
-                <span>📁</span> OLLAMA STORAGE DIRECTORY ON CHOSEN DRIVE:
-              </div>
+          <div class="storage-location-box" style="margin-top:14px;background:rgba(13,18,29,0.85);border:1px solid rgba(0,240,255,0.25);padding:14px;border-radius:4px;display:flex;flex-direction:column;gap:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:1px">
+                MODEL STORAGE LOCATION
+              </span>
               <span id="storage-dir-verified-badge" style="font-family:var(--font-mono);font-size:10px;color:var(--green)">
                 ✓ Active Location
               </span>
             </div>
-            <div style="display:flex;gap:8px;align-items:center">
-              <input type="text" id="setup-storage-dir-input" class="input" style="flex:1;font-family:var(--font-mono);font-size:12px;background:rgba(0,0,0,0.5);border:1px solid var(--border);color:var(--text-bright);padding:7px 10px;border-radius:3px" placeholder="e.g. E:\OllamaModels" />
-              <button class="btn btn-secondary" id="btn-apply-storage-dir" onclick="applyCustomStorageDir()" style="font-size:11px;padding:7px 14px;white-space:nowrap;display:flex;align-items:center;gap:6px">
-                <span>💾</span> SET THIS LOCATION
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input type="text" id="setup-storage-dir-input" class="input" style="flex:1;min-width:240px;font-family:var(--font-mono);font-size:12px;background:rgba(0,0,0,0.5);border:1px solid var(--border);color:var(--text-bright);padding:8px 12px;border-radius:3px" placeholder="e.g. E:\OllamaModels" oninput="debounceValidateStoragePath()" />
+              <button class="btn btn-secondary" id="btn-browse-storage-dir" onclick="browseStorageFolder()" style="font-size:11px;padding:8px 14px;white-space:nowrap;display:flex;align-items:center;gap:6px">
+                <span>📁</span> Browse...
+              </button>
+              <button class="btn btn-ghost" id="btn-recommend-storage-dir" onclick="useRecommendedStorageLocation()" style="font-size:11px;padding:8px 12px;white-space:nowrap;display:flex;align-items:center;gap:6px" title="Restore recommended location with most free space">
+                <span>↺</span> Use Recommended Location
               </button>
             </div>
-            <div style="font-size:10.5px;color:var(--text-muted);margin-top:6px" id="storage-dir-hint">
-              Changing the drive updates your Windows <code style="color:var(--cyan)">OLLAMA_MODELS</code> environment variable and aligns Ollama storage.
+
+            <!-- Storage Telemetry Line -->
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-family:var(--font-mono);font-size:11px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.06)">
+              <div>
+                <span style="color:var(--text-muted)">AVAILABLE DISK SPACE: </span>
+                <strong id="storage-available-space-text" style="color:var(--text-bright)">-</strong>
+              </div>
+              <div>
+                <span style="color:var(--text-muted)">ESTIMATED DOWNLOAD: </span>
+                <strong id="storage-required-space-text" style="color:var(--cyan)">-</strong>
+              </div>
+              <div id="storage-validation-status-badge" style="color:var(--green);font-weight:700">
+                ✓ Sufficient space available
+              </div>
+            </div>
+
+            <!-- Warning box if insufficient space or error -->
+            <div id="storage-path-warning-box" style="display:none;padding:8px 10px;background:rgba(255,170,0,0.1);border:1px solid #ffaa00;border-radius:2px;font-family:var(--font-mono);font-size:10.5px;color:#ffaa00">
+              ⚠ Warning: Space or path issue detected.
+            </div>
+
+            <div style="font-size:10.5px;color:var(--text-muted);line-height:1.4">
+              <strong>Configuration:</strong> Setting a new location persists <code style="color:var(--cyan)">OLLAMA_MODELS</code> in Windows and restarts Ollama to apply it. Existing models in previous folders are preserved and safe.
             </div>
           </div>
         </div>
@@ -1282,13 +1307,18 @@
             </div>
           </div>
 
-          <div id="setup-install-ready-box" style="display:flex;justify-content:space-between;align-items:center;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.08);padding:14px;border-radius:3px">
-            <div id="setup-install-notice" style="font-size:12px;color:var(--text-primary)">
-              Click Start Download to pull this model through the official Ollama interface.
+          <div id="setup-install-ready-box" style="display:flex;flex-direction:column;gap:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.08);padding:14px;border-radius:3px">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+              <div>
+                <div style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);font-weight:700;letter-spacing:1px">INSTALLATION DESTINATION CONFIRMATION:</div>
+                <div id="setup-install-notice" style="font-size:12px;color:var(--text-bright);margin-top:2px">
+                  Click Install Model to begin download and verification.
+                </div>
+              </div>
+              <button class="btn btn-primary" id="btn-start-model-download" onclick="startModelDownload()" style="font-size:12px;padding:8px 18px;font-weight:700">
+                ⬇ INSTALL MODEL
+              </button>
             </div>
-            <button class="btn btn-primary" id="btn-start-model-download" onclick="startModelDownload()" style="font-size:12px;padding:8px 18px">
-              ⬇ START DOWNLOAD
-            </button>
           </div>
         </div>
       </div>
