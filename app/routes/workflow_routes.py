@@ -36,7 +36,7 @@ class WorkflowUpdateRequest(BaseModel):
     description: Optional[str] = None
     nodes: Optional[List[Dict[str, Any]]] = None
     edges: Optional[List[Dict[str, Any]]] = None
-    settings: Optional[Dict[str, Any]]] = None
+    settings: Optional[Dict[str, Any]] = None
 
 
 class WorkflowRunRequest(BaseModel):

@@ -55,6 +55,9 @@
         <button class="nav-item" id="nav-ide" onclick="showPage('ide')" title="CLANKER CODE">
           <span class="nav-icon">⌨</span> <span class="nav-text">CLANKER CODE</span>
         </button>
+        <button class="nav-item" id="nav-automation" onclick="showPage('automation')" title="Automation Workflows">
+          <span class="nav-icon">⚡</span> <span class="nav-text">Automation</span>
+        </button>
         <button class="nav-item" id="nav-tasks" onclick="showPage('tasks')" title="Task Registry">
           <span class="nav-icon">◫</span> <span class="nav-text">Task Registry</span>
         </button>
@@ -821,6 +824,258 @@
         </div>
       </div><!-- /settings -->
 
+      <!-- ─── AUTOMATION WORKSPACE (n8n-inspired) ─────────────────── -->
+      <div class="page" id="page-automation">
+        <div class="automation-workspace-container">
+
+          <!-- Automation Top Toolbar -->
+          <div class="automation-toolbar">
+            <div class="automation-toolbar-left">
+              <div class="automation-wf-select-wrap">
+                <span style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);font-weight:700">WORKFLOW:</span>
+                <select id="automation-workflow-select" class="form-select automation-select" onchange="onWorkflowSelected(this.value)">
+                  <option value="">LOADING WORKFLOWS...</option>
+                </select>
+              </div>
+              <button class="btn btn-secondary" onclick="openNewWorkflowModal()" title="Create New Workflow">
+                <span>+</span> New
+              </button>
+              <button class="btn btn-ghost" onclick="renameCurrentWorkflowPrompt()" title="Rename Workflow">
+                <span>✏</span> Rename
+              </button>
+              <button class="btn btn-ghost" onclick="deleteCurrentWorkflowPrompt()" title="Delete Workflow" style="color:var(--red)">
+                <span>🗑</span> Delete
+              </button>
+              <button class="btn btn-primary" id="btn-save-workflow" onclick="saveActiveWorkflow()" title="Save Workflow (Ctrl+S)">
+                <span>💾</span> Save
+              </button>
+              <span id="workflow-unsaved-badge" class="badge-unsaved" style="display:none">● UNSAVED</span>
+            </div>
+
+            <div class="automation-toolbar-center">
+              <div class="workflow-status-badge" id="workflow-run-status-pill">
+                <div class="pulse-dot-sm" id="workflow-status-dot"></div>
+                <span id="workflow-status-text">READY</span>
+              </div>
+            </div>
+
+            <div class="automation-toolbar-right">
+              <button class="btn btn-primary btn-run-workflow" id="btn-run-workflow" onclick="triggerWorkflowRun()">
+                <span>▶</span> RUN WORKFLOW
+              </button>
+              <button class="btn btn-danger" id="btn-stop-workflow" onclick="stopActiveWorkflowRun()" style="display:none">
+                <span>⏹</span> STOP
+              </button>
+
+              <div class="automation-btn-separator"></div>
+
+              <button class="icon-btn" onclick="zoomCanvas(0.1)" title="Zoom In"><span>🔍+</span></button>
+              <button class="icon-btn" onclick="zoomCanvas(-0.1)" title="Zoom Out"><span>🔍-</span></button>
+              <button class="icon-btn" onclick="resetCanvasView()" title="Reset Canvas View"><span>⟲</span></button>
+              <button class="icon-btn" onclick="autoArrangeWorkflowNodes()" title="Auto-Arrange Nodes"><span>📐</span></button>
+
+              <div class="automation-btn-separator"></div>
+
+              <button class="btn btn-ghost" onclick="exportWorkflowJson()" title="Export Workflow as JSON">
+                <span>⇪</span> Export
+              </button>
+              <button class="btn btn-ghost" onclick="triggerWorkflowJsonImport()" title="Import Workflow JSON">
+                <span>⇩</span> Import
+              </button>
+              <input type="file" id="automation-import-file-input" style="display:none" accept=".json" onchange="handleWorkflowFileImport(event)" />
+            </div>
+          </div>
+
+          <!-- Main 3-Column Studio -->
+          <div class="automation-studio">
+
+            <!-- Left: Node Palette -->
+            <div class="automation-palette" id="automation-palette">
+              <div class="palette-header">
+                <span class="palette-title">NODE PALETTE</span>
+                <span class="palette-badge">10 NODES</span>
+              </div>
+              <div class="palette-search">
+                <input type="text" id="palette-search-input" placeholder="Search blocks..." oninput="filterPaletteNodes(this.value)" />
+              </div>
+              <div class="palette-body" id="palette-nodes-list">
+                <!-- Group: Triggers -->
+                <div class="palette-group">
+                  <div class="palette-group-label">TRIGGERS</div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'manual_trigger')" onclick="addNodeToCanvas('manual_trigger')">
+                    <div class="pnode-icon trigger-icon">⚡</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Manual Trigger</div>
+                      <div class="pnode-desc">Starts run when user clicks Run</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Group: Core Data & Flow -->
+                <div class="palette-group">
+                  <div class="palette-group-label">DATA & FLOW LOGIC</div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'data_input')" onclick="addNodeToCanvas('data_input')">
+                    <div class="pnode-icon data-icon">📝</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Data Input</div>
+                      <div class="pnode-desc">Text or structured JSON payload</div>
+                    </div>
+                  </div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'set_variables')" onclick="addNodeToCanvas('set_variables')">
+                    <div class="pnode-icon vars-icon">🔧</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Set Variables</div>
+                      <div class="pnode-desc">Define or map key-value context</div>
+                    </div>
+                  </div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'condition')" onclick="addNodeToCanvas('condition')">
+                    <div class="pnode-icon cond-icon">🔀</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Condition / If</div>
+                      <div class="pnode-desc">True/False branch decision router</div>
+                    </div>
+                  </div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'text_transform')" onclick="addNodeToCanvas('text_transform')">
+                    <div class="pnode-icon transform-icon">🔄</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Text Transform</div>
+                      <div class="pnode-desc">Uppercase, trim, replace, prefix</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Group: AI & Integrations -->
+                <div class="palette-group">
+                  <div class="palette-group-label">AI & INTEGRATIONS</div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'local_ai_prompt')" onclick="addNodeToCanvas('local_ai_prompt')">
+                    <div class="pnode-icon ai-icon">🧠</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Local AI Prompt</div>
+                      <div class="pnode-desc">Ollama inference with template</div>
+                    </div>
+                  </div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'http_request')" onclick="addNodeToCanvas('http_request')">
+                    <div class="pnode-icon http-icon">🌐</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">HTTP Request</div>
+                      <div class="pnode-desc">GET, POST, headers, SSRF guard</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Group: Utilities -->
+                <div class="palette-group">
+                  <div class="palette-group-label">UTILITIES</div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'output_preview')" onclick="addNodeToCanvas('output_preview')">
+                    <div class="pnode-icon preview-icon">👁️</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Output / Preview</div>
+                      <div class="pnode-desc">View formatted workflow result</div>
+                    </div>
+                  </div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'delay')" onclick="addNodeToCanvas('delay')">
+                    <div class="pnode-icon delay-icon">⏱️</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">Delay</div>
+                      <div class="pnode-desc">Configurable execution pause</div>
+                    </div>
+                  </div>
+                  <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'file_op')" onclick="addNodeToCanvas('file_op')">
+                    <div class="pnode-icon file-icon">📁</div>
+                    <div class="pnode-info">
+                      <div class="pnode-name">File Read / Write</div>
+                      <div class="pnode-desc">Protected workspace file access</div>
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+            <!-- Center: Visual Canvas -->
+            <div class="automation-canvas-viewport" id="automation-canvas-viewport" ondragover="onCanvasDragOver(event)" ondrop="onCanvasDrop(event)">
+              <div class="automation-canvas-pan-wrap" id="automation-canvas-pan-wrap">
+                <!-- SVG Connections Layer -->
+                <svg class="automation-svg-layer" id="automation-svg-connections">
+                  <defs>
+                    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--cyan)" />
+                    </marker>
+                    <marker id="arrowhead-true" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--green)" />
+                    </marker>
+                    <marker id="arrowhead-false" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--red)" />
+                    </marker>
+                  </defs>
+                </svg>
+
+                <!-- Nodes Container Layer -->
+                <div class="automation-nodes-layer" id="automation-nodes-layer">
+                  <!-- Rendered dynamically -->
+                </div>
+              </div>
+
+              <!-- Canvas Watermark / Hint -->
+              <div class="canvas-watermark" id="canvas-empty-hint" style="display:none">
+                <div style="font-size:32px;margin-bottom:8px">⚡</div>
+                <div style="font-size:15px;font-weight:700;color:var(--text-bright)">WORKFLOW CANVAS READY</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;max-width:320px">
+                  Drag blocks from the palette or click below to build your first automation.
+                </div>
+                <button class="btn btn-secondary" onclick="loadStarterWorkflowTemplate()" style="margin-top:12px">
+                  + LOAD STARTER WORKFLOW
+                </button>
+              </div>
+            </div>
+
+            <!-- Right: Inspector Panel -->
+            <div class="automation-inspector" id="automation-inspector">
+              <div class="inspector-tabs">
+                <button class="inspector-tab active" id="tab-btn-config" onclick="switchInspectorTab('config')">CONFIG</button>
+                <button class="inspector-tab" id="tab-btn-debug" onclick="switchInspectorTab('debug')">OUTPUT</button>
+                <button class="inspector-tab" id="tab-btn-history" onclick="switchInspectorTab('history')">RUNS</button>
+              </div>
+
+              <div class="inspector-content">
+                <!-- Panel 1: Node Config Form -->
+                <div class="inspector-panel active" id="inspector-panel-config">
+                  <div id="inspector-no-selection" class="empty-state">
+                    SELECT A NODE ON THE CANVAS TO CONFIGURE
+                  </div>
+                  <div id="inspector-node-config-form" style="display:none">
+                    <!-- Dynamic Config Form -->
+                  </div>
+                </div>
+
+                <!-- Panel 2: Output / Debug Info -->
+                <div class="inspector-panel" id="inspector-panel-debug">
+                  <div id="inspector-debug-empty" class="empty-state">
+                    NO EXECUTION DATA YET<br><small style="color:var(--text-muted)">Run workflow to inspect live payloads</small>
+                  </div>
+                  <div id="inspector-debug-content" style="display:none">
+                    <!-- Dynamic Debug Viewer -->
+                  </div>
+                </div>
+
+                <!-- Panel 3: Run History -->
+                <div class="inspector-panel" id="inspector-panel-history">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+                    <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan)">EXECUTION LOGS</span>
+                    <button class="btn btn-ghost" onclick="loadWorkflowRunsHistory()" style="font-size:10px;padding:2px 6px">REFRESH</button>
+                  </div>
+                  <div id="inspector-runs-list">
+                    <!-- Past runs list -->
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div><!-- /automation-studio -->
+
+        </div>
+      </div><!-- /automation -->
+
     </main>
   </div>
 </div>
@@ -1100,6 +1355,28 @@
     <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
       <button class="btn btn-ghost" onclick="closeModal('modal-create-repo')">CANCEL</button>
       <button class="btn btn-primary" id="btn-submit-create-repo" onclick="submitCreateGitHubRepo()">⚡ CREATE ON GITHUB</button>
+    </div>
+  </div>
+<!-- Create New Workflow Modal -->
+<div class="modal-overlay" id="modal-new-workflow">
+  <div class="modal" style="width:420px">
+    <div class="modal-header">
+      <div class="modal-title">⚡ CREATE WORKFLOW</div>
+      <button class="modal-close" onclick="closeModal('modal-new-workflow')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label">WORKFLOW NAME *</label>
+        <input type="text" class="form-input" id="new-wf-name-input" placeholder="e.g. AI Content Generator" onkeydown="if(event.key==='Enter') confirmCreateNewWorkflow()" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">DESCRIPTION (OPTIONAL)</label>
+        <textarea class="form-textarea" id="new-wf-desc-input" placeholder="Workflow purpose..." rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('modal-new-workflow')">CANCEL</button>
+      <button class="btn btn-primary" onclick="confirmCreateNewWorkflow()">▶ CREATE WORKFLOW</button>
     </div>
   </div>
 </div>
