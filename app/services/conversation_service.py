@@ -63,8 +63,9 @@ class ConversationService:
         conversation_id: int,
         role: str,
         content: str,
+        checkpoint_id: str | None = None,
     ) -> Message:
-        msg = Message(conversation_id=conversation_id, role=role, content=content)
+        msg = Message(conversation_id=conversation_id, role=role, content=content, checkpoint_id=checkpoint_id)
         db.add(msg)
         # Update conversation timestamp
         conv = db.get(Conversation, conversation_id)

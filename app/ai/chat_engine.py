@@ -23,6 +23,7 @@ async def chat_stream(
     model: str | None = None,
     save_user_message: bool = True,
     deliberate: bool = False,
+    checkpoint_id: str | None = None,
 ) -> AsyncIterator[tuple[str, str]]:
     """
     Full chat pipeline with streaming.
@@ -32,7 +33,7 @@ async def chat_stream(
 
     # Save user message if this is a fresh transmission
     if save_user_message:
-        conversation_service.add_message(db, conversation_id, "user", user_message)
+        conversation_service.add_message(db, conversation_id, "user", user_message, checkpoint_id=checkpoint_id)
 
     # Get conversation history (excluding the user message we are answering)
     messages = conversation_service.get_messages(db, conversation_id)

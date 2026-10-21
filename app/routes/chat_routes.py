@@ -34,6 +34,7 @@ class SendMessageRequest(BaseModel):
     message: str
     model: Optional[str] = None
     deliberate: Optional[bool] = False
+    checkpoint_id: Optional[str] = None
 
 
 class RegenerateRequest(BaseModel):
@@ -46,6 +47,13 @@ class EditAndSendRequest(BaseModel):
     message: str
     model: Optional[str] = None
     deliberate: Optional[bool] = False
+
+
+class UndoToMessageRequest(BaseModel):
+    message_id: int
+    folder_path: Optional[str] = None
+    restore_files: bool = True
+    delete_target: bool = False
 
 
 @router.get("/conversations")
@@ -91,6 +99,7 @@ def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
                 "id": m.id,
                 "role": m.role,
                 "content": m.content,
+                "checkpoint_id": getattr(m, "checkpoint_id", None),
                 "created_at": m.created_at.isoformat(),
             }
             for m in conv.messages
@@ -157,7 +166,14 @@ async def send_message(
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
         try:
-            async for chunk_type, text in chat_stream(stream_db, conversation_id, req.message, req.model, deliberate=bool(req.deliberate)):
+            async for chunk_type, text in chat_stream(
+                stream_db,
+                conversation_id,
+                req.message,
+                req.model,
+                deliberate=bool(req.deliberate),
+                checkpoint_id=req.checkpoint_id,
+            ):
                 payload = json.dumps({"type": chunk_type, "text": text})
                 yield f"data: {payload}\n\n"
             yield "data: [DONE]\n\n"
@@ -287,3 +303,65 @@ async def edit_and_send(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/conversations/{conversation_id}/undo-to-message")
+def undo_to_message_route(
+    conversation_id: int,
+    req: UndoToMessageRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Roll back conversation history and optionally workspace files to a specific message point:
+    1. Restores workspace files from the checkpoint created before this message.
+    2. Deletes all subsequent messages strictly after this message (or deletes this message too if delete_target=True).
+    3. Returns restored files and target message content so the user can edit/re-send.
+    """
+    from app.services.workspace_service import workspace_service
+    conv = conversation_service.get_conversation(db, conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    target_msg = db.get(Message, req.message_id)
+    if not target_msg or target_msg.conversation_id != conversation_id:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    restored_files = []
+    cp_id = target_msg.checkpoint_id
+
+    if req.restore_files and req.folder_path:
+        # 1. Try message checkpoint_id
+        if cp_id:
+            try:
+                res = workspace_service.restore_checkpoint(req.folder_path, cp_id, db)
+                restored_files = res.get("restored_files", [])
+            except Exception as e:
+                logger.warning(f"Could not restore checkpoint {cp_id}: {e}")
+        else:
+            # 2. Fallback: list checkpoints in folder and pick latest available
+            try:
+                cps = workspace_service.list_checkpoints(req.folder_path, db)
+                if cps:
+                    res = workspace_service.restore_checkpoint(req.folder_path, cps[0]["checkpoint_id"], db)
+                    restored_files = res.get("restored_files", [])
+                    cp_id = cps[0]["checkpoint_id"]
+            except Exception as e:
+                logger.warning(f"Fallback checkpoint restore failed: {e}")
+
+    # Delete all subsequent messages after target_msg
+    deleted_subsequent = conversation_service.delete_messages_after(db, conversation_id, req.message_id)
+
+    # If delete_target is requested (e.g. putting user message back into draft input for editing), remove target_msg too
+    if req.delete_target:
+        db.delete(target_msg)
+        conv.updated_at = datetime.utcnow()
+        db.commit()
+
+    return {
+        "success": True,
+        "message_id": req.message_id,
+        "checkpoint_id": cp_id,
+        "restored_files": restored_files,
+        "content": target_msg.content,
+        "deleted_count": deleted_subsequent + (1 if req.delete_target else 0),
+    }

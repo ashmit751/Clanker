@@ -53,6 +53,7 @@ def init_db() -> None:
     with engine.connect() as conn:
         for migration in [
             "ALTER TABLE conversations ADD COLUMN is_pinned BOOLEAN DEFAULT 0",
+            "ALTER TABLE messages ADD COLUMN checkpoint_id VARCHAR(100) DEFAULT NULL",
             "ALTER TABLE reminders ADD COLUMN interval_minutes INTEGER DEFAULT NULL",
             "ALTER TABLE reminders ADD COLUMN last_fired_at DATETIME DEFAULT NULL",
             "ALTER TABLE reminders ADD COLUMN spoken_phrase TEXT DEFAULT NULL",
