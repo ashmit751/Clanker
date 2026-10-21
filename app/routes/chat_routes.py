@@ -32,6 +32,7 @@ class PinConversationRequest(BaseModel):
 
 class SendMessageRequest(BaseModel):
     message: str
+    raw_user_message: Optional[str] = None
     model: Optional[str] = None
     deliberate: Optional[bool] = False
     checkpoint_id: Optional[str] = None
@@ -174,6 +175,7 @@ async def send_message(
                 req.model,
                 deliberate=bool(req.deliberate),
                 checkpoint_id=req.checkpoint_id,
+                display_message=req.raw_user_message,
             ):
                 payload = json.dumps({"type": chunk_type, "text": text})
                 yield f"data: {payload}\n\n"

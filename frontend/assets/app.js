@@ -4392,8 +4392,12 @@ function handleIdeInputKey(e) {
 function formatProjectTreeSummary(treeNode, maxEntries = 35) {
   if (!treeNode) return "";
   const lines = [];
+  const ignore = new Set([
+    ".git", ".clanker", "node_modules", "venv", ".venv", "__pycache__", "dist", "build", ".next", ".nuxt", ".cache"
+  ]);
   function traverse(node, prefix = "") {
     if (lines.length >= maxEntries) return;
+    if (ignore.has(node.name)) return;
     if (node.is_dir) {
       if (node !== treeNode) {
         lines.push(`${prefix}📁 ${node.name}/`);
@@ -4401,6 +4405,7 @@ function formatProjectTreeSummary(treeNode, maxEntries = 35) {
       if (node.children) {
         const nextPrefix = node === treeNode ? "" : prefix + "  ";
         for (const child of node.children) {
+          if (ignore.has(child.name)) continue;
           traverse(child, nextPrefix);
           if (lines.length >= maxEntries) break;
         }
@@ -4633,6 +4638,7 @@ async function sendIdeMessage() {
       signal: ideState.currentAbortController.signal,
       body: JSON.stringify({
         message: promptPayload,
+        raw_user_message: text,
         model: modelChoice,
         deliberate: ideState.deliberation,
         checkpoint_id: createdCheckpointId,

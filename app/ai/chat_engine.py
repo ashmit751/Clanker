@@ -24,6 +24,7 @@ async def chat_stream(
     save_user_message: bool = True,
     deliberate: bool = False,
     checkpoint_id: str | None = None,
+    display_message: str | None = None,
 ) -> AsyncIterator[tuple[str, str]]:
     """
     Full chat pipeline with streaming.
@@ -31,9 +32,12 @@ async def chat_stream(
     """
     model = model or settings.OLLAMA_MODEL
 
-    # Save user message if this is a fresh transmission
+    # Save user message if this is a fresh transmission (store only actual user prompt, not transient IDE context)
     if save_user_message:
-        conversation_service.add_message(db, conversation_id, "user", user_message, checkpoint_id=checkpoint_id)
+        msg_to_store = display_message or user_message
+        if not display_message and "USER REQUEST:\n" in user_message:
+            msg_to_store = user_message.split("USER REQUEST:\n", 1)[1].strip()
+        conversation_service.add_message(db, conversation_id, "user", msg_to_store, checkpoint_id=checkpoint_id)
 
     # Get conversation history (excluding the user message we are answering)
     messages = conversation_service.get_messages(db, conversation_id)
@@ -45,6 +49,10 @@ async def chat_stream(
     # Build full message list with context
     ollama_messages = build_messages(db, history, user_message)
 
+    # Extract actual user prompt text for intent checks
+    user_prompt_only = user_message.split("USER REQUEST:\n", 1)[1].strip() if "USER REQUEST:\n" in user_message else user_message
+    user_lower = user_prompt_only.lower()
+
     # ── Check for Action & Terminal Execution Intent ─────────────────────────
     action_keywords = (
         "host", "serve", "server", "install", "npm", "pip", "run", "start",
@@ -53,9 +61,17 @@ async def chat_stream(
         "add package", "install package", "start website", "host website", "launch",
         "try again", "do it", "own man", "on your own", "run stuff"
     )
-    user_lower = user_message.lower()
     is_host_request = any(k in user_lower for k in ("host", "serve", "preview", "start server", "run dev", "start website", "host website", "launch site"))
     is_action_request = any(k in user_lower for k in action_keywords)
+    is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
+
+    if is_retry and ollama_messages and ollama_messages[-1]["role"] == "user":
+        anti_repeat_note = (
+            "\n\n[ANTI-REPETITION MANDATE: The user is retrying or indicating that the previous response did not work. "
+            "DO NOT repeat your previous response, command, or explanation. "
+            "Change your strategy, identify the root cause, and take a direct, new approach.]"
+        )
+        ollama_messages[-1]["content"] += anti_repeat_note
 
     if is_host_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         host_directive = (
@@ -142,7 +158,7 @@ async def chat_stream(
             {
                 "role": "user",
                 "content": (
-                    f"USER REQUEST:\n{user_message}\n\n"
+                    f"USER REQUEST:\n{user_prompt_only}\n\n"
                     f"PRIMARY AGENT PROPOSAL:\n{clean_proposal}\n\n"
                     f"{'RETRIEVED DATA:' + tool_results_text if tool_results_text else ''}\n\n"
                     "Perform your critical evaluation, challenge weak assumptions, identify bugs/edge cases, and suggest concrete refinements."
@@ -162,7 +178,7 @@ async def chat_stream(
             {
                 "role": "user",
                 "content": (
-                    f"ORIGINAL USER INQUIRY:\n{user_message}\n\n"
+                    f"ORIGINAL USER INQUIRY:\n{user_prompt_only}\n\n"
                     f"PRIMARY AGENT PROPOSAL:\n{clean_proposal}\n\n"
                     f"PEER REVIEWER CRITIQUE & IMPROVEMENTS:\n{peer_critique}\n\n"
                     f"{'RETRIEVED DATA:' + tool_results_text if tool_results_text else ''}\n\n"

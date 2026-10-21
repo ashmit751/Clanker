@@ -93,11 +93,14 @@ def build_messages(
     messages = [{"role": "system", "content": system_content}]
 
     # Add conversation history (last N messages to keep context window manageable)
-    MAX_HISTORY = 20
+    MAX_HISTORY = 12
     history = conversation_messages[-MAX_HISTORY:] if len(conversation_messages) > MAX_HISTORY else conversation_messages
     for msg in history:
         if msg["role"] in ("user", "assistant"):
-            messages.append({"role": msg["role"], "content": msg["content"]})
+            c = msg["content"]
+            if msg["role"] == "user" and "USER REQUEST:\n" in c:
+                c = c.split("USER REQUEST:\n", 1)[1].strip()
+            messages.append({"role": msg["role"], "content": c})
 
     # Add current user message
     messages.append({"role": "user", "content": user_query})
