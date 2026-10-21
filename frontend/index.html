@@ -536,6 +536,19 @@
                   </button>
                   <span class="ide-input-hint">[ENTER] TRANSMIT &nbsp;·&nbsp; [↑] EDIT LAST &nbsp;·&nbsp; [SHIFT+ENTER] NEWLINE</span>
                 </div>
+
+                <!-- Active Edit Mode Banner -->
+                <div class="ide-active-edit-banner" id="ide-active-edit-banner" style="display:none">
+                  <div class="edit-banner-left">
+                    <span class="edit-banner-badge">✏️ EDITING LAST MESSAGE</span>
+                    <label class="edit-banner-toggle" title="When checked, workspace files are restored to the snapshot before this prompt">
+                      <input type="checkbox" id="ide-edit-revert-checkbox" checked />
+                      <span>Undo code changes made by previous run</span>
+                    </label>
+                  </div>
+                  <button class="edit-banner-cancel-btn" onclick="cancelIdeEditMode()" title="Cancel editing (ESC)">✕ CANCEL</button>
+                </div>
+
                 <div class="ide-textarea-wrapper">
                   <textarea class="ide-chat-textarea" id="ide-chat-input" placeholder="Ask Clanker to code, refactor, or debug..." rows="2" onkeydown="handleIdeInputKey(event)"></textarea>
                   <button class="ide-send-btn" id="ide-send-btn" onclick="sendIdeMessage()" title="Send Prompt">▶</button>
@@ -1378,26 +1391,29 @@
 
 <!-- Modal: Edit Message & Undo Workspace Changes Confirmation -->
 <div class="modal-overlay" id="modal-edit-confirm" style="display:none">
-  <div class="modal" style="max-width:540px;width:92vw;border:1px solid rgba(0,240,255,0.3)">
+  <div class="modal" style="max-width:560px;width:92vw;border:1px solid rgba(0,240,255,0.3)">
     <div class="modal-header">
       <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px;font-size:13.5px">
-        <span>↩️</span> EDIT PROMPT & UNDO WORKSPACE CHANGES
+        <span>✏️</span> EDIT PROMPT & RESEND
       </div>
       <button class="modal-close" onclick="closeModal('modal-edit-confirm')">×</button>
     </div>
     <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:12px">
       <div style="color:var(--text-secondary);line-height:1.4">
-        You are editing a previous prompt. You can adjust the text below and choose how to handle project files modified by subsequent AI tasks:
+        Edit your prompt below. You can choose whether to undo code changes made by the previous run before resending:
       </div>
-      <textarea id="edit-confirm-textarea" style="width:100%;box-sizing:border-box;min-height:75px;max-height:200px;resize:vertical;font-family:var(--font-mono);font-size:12px;background:var(--surface);border:1px solid var(--border);color:var(--text-primary);padding:8px;border-radius:3px;outline:none" placeholder="Edit prompt..."></textarea>
+      <textarea id="edit-confirm-textarea" style="width:100%;box-sizing:border-box;min-height:90px;max-height:220px;resize:vertical;font-family:var(--font-mono);font-size:12px;background:var(--surface);border:1px solid var(--border);color:var(--text-primary);padding:8px;border-radius:3px;outline:none" placeholder="Edit prompt..."></textarea>
       <div style="background:rgba(255,170,0,0.06);border:1px solid rgba(255,170,0,0.25);border-radius:3px;padding:10px;font-size:11px;color:var(--orange);line-height:1.4" id="edit-confirm-checkpoint-hint">
-        💡 <strong>Revert Files & Edit:</strong> Restores workspace files on disk to the exact checkpoint captured before this prompt, undoing code modifications made afterwards.
+        💡 <strong>Revert Files & Resend:</strong> Restores workspace files on disk to the exact checkpoint captured before this prompt, undoing code modifications made afterwards.
       </div>
     </div>
-    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 16px">
-      <button class="btn btn-ghost" onclick="closeModal('modal-edit-confirm')">CANCEL</button>
-      <button class="btn btn-secondary" onclick="confirmExecuteEdit(false)" title="Keep current project files, only edit chat prompt">✏️ EDIT TEXT ONLY</button>
-      <button class="btn btn-primary" id="edit-confirm-revert-btn" onclick="confirmExecuteEdit(true)" style="background:var(--cyan);color:#000;font-weight:700" title="Revert files on disk to checkpoint and edit prompt">↩️ REVERT FILES & EDIT</button>
+    <div class="modal-footer" style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;flex-wrap:wrap;gap:8px">
+      <button class="btn btn-ghost" onclick="confirmEditInInput()" title="Close dialog and edit directly in the main chat input">📥 EDIT IN INPUT</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="closeModal('modal-edit-confirm')">CANCEL</button>
+        <button class="btn btn-secondary" onclick="confirmExecuteEditAndSend(false)" title="Keep current project files, re-send edited prompt">✏️ RESEND (KEEP FILES)</button>
+        <button class="btn btn-primary" id="edit-confirm-revert-btn" onclick="confirmExecuteEditAndSend(true)" style="background:var(--cyan);color:#000;font-weight:700" title="Revert files on disk to checkpoint and re-send edited prompt">↩️ REVERT FILES & RESEND</button>
+      </div>
     </div>
   </div>
 </div>

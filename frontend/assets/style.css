@@ -3071,6 +3071,70 @@ body::after {
   color: var(--red);
   box-shadow: 0 0 6px rgba(255, 59, 48, 0.25);
 }
+.ide-active-edit-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.12), rgba(0, 150, 255, 0.06));
+  border: 1px solid rgba(0, 240, 255, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.edit-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.edit-banner-badge {
+  color: var(--cyan);
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.edit-banner-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  user-select: none;
+}
+.edit-banner-toggle input[type="checkbox"] {
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+.edit-banner-toggle:hover {
+  color: var(--text-bright);
+}
+.edit-banner-cancel-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 59, 48, 0.35);
+  color: var(--red);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.edit-banner-cancel-btn:hover {
+  background: rgba(255, 59, 48, 0.18);
+  border-color: var(--red);
+}
+.ide-chat-row.editing-target {
+  border-left: 2px solid var(--cyan);
+  background: rgba(0, 240, 255, 0.05);
+  border-radius: var(--radius-sm);
+  padding-left: 6px;
+  transition: all 0.2s ease;
+}
 .ide-chat-bubble {
   background: var(--surface);
   border: 1px solid var(--border);

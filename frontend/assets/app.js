@@ -4381,6 +4381,11 @@ function handleIdeInputKey(e) {
       e.preventDefault();
       editLastIdeUserMessage();
     }
+  } else if (e.key === "Escape") {
+    if (ideState._activeEditing) {
+      e.preventDefault();
+      cancelIdeEditMode();
+    }
   }
 }
 
@@ -4415,6 +4420,82 @@ async function sendIdeMessage() {
   const input = document.getElementById("ide-chat-input");
   const text = input ? input.value.trim() : "";
   if (!text || ideState.isAssistantBusy) return;
+
+  // Handle active edit mode: undo previous changes & prune old prompt before transmitting update
+  if (ideState._activeEditing) {
+    const editCtx = ideState._activeEditing;
+    const revertCheck = document.getElementById("ide-edit-revert-checkbox");
+    const shouldRevert = revertCheck ? revertCheck.checked : true;
+    cancelIdeEditMode(true); // cleanup banner and highlight
+
+    let resolvedMsgId = editCtx.messageId;
+    let resolvedCheckpointId = editCtx.checkpointId;
+
+    if (ideState.conversationId && !resolvedMsgId) {
+      try {
+        const conv = await API.get(`/api/chat/conversations/${ideState.conversationId}`);
+        if (conv && conv.messages && conv.messages.length) {
+          const userMsgs = conv.messages.filter((m) => m.role === "user");
+          const allUserRows = Array.from(document.querySelectorAll("#ide-chat-stream .ide-chat-row.user"));
+          const rowIdx = allUserRows.indexOf(editCtx.row);
+          if (rowIdx >= 0 && userMsgs[rowIdx]) {
+            resolvedMsgId = userMsgs[rowIdx].id;
+            if (!resolvedCheckpointId) resolvedCheckpointId = userMsgs[rowIdx].checkpoint_id;
+          } else if (userMsgs.length) {
+            resolvedMsgId = userMsgs[userMsgs.length - 1].id;
+            if (!resolvedCheckpointId) resolvedCheckpointId = userMsgs[userMsgs.length - 1].checkpoint_id;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (ideState.conversationId && resolvedMsgId) {
+      try {
+        await API.post(`/api/chat/conversations/${ideState.conversationId}/undo-to-message`, {
+          message_id: resolvedMsgId,
+          checkpoint_id: resolvedCheckpointId,
+          restore_files: shouldRevert,
+          revert_files: shouldRevert,
+          delete_target: true,
+          folder_path: ideState.activeWorkspace,
+        });
+      } catch (uErr) {
+        console.warn("Undo on edit failed:", uErr);
+      }
+    }
+
+    // Remove old message and all subsequent rows from chat DOM
+    let cur = editCtx.row;
+    const toRemove = [];
+    while (cur) {
+      toRemove.push(cur);
+      cur = cur.nextElementSibling;
+    }
+    toRemove.forEach((el) => el.remove());
+
+    if (shouldRevert && ideState.activeWorkspace) {
+      refreshFileTree().catch(() => {});
+      refreshGitStatus().catch(() => {});
+      if (ideState.activeTabPath) {
+        const currentActive = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+        if (currentActive) {
+          API.get(`/api/workspace/file?file_path=${encodeURIComponent(currentActive.path)}`)
+            .then((fresh) => {
+              if (fresh && fresh.content !== undefined) {
+                currentActive.content = fresh.content;
+                currentActive.originalContent = fresh.content;
+                currentActive.isDirty = false;
+                if (ideState.monacoEditor) {
+                  ideState.monacoEditor.setValue(fresh.content);
+                }
+                renderIdeOpenTabs();
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    }
+  }
 
   input.value = "";
   ideState.isAssistantBusy = true;
@@ -4901,8 +4982,6 @@ function appendIdeChatMessage(role, text, messageId = null, checkpointId = null)
 
 // ─── Edit Prompt & Undo Workspace Changes Handlers ─────────────────────────────
 
-let pendingIdeEdit = null;
-
 function editLastIdeUserMessage() {
   const stream = document.getElementById("ide-chat-stream");
   if (!stream) return;
@@ -4912,151 +4991,103 @@ function editLastIdeUserMessage() {
     return;
   }
   const lastUserRow = userRows[userRows.length - 1];
-  editIdeUserMessage(lastUserRow);
+  activateIdeEditMode(lastUserRow);
 }
 
 function editIdeUserMessage(row) {
+  if (!row) return;
+  activateIdeEditMode(row);
+}
+
+function activateIdeEditMode(row) {
   if (!row) return;
   const rawText = row.dataset.rawText || row.querySelector(".bubble-content")?.innerText || "";
   const messageId = row.dataset.messageId || null;
   const checkpointId = row.dataset.checkpointId || null;
 
-  pendingIdeEdit = {
+  ideState._activeEditing = {
     row: row,
     messageId: messageId,
     checkpointId: checkpointId,
     rawText: rawText,
   };
 
-  const textarea = document.getElementById("edit-confirm-textarea");
-  if (textarea) {
-    textarea.value = rawText;
+  // Populate main chat input immediately with the previous message text
+  const input = document.getElementById("ide-chat-input");
+  if (input) {
+    input.value = rawText;
+    input.focus();
+    input.selectionStart = input.selectionEnd = input.value.length;
+    input.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
-  const revertBtn = document.getElementById("edit-confirm-revert-btn");
-  const hintEl = document.getElementById("edit-confirm-checkpoint-hint");
-  if (revertBtn) {
-    if (checkpointId) {
-      revertBtn.disabled = false;
-      revertBtn.style.opacity = "1";
-      if (hintEl) {
-        hintEl.innerHTML = `💡 <strong>Revert Files & Edit:</strong> Restores workspace files to snapshot <code>${escHtml(checkpointId)}</code>, undoing disk modifications made after this prompt.`;
-      }
-    } else {
-      revertBtn.disabled = false;
-      if (hintEl) {
-        hintEl.innerHTML = `💡 <strong>Notice:</strong> No checkpoint tag recorded on this message. Selecting revert will truncate subsequent messages from history.`;
-      }
+  // Show active edit banner above the input box
+  const banner = document.getElementById("ide-active-edit-banner");
+  if (banner) {
+    banner.style.display = "flex";
+    const revertCheck = document.getElementById("ide-edit-revert-checkbox");
+    if (revertCheck) {
+      revertCheck.checked = true;
     }
   }
 
-  openModal("modal-edit-confirm");
-  setTimeout(() => {
-    if (textarea) textarea.focus();
-  }, 100);
+  // Highlight the row being edited in the chat stream
+  document.querySelectorAll(".ide-chat-row.editing-target").forEach((el) => el.classList.remove("editing-target"));
+  row.classList.add("editing-target");
+
+  toast("✏️ Ready to edit: Modify your prompt below and hit [ENTER] to send (ESC to cancel)", "info");
 }
 
-async function confirmExecuteEdit(revertFiles) {
-  if (!pendingIdeEdit) {
-    closeModal("modal-edit-confirm");
+function cancelIdeEditMode(silent = false) {
+  if (ideState._activeEditing) {
+    if (ideState._activeEditing.row) {
+      ideState._activeEditing.row.classList.remove("editing-target");
+    }
+    ideState._activeEditing = null;
+  }
+  const banner = document.getElementById("ide-active-edit-banner");
+  if (banner) banner.style.display = "none";
+  if (!silent) toast("Edit cancelled", "info");
+}
+
+// Modal actions if opened via dialog
+function confirmEditInInput() {
+  const textarea = document.getElementById("edit-confirm-textarea");
+  const text = textarea ? textarea.value.trim() : "";
+  closeModal("modal-edit-confirm");
+  const input = document.getElementById("ide-chat-input");
+  if (input) {
+    input.value = text;
+    input.focus();
+  }
+  if (pendingIdeEdit && pendingIdeEdit.row) {
+    activateIdeEditMode(pendingIdeEdit.row);
+  }
+}
+
+async function confirmExecuteEditAndSend(revertFiles) {
+  const textarea = document.getElementById("edit-confirm-textarea");
+  const text = textarea ? textarea.value.trim() : "";
+  if (!text) {
+    toast("Prompt cannot be empty", "warning");
     return;
   }
-
-  const { row, messageId, checkpointId, rawText } = pendingIdeEdit;
-  let resolvedMsgId = messageId;
-  let resolvedCheckpointId = checkpointId;
-  const textarea = document.getElementById("edit-confirm-textarea");
-  const editedText = (textarea ? textarea.value.trim() : "") || rawText;
-
   closeModal("modal-edit-confirm");
-
-  toast(revertFiles ? "Reverting workspace changes & preparing edit..." : "Trimming conversation & preparing edit...", "info");
-
-  try {
-    // If messageId was not populated in dataset yet, resolve dynamically from conversation API
-    if (ideState.conversationId && !resolvedMsgId) {
-      try {
-        const conv = await API.get(`/api/chat/conversations/${ideState.conversationId}`);
-        if (conv && conv.messages && conv.messages.length) {
-          const userMsgs = conv.messages.filter((m) => m.role === "user");
-          const allUserRows = Array.from(document.querySelectorAll("#ide-chat-stream .ide-chat-row.user"));
-          const rowIdx = allUserRows.indexOf(row);
-          if (rowIdx >= 0 && userMsgs[rowIdx]) {
-            resolvedMsgId = userMsgs[rowIdx].id;
-            if (!resolvedCheckpointId) resolvedCheckpointId = userMsgs[rowIdx].checkpoint_id;
-          } else if (userMsgs.length) {
-            resolvedMsgId = userMsgs[userMsgs.length - 1].id;
-            if (!resolvedCheckpointId) resolvedCheckpointId = userMsgs[userMsgs.length - 1].checkpoint_id;
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (ideState.conversationId && resolvedMsgId) {
-      const resp = await API.post(`/api/chat/conversations/${ideState.conversationId}/undo-to-message`, {
-        message_id: resolvedMsgId,
-        checkpoint_id: resolvedCheckpointId,
-        revert_files: revertFiles,
-        folder_path: ideState.activeWorkspace,
-      });
-
-      if (resp && resp.status === "success") {
-        if (resp.checkpoint_restored) {
-          toast(`Workspace restored to checkpoint (${resp.checkpoint_id || "snapshot"})`, "success");
-        } else if (revertFiles && !resp.checkpoint_restored) {
-          toast("Chat truncated (no checkpoint file found on disk)", "info");
-        } else {
-          toast("Subsequent messages removed from history", "success");
-        }
-      }
-    }
-
-    // Remove this row and all subsequent rows from the DOM
-    let cur = row;
-    const toRemove = [];
-    while (cur) {
-      toRemove.push(cur);
-      cur = cur.nextElementSibling;
-    }
-    toRemove.forEach((el) => el.remove());
-
-    // Place the updated text into the ide input and focus
-    const input = document.getElementById("ide-chat-input");
-    if (input) {
-      input.value = editedText;
-      input.focus();
-      input.selectionStart = input.selectionEnd = input.value.length;
-    }
-
-    // Refresh IDE project files if files were reverted
-    if (revertFiles && ideState.activeWorkspace) {
-      await refreshFileTree();
-      await refreshGitStatus();
-      if (ideState.activeTabPath) {
-        const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
-        if (tab) {
-          try {
-            const fresh = await API.get(`/api/workspace/file?file_path=${encodeURIComponent(tab.path)}`);
-            if (fresh && fresh.content !== undefined) {
-              tab.content = fresh.content;
-              tab.originalContent = fresh.content;
-              tab.isDirty = false;
-              if (ideState.monacoEditor) {
-                ideState.monacoEditor.setValue(fresh.content);
-              }
-              renderIdeOpenTabs();
-            }
-          } catch (_) {}
-        }
-      }
-    }
-
-    toast("Ready to transmit updated prompt. Press [Enter] to send.", "success");
-  } catch (err) {
-    toast(`Edit/Undo operation failed: ${err.message}`, "error");
-  } finally {
-    pendingIdeEdit = null;
+  const input = document.getElementById("ide-chat-input");
+  if (input) {
+    input.value = text;
   }
+  if (pendingIdeEdit && pendingIdeEdit.row) {
+    ideState._activeEditing = {
+      row: pendingIdeEdit.row,
+      messageId: pendingIdeEdit.messageId,
+      checkpointId: pendingIdeEdit.checkpointId,
+      rawText: pendingIdeEdit.rawText,
+    };
+    const revertCheck = document.getElementById("ide-edit-revert-checkbox");
+    if (revertCheck) revertCheck.checked = revertFiles;
+  }
+  sendIdeMessage();
 }
 
 async function undoWorkspaceToMessage(row) {
