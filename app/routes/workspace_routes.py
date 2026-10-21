@@ -657,3 +657,82 @@ def get_error_kb_route():
     from app.services.recovery_engine_service import recovery_engine_service
     return recovery_engine_service._kb_data
 
+
+# ─── Universal Project Management & Adapters ─────────────────────────────────
+
+@router.get("/templates")
+def list_project_templates():
+    """List all available project templates and check system prerequisites."""
+    from app.services.project_adapter_service import project_adapter_service
+    return project_adapter_service.list_templates()
+
+
+class CreateProjectRequest(BaseModel):
+    name: str
+    location: str
+    project_type: str
+
+
+@router.post("/project/create")
+def create_project_route(req: CreateProjectRequest):
+    """Scaffold a new project from a selected template adapter."""
+    from app.services.project_adapter_service import project_adapter_service
+    try:
+        return project_adapter_service.create_project(
+            name=req.name,
+            location=req.location,
+            project_type=req.project_type,
+        )
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to create project: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class CloneProjectRequest(BaseModel):
+    repo_url: str
+    destination_dir: str
+    name: Optional[str] = None
+
+
+@router.post("/project/clone")
+def clone_project_route(req: CloneProjectRequest):
+    """Clone a Git repository into a dedicated workspace folder."""
+    from app.services.project_adapter_service import project_adapter_service
+    try:
+        return project_adapter_service.clone_repository(
+            repo_url=req.repo_url,
+            destination_dir=req.destination_dir,
+            project_name=req.name,
+        )
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Git clone error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/recent-projects")
+def get_recent_projects():
+    """List recent workspaces with paths and existence check."""
+    from app.services.project_adapter_service import project_adapter_service
+    return project_adapter_service.load_recent_projects()
+
+
+class RemoveRecentProjectRequest(BaseModel):
+    path: str
+
+
+@router.post("/recent-projects/remove")
+def remove_recent_project_route(req: RemoveRecentProjectRequest):
+    """Remove a project from the recent projects list without deleting disk contents."""
+    from app.services.project_adapter_service import project_adapter_service
+    success = project_adapter_service.remove_recent_project(req.path)
+    return {"success": success, "path": req.path}
+
+

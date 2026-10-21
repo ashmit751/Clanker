@@ -979,6 +979,67 @@ def stop_background_process_tool(db: Session, pid: int) -> dict:
 
 
 @registry.register(
+    "list_project_templates",
+    "List all supported universal project templates (React+Vite+TS, Static Web, Python CLI, Python FastAPI, Node Express, Automation Pipeline) with tool prerequisites.",
+    {},
+)
+def list_project_templates_tool(db: Session) -> dict:
+    from app.services.project_adapter_service import project_adapter_service
+    templates = project_adapter_service.list_templates()
+    return {"templates": templates, "count": len(templates)}
+
+
+@registry.register(
+    "create_project",
+    "Scaffold a complete, runnable software project from a supported project template adapter.",
+    {
+        "name": "string (required) — project name",
+        "location": "string (required) — parent folder or destination directory path",
+        "project_type": "string (required) — template type: 'react-vite-ts', 'static-web', 'python-cli', 'python-fastapi', 'node-express', 'python-automation'",
+    },
+)
+def create_project_tool(db: Session, name: str, location: str, project_type: str) -> dict:
+    from app.services.project_adapter_service import project_adapter_service
+    from app.services.workspace_service import workspace_service
+    from app.services.terminal_service import terminal_service
+    try:
+        res = project_adapter_service.create_project(name=name, location=location, project_type=project_type)
+        p_path = res.get("path")
+        if p_path:
+            workspace_service.set_active_workspace(p_path)
+            terminal_service.navigate_all_sessions(p_path)
+            terminal_service.broadcast_virtual_output(f"\r\n\x1b[32m✔ [PROJECT CREATED] {name} ({project_type}) in {p_path}\x1b[0m\r\n")
+        return res
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@registry.register(
+    "clone_git_repository",
+    "Clone an existing Git repository into the workspace environment.",
+    {
+        "repo_url": "string (required) — git repository clone URL",
+        "destination_dir": "string (required) — directory to clone into",
+        "name": "string (optional) — optional project folder name",
+    },
+)
+def clone_git_repository_tool(db: Session, repo_url: str, destination_dir: str, name: str = "") -> dict:
+    from app.services.project_adapter_service import project_adapter_service
+    from app.services.workspace_service import workspace_service
+    from app.services.terminal_service import terminal_service
+    try:
+        res = project_adapter_service.clone_repository(repo_url=repo_url, destination_dir=destination_dir, project_name=name or None)
+        p_path = res.get("path")
+        if p_path:
+            workspace_service.set_active_workspace(p_path)
+            terminal_service.navigate_all_sessions(p_path)
+            terminal_service.broadcast_virtual_output(f"\r\n\x1b[32m✔ [GIT CLONED] {repo_url} -> {p_path}\x1b[0m\r\n")
+        return res
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
+@registry.register(
     "open_action",
     "Open a configured folder, URL, or application by name.",
     {"action_name": "string (required) — name of the configured action"},

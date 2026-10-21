@@ -70,11 +70,19 @@ DANGEROUS_COMMAND_PATTERNS = [
     r"\bdel\s+/[fF]\s+/[sS]\s+/[qQ]\s+[a-zA-Z]:\\windows",
     r"\brm\s+-rf\s+/[^a-zA-Z0-9_]*$",
     r"\brm\s+-rf\s+~",
+    r"\bremove-item\b.*-recurse\b.*(?:[a-zA-Z]:\\?|\/)",
     r"\bshutdown\s+/[sSrR]",
     r"\brestart-computer\b",
     r"\bstop-computer\b",
     r"\.ssh[\\/](?:id_rsa|id_ed25519|known_hosts)",
     r"\.aws[\\/]credentials",
+    r"\bgit\s+push\b.*(?:\s+--force\b|\s+-f\b)",
+    r"\bnpm\s+publish\b",
+    r"\btwine\s+upload\b",
+    r"\b(?:vercel|netlify|flyctl|firebase)\s+deploy\b.*--prod",
+    r"\bprisma\s+migrate\s+reset\b",
+    r"\balembic\s+downgrade\s+base\b",
+    r"\b(?:drop\s+database|drop\s+table)\b",
 ]
 
 # Safe inspection commands allowed even in RESTRICTED mode
@@ -94,6 +102,8 @@ class WorkspaceService:
         ]
         if user_gh.exists():
             self.default_roots.append(user_gh.resolve())
+        qa_root = Path("C:/Clanker-QA").resolve()
+        self.default_roots.append(qa_root)
         self.active_workspace_path: Optional[str] = str(Path(os.getcwd()).resolve())
         self._bg_processes: Dict[int, Dict[str, Any]] = {}
         self._trust_file = Path("data/project_trust.json")
@@ -1155,7 +1165,7 @@ class WorkspaceService:
 
         # Check for compound commands and plan structured execution steps
         from app.services.command_planner_service import command_planner_service
-        from app.services.shell_service import shell_service
+        from app.services.shell_service import shell_service, ExecutionStep
         from app.services.error_intelligence_service import error_intelligence_service
 
         raw_steps = shell_service.split_compound_command(command)
@@ -1188,69 +1198,41 @@ class WorkspaceService:
                 "aborted_steps": plan_res.aborted_step_ids,
             }
 
-        try:
-            res = subprocess.run(
-                command,
-                shell=True,
-                cwd=str(p),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=max(5, min(180, timeout)),
-                errors="replace",
-            )
-            diag_dict = None
-            if res.returncode != 0:
-                diag = error_intelligence_service.diagnose_error(
-                    command=command,
-                    stdout=res.stdout,
-                    stderr=res.stderr,
-                    exit_code=res.returncode,
-                    cwd=str(p),
-                )
-                diag_dict = diag.model_dump()
+        # Single command execution through ShellService using detected shell
+        step = ExecutionStep(
+            id="single_cmd",
+            command=command,
+            cwd=str(p),
+            env=env,
+            timeout=max(5, min(180, timeout)),
+            stop_on_failure=True,
+        )
+        detected_shell = shell_service.get_shell()
+        step_res = shell_service.execute_step(step, shell_info=detected_shell, default_cwd=str(p))
 
-            return {
-                "success": res.returncode == 0,
-                "exit_code": res.returncode,
-                "command": command,
-                "cwd": str(p),
-                "stdout": res.stdout,
-                "stderr": res.stderr,
-                "output": (res.stdout + ("\n" + res.stderr if res.stderr else "")).strip(),
-                "diagnosis": diag_dict,
-            }
-        except subprocess.TimeoutExpired:
+        diag_dict = None
+        if not step_res.success:
             diag = error_intelligence_service.diagnose_error(
                 command=command,
-                stdout="",
-                stderr=f"Command timed out after {timeout} seconds",
-                exit_code=124,
+                stdout=step_res.stdout,
+                stderr=step_res.stderr,
+                exit_code=step_res.exit_code,
                 cwd=str(p),
             )
-            return {
-                "success": False,
-                "exit_code": 124,
-                "command": command,
-                "error": f"Command timed out after {timeout} seconds",
-                "diagnosis": diag.model_dump(),
-            }
-        except Exception as e:
-            logger.error(f"Command execution error: {e}")
-            diag = error_intelligence_service.diagnose_error(
-                command=command,
-                stdout="",
-                stderr=str(e),
-                exit_code=1,
-                cwd=str(p),
-            )
-            return {
-                "success": False,
-                "exit_code": 1,
-                "command": command,
-                "error": str(e),
-                "diagnosis": diag.model_dump(),
-            }
+            diag_dict = diag.model_dump()
+
+        return {
+            "success": step_res.success,
+            "status": step_res.status.value if hasattr(step_res.status, "value") else str(step_res.status),
+            "exit_code": step_res.exit_code,
+            "command": command,
+            "cwd": str(p),
+            "stdout": step_res.stdout,
+            "stderr": step_res.stderr,
+            "output": step_res.output,
+            "diagnosis": diag_dict,
+            "duration_ms": step_res.duration_ms,
+        }
 
     def stop_background_process(self, pid: int) -> Dict[str, Any]:
         """Stop a running background dev server or process, killing the entire process tree cleanly."""
@@ -1428,7 +1410,25 @@ class WorkspaceService:
             entries = []
         info["root_files"] = entries[:30]
 
-        if "package.json" in entries:
+        has_node = "package.json" in entries
+        has_python = any(f in entries for f in ("pyproject.toml", "requirements.txt", "setup.py", "pipfile")) or any(f.endswith(".py") for f in entries)
+
+        if has_python and has_node:
+            info["type"] = "Full-Stack (Python & Node)"
+            info["language"] = "Python / JavaScript"
+            info["package_manager"] = "pip & npm"
+            info["test_cmd"] = "pytest"
+            info["build_cmd"] = "python run.py" if "run.py" in entries else "npm run build"
+            try:
+                pkg = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
+                deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+                if "next" in deps:
+                    info["type"] = "Python & Next.js"
+                elif "vite" in deps:
+                    info["type"] = "Python & Vite"
+            except Exception:
+                pass
+        elif has_node:
             info["type"] = "Node.js / Web"
             info["language"] = "JavaScript / TypeScript"
             info["package_manager"] = "npm"
@@ -1449,7 +1449,7 @@ class WorkspaceService:
                     info["type"] = "Express API"
             except Exception:
                 pass
-        elif any(f in entries for f in ("pyproject.toml", "requirements.txt", "setup.py", "pipfile")) or any(f.endswith(".py") for f in entries):
+        elif has_python:
             info["type"] = "Python Project"
             info["language"] = "Python"
             info["package_manager"] = "pip / venv"
