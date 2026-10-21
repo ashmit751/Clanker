@@ -4154,6 +4154,61 @@ function openPreviewExternal() {
   if (url) window.open(url, "_blank");
 }
 
+async function hostActiveWorkspace() {
+  if (!ideState.activeWorkspace) {
+    toast("No active workspace selected", "warn");
+    return;
+  }
+  const hostBtn = document.getElementById("ide-host-btn");
+  const hostBtnLabel = document.getElementById("ide-host-btn-label");
+  const previewStartBtn = document.getElementById("btn-preview-start-host");
+  const previewStopBtn = document.getElementById("btn-preview-stop-host");
+
+  try {
+    toast("Hosting project locally...", "info");
+    if (hostBtnLabel) hostBtnLabel.textContent = "LAUNCHING...";
+
+    const res = await API.post("/api/workspace/host", {
+      folder_path: ideState.activeWorkspace,
+    });
+
+    if (res.success && res.url) {
+      toast(`Project live at ${res.url}`, "success");
+      openPreviewDrawerTab(res.url);
+
+      if (hostBtnLabel) hostBtnLabel.textContent = `LIVE: ${res.port || "ONLINE"}`;
+      if (hostBtn) {
+        hostBtn.style.borderColor = "var(--green)";
+        hostBtn.style.color = "var(--green)";
+        hostBtn.onclick = () => stopActiveDevServer();
+        hostBtn.title = `Server live at ${res.url} (Click to stop)`;
+      }
+      if (previewStartBtn) previewStartBtn.style.display = "none";
+      if (previewStopBtn) {
+        previewStopBtn.style.display = "inline-block";
+        previewStopBtn.textContent = `⏹ STOP (${res.port || "SERVER"})`;
+      }
+
+      // Log to interactive terminal
+      const log = document.getElementById("ide-terminal-log");
+      if (log) {
+        log.textContent += `\n[HOSTING LIVE] ${res.command || "Dev Server"} running at ${res.url} (PID: ${res.pid || "Daemon"})\n`;
+        log.scrollTop = log.scrollHeight;
+      }
+      const activeTerm = ideState.terminalSessions?.find((s) => s.session_id === ideState.activeTerminalSessionId);
+      if (activeTerm && activeTerm.xterm) {
+        activeTerm.xterm.write(`\r\n\x1b[32m✔ [SERVER LIVE] ${res.url} (PID: ${res.pid || "Daemon"}) — ${res.command || "host"}\x1b[0m\r\n`);
+      }
+    } else {
+      toast(`Hosting failed: ${res.error || res.message || "Unknown error"}`, "error");
+      if (hostBtnLabel) hostBtnLabel.textContent = "HOST & PREVIEW";
+    }
+  } catch (err) {
+    toast(`Host error: ${err.message}`, "error");
+    if (hostBtnLabel) hostBtnLabel.textContent = "HOST & PREVIEW";
+  }
+}
+
 async function stopActiveDevServer() {
   try {
     toast("Stopping dev server...", "info");
@@ -4166,6 +4221,19 @@ async function stopActiveDevServer() {
     } else {
       toast("No active managed dev servers are running.", "info");
     }
+    const hostBtn = document.getElementById("ide-host-btn");
+    const hostBtnLabel = document.getElementById("ide-host-btn-label");
+    if (hostBtnLabel) hostBtnLabel.textContent = "HOST & PREVIEW";
+    if (hostBtn) {
+      hostBtn.style.borderColor = "";
+      hostBtn.style.color = "";
+      hostBtn.onclick = () => hostActiveWorkspace();
+      hostBtn.title = "Host Project Locally & Open Live Preview";
+    }
+    const previewStartBtn = document.getElementById("btn-preview-start-host");
+    const previewStopBtn = document.getElementById("btn-preview-stop-host");
+    if (previewStartBtn) previewStartBtn.style.display = "inline-block";
+    if (previewStopBtn) previewStopBtn.style.display = "none";
   } catch (err) {
     toast(`Failed to stop server: ${err.message}`, "error");
   }
@@ -4363,7 +4431,19 @@ async function sendIdeMessage() {
   const rootName = ideState.activeWorkspace ? (ideState.activeWorkspace.split(/[\\/]/).filter(Boolean).pop() || "") : "";
   let contextHeader = `[PROJECT ROOT: ${ideState.activeWorkspace || "None"}]\n`;
   if (ideState.activeWorkspace) {
-    contextHeader += `[WORKING DIRECTORY: The terminal and all tools are ALREADY executing directly inside "${ideState.activeWorkspace}". DO NOT run 'cd ${rootName}' or duplicate the project folder name. Run all commands like 'npm start' directly from this project root.]\n`;
+    const devCmd = ideState.projectInfo?.tech?.dev_cmd || "";
+    contextHeader += `[WORKING DIRECTORY: The terminal and all tools are ALREADY executing directly inside "${ideState.activeWorkspace}". DO NOT run redundant 'cd ${rootName}'.`;
+    if (devCmd) {
+      contextHeader += ` To host or preview this project, use the 'host_project' tool (runs '${devCmd}').`;
+    }
+    contextHeader += ` NEVER run 'npm start' unless 'package.json' exists.]\n`;
+  }
+
+  // If user explicitly asks to host/run/serve/preview the project locally, trigger the hosting service
+  const isHostIntent = /^(host|run|preview|serve)\s*(this|the|it|locally|project|web|app)?/i.test(text.trim()) || /(host|serve|preview)\s+(this|the|it|locally|project|web|app)/i.test(text.trim());
+  if (isHostIntent && ideState.activeWorkspace) {
+    hostActiveWorkspace().catch(() => {});
+    contextHeader += `[SYSTEM NOTICE: Clanker background host service was automatically triggered to host this project. Inform the user and confirm the live server status.]\n`;
   }
 
   // Inject project structure so model knows existing files and scripts
@@ -5303,21 +5383,24 @@ async function runDetectedProjectCommand() {
     toast("No active workspace loaded", "warn");
     return;
   }
-  let cmd = ideState.projectInfo?.tech?.build_cmd || ideState.projectInfo?.tech?.dev_cmd;
+  const isWeb = ideState.projectInfo?.tech?.is_web;
+  if (isWeb) {
+    await hostActiveWorkspace();
+    return;
+  }
+  let cmd = ideState.projectInfo?.tech?.dev_cmd || ideState.projectInfo?.tech?.build_cmd;
   if (!cmd) {
     const techType = (ideState.projectInfo?.tech?.type || "").toLowerCase();
-    if (techType.includes("python") || techType.includes("fastapi")) {
-      cmd = "python run.py";
+    if (techType.includes("python")) {
+      cmd = "python main.py";
     } else if (techType.includes("node")) {
       cmd = "npm start";
     }
   }
-  const chosenCmd = prompt("Run Project Command in Terminal:", cmd || "python run.py");
+  const chosenCmd = prompt("Run Project Command in Terminal:", cmd || "python main.py");
   if (!chosenCmd) return;
-  switchDrawerTab("output");
-  const input = document.getElementById("ide-terminal-cmd-input");
-  if (input) input.value = chosenCmd;
-  runIdeTerminalCommand();
+  switchDrawerTab("terminal");
+  runIdeTerminalCommand(chosenCmd);
 }
 
 async function runDetectedProjectTests() {

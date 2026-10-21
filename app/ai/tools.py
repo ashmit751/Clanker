@@ -979,6 +979,41 @@ def stop_background_process_tool(db: Session, pid: int) -> dict:
 
 
 @registry.register(
+    "host_project",
+    "Host, run, or preview the active project locally (starts a managed background dev server or static web server, detects URL and port, opens preview). ALWAYS invoke this tool when the user asks to host, run, preview, or serve the project locally.",
+    {
+        "folder_path": "string (optional) — directory to host; defaults to active workspace",
+        "port": "integer (optional) — optional custom port",
+    },
+)
+def host_project_tool(db: Session, folder_path: str = "", port: int = 0) -> dict:
+    from app.services.project_adapter_service import project_adapter_service
+    from app.services.workspace_service import workspace_service
+    from app.services.terminal_service import terminal_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    terminal_service.broadcast_virtual_output(f"\r\n\x1b[36m◈ [CLANKER AGENT] Hosting project at: {target}\x1b[0m\r\n")
+    p_port = port if port > 0 else None
+    res = project_adapter_service.host_workspace(target, port=p_port, db=db)
+    if res.get("url"):
+        terminal_service.broadcast_virtual_output(f"\x1b[32m✔ [SERVER LIVE] {res['url']} (PID: {res.get('pid')}) — {res.get('command')}\x1b[0m\r\n")
+    return res
+
+
+@registry.register(
+    "stop_project_host",
+    "Stop the running local development server or static host for this project.",
+    {
+        "folder_path": "string (optional) — project directory; defaults to active workspace",
+    },
+)
+def stop_project_host_tool(db: Session, folder_path: str = "") -> dict:
+    from app.services.project_adapter_service import project_adapter_service
+    from app.services.workspace_service import workspace_service
+    target = folder_path or str(workspace_service.get_active_workspace())
+    return project_adapter_service.stop_workspace_host(folder_path=target)
+
+
+@registry.register(
     "list_project_templates",
     "List all supported universal project templates (React+Vite+TS, Static Web, Python CLI, Python FastAPI, Node Express, Automation Pipeline) with tool prerequisites.",
     {},

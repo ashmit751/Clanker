@@ -736,3 +736,36 @@ def remove_recent_project_route(req: RemoveRecentProjectRequest):
     return {"success": success, "path": req.path}
 
 
+class HostProjectRequest(BaseModel):
+    folder_path: str
+    port: Optional[int] = None
+
+
+@router.post("/host")
+def host_project_route(req: HostProjectRequest, db: Session = Depends(get_db)):
+    """Start local dev server or static host for project workspace."""
+    from app.services.project_adapter_service import project_adapter_service
+    try:
+        return project_adapter_service.host_workspace(req.folder_path, port=req.port, db=db)
+    except Exception as e:
+        logger.error(f"Failed to host project: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class StopHostRequest(BaseModel):
+    folder_path: Optional[str] = None
+    pid: Optional[int] = None
+
+
+@router.post("/stop-host")
+def stop_host_route(req: StopHostRequest):
+    """Stop active local dev server or static host."""
+    from app.services.project_adapter_service import project_adapter_service
+    try:
+        return project_adapter_service.stop_workspace_host(folder_path=req.folder_path, pid=req.pid)
+    except Exception as e:
+        logger.error(f"Failed to stop host: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+

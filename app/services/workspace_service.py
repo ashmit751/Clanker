@@ -1397,6 +1397,8 @@ class WorkspaceService:
             "package_manager": None,
             "test_cmd": None,
             "build_cmd": None,
+            "dev_cmd": None,
+            "is_web": False,
             "is_git": (p / ".git").exists(),
             "root_files": [],
         }
@@ -1412,16 +1414,38 @@ class WorkspaceService:
 
         has_node = "package.json" in entries
         has_python = any(f in entries for f in ("pyproject.toml", "requirements.txt", "setup.py", "pipfile")) or any(f.endswith(".py") for f in entries)
+        has_index_html = "index.html" in entries
 
-        if has_python and has_node:
+        if has_index_html and not has_node:
+            info["is_web"] = True
+            info["dev_cmd"] = "python -m http.server 3000"
+            if has_python:
+                info["type"] = "Web Application (Python Tests)"
+                info["language"] = "HTML / CSS / Python"
+                info["package_manager"] = "pip"
+                info["test_cmd"] = "pytest" if "pytest" in entries else "python -m unittest"
+                info["build_cmd"] = "python -m unittest"
+            else:
+                info["type"] = "Static Website"
+                info["language"] = "HTML / CSS / JS"
+                info["test_cmd"] = None
+                info["build_cmd"] = None
+        elif has_python and has_node:
             info["type"] = "Full-Stack (Python & Node)"
             info["language"] = "Python / JavaScript"
             info["package_manager"] = "pip & npm"
             info["test_cmd"] = "pytest"
             info["build_cmd"] = "python run.py" if "run.py" in entries else "npm run build"
+            info["dev_cmd"] = "npm run dev"
+            info["is_web"] = True
             try:
                 pkg = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
                 deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+                scripts = pkg.get("scripts", {})
+                if "dev" in scripts:
+                    info["dev_cmd"] = "npm run dev"
+                elif "start" in scripts:
+                    info["dev_cmd"] = "npm start"
                 if "next" in deps:
                     info["type"] = "Python & Next.js"
                 elif "vite" in deps:
@@ -1434,9 +1458,16 @@ class WorkspaceService:
             info["package_manager"] = "npm"
             info["test_cmd"] = "npm test"
             info["build_cmd"] = "npm run build"
+            info["dev_cmd"] = "npm run dev"
+            info["is_web"] = True
             try:
                 pkg = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
                 deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+                scripts = pkg.get("scripts", {})
+                if "dev" in scripts:
+                    info["dev_cmd"] = "npm run dev"
+                elif "start" in scripts:
+                    info["dev_cmd"] = "npm start"
                 if "next" in deps:
                     info["type"] = "Next.js"
                 elif "vite" in deps:
@@ -1454,7 +1485,23 @@ class WorkspaceService:
             info["language"] = "Python"
             info["package_manager"] = "pip / venv"
             info["test_cmd"] = "pytest"
-            info["build_cmd"] = "python run.py" if "run.py" in entries else "python main.py"
+            info["build_cmd"] = "python run.py" if "run.py" in entries else ("python main.py" if "main.py" in entries else "python -m unittest")
+            # Check for FastAPI / Flask web apps
+            main_file = (p / "main.py") if "main.py" in entries else ((p / "app.py") if "app.py" in entries else None)
+            if main_file:
+                content = main_file.read_text(encoding="utf-8", errors="ignore")[:2000]
+                if "FastAPI" in content or "fastapi" in content:
+                    info["type"] = "Python FastAPI"
+                    info["is_web"] = True
+                    info["dev_cmd"] = f"python -m uvicorn {main_file.stem}:app --reload --port 8000"
+                elif "Flask" in content or "flask" in content:
+                    info["type"] = "Python Flask"
+                    info["is_web"] = True
+                    info["dev_cmd"] = f"python {main_file.name}"
+                else:
+                    info["dev_cmd"] = f"python {main_file.name}"
+            elif "run.py" in entries:
+                info["dev_cmd"] = "python run.py"
         elif "cargo.toml" in entries or any(f.endswith(".rs") for f in entries):
             info["type"] = "Rust Project"
             info["language"] = "Rust"
@@ -1467,9 +1514,11 @@ class WorkspaceService:
             info["package_manager"] = "go"
             info["test_cmd"] = "go test ./..."
             info["build_cmd"] = "go build"
-        elif "index.html" in entries or any(f.endswith((".js", ".ts", ".html")) for f in entries):
+        elif any(f.endswith((".js", ".ts", ".html")) for f in entries):
             info["type"] = "Static Web / Scripts"
             info["language"] = "HTML / CSS / JS"
+            info["is_web"] = True
+            info["dev_cmd"] = "python -m http.server 3000"
 
         return info
 

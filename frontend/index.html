@@ -315,6 +315,10 @@
                 <span class="ide-btn-label">NEW REPO</span>
               </button>
               <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
+              <button class="ide-tool-btn ide-btn-compact active-green" id="ide-host-btn" onclick="hostActiveWorkspace()" title="Host Project Locally & Open Live Preview" style="font-weight:700;border-color:var(--green);color:var(--green)">
+                <span class="ide-btn-icon">⚡</span>
+                <span class="ide-btn-label" id="ide-host-btn-label">HOST & PREVIEW</span>
+              </button>
               <div class="ide-tech-pill ide-trust-pill" id="ide-trust-badge" onclick="openProjectTrustModal()" title="Project Trust & Security Permission Policy">🛡️ TRUSTED</div>
               <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openLocalAiSetupWizard()" title="Setup Local AI Models">
                 <span class="ide-btn-icon">⚡</span>
@@ -610,6 +614,8 @@
               <div class="ide-drawer-view" id="drawer-view-preview" style="display:none">
                 <div class="ide-preview-bar">
                   <button class="ide-mini-btn" onclick="refreshPreviewFrame()" title="Refresh Web Preview">🔄</button>
+                  <button class="btn btn-primary" id="btn-preview-start-host" onclick="hostActiveWorkspace()" style="font-size:11px;padding:3px 10px;font-weight:700">⚡ START HOST</button>
+                  <button class="btn btn-ghost" id="btn-preview-stop-host" onclick="stopActiveDevServer()" style="font-size:11px;padding:3px 10px;color:var(--red);border-color:var(--red);display:none">⏹ STOP SERVER</button>
                   <div class="ide-preview-url-box">
                     <span class="preview-url-icon">🌐</span>
                     <input type="text" class="ide-preview-url-input" id="ide-preview-url-input" value="http://localhost:3000" placeholder="http://localhost:3000" onkeydown="handlePreviewUrlKey(event)" />

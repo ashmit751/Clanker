@@ -53,9 +53,18 @@ async def chat_stream(
         "try again", "do it", "own man", "on your own", "run stuff"
     )
     user_lower = user_message.lower()
+    is_host_request = any(k in user_lower for k in ("host", "serve", "preview", "start server", "run dev", "start website", "host website", "launch site"))
     is_action_request = any(k in user_lower for k in action_keywords)
 
-    if is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
+    if is_host_request and ollama_messages and ollama_messages[-1]["role"] == "user":
+        host_directive = (
+            "\n\n[MANDATORY HOSTING DIRECTIVE: The user wants to host and preview this project locally. "
+            "Call <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL> right now to start the local dev or preview server. "
+            "DO NOT claim the project is hosted without executing the host_project tool. "
+            "DO NOT execute 'npm start' unless 'package.json' exists in this project.]"
+        )
+        ollama_messages[-1]["content"] += host_directive
+    elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
             "\n\n[MANDATORY ACTION DIRECTIVE: Ashmit wants you to take action and execute this directly on the workstation. "
             "DO NOT give instructions to the user. "
@@ -277,6 +286,9 @@ async def chat_stream(
             "execute_terminal_command",
             "run_command",
             "execute_command",
+            "host_project",
+            "stop_project_host",
+            "create_project",
             "list_background_processes",
             "stop_background_process",
         }

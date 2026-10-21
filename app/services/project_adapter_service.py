@@ -9,6 +9,7 @@ import json
 import shutil
 import subprocess
 import logging
+import socket
 from enum import Enum
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -1178,6 +1179,173 @@ class ProjectAdapterService:
             "repo_url": repo_url,
             "detected_type": detected,
         }
+
+    # ─── Universal Project Hosting & Preview ─────────────────────────────────
+
+    def detect_host_command(self, folder_path: str, port: Optional[int] = None) -> Dict[str, Any]:
+        """
+        Inspect any workspace and determine the best hosting command, port, and project type.
+        """
+        p = Path(folder_path).resolve()
+        entries = [f.name.lower() for f in p.iterdir() if f.is_file()] if p.exists() and p.is_dir() else []
+
+        def find_free_port(preferred: int = 3000) -> int:
+            for cand in [preferred, 5173, 8000, 8080, 3001, 3002, 5174, 8001]:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.settimeout(0.3)
+                    if s.connect_ex(("127.0.0.1", cand)) != 0:
+                        return cand
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("", 0))
+                return s.getsockname()[1]
+
+        # 1. Node / Web projects (package.json)
+        if "package.json" in entries:
+            try:
+                pkg_data = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
+                scripts = pkg_data.get("scripts", {})
+                deps = {**pkg_data.get("dependencies", {}), **pkg_data.get("devDependencies", {})}
+
+                if "dev" in scripts:
+                    cmd = "npm run dev"
+                elif "start" in scripts:
+                    cmd = "npm start"
+                elif "serve" in scripts:
+                    cmd = "npm run serve"
+                elif "server.js" in entries:
+                    cmd = "node server.js"
+                elif "index.js" in entries:
+                    cmd = "node index.js"
+                else:
+                    cmd = "npm start"
+
+                target_port = port or find_free_port(5173 if "vite" in deps else 3000)
+                return {
+                    "type": "node",
+                    "cmd": cmd,
+                    "default_port": target_port,
+                    "is_web": True,
+                    "description": "Node.js / Web Application",
+                }
+            except Exception:
+                pass
+
+        # 2. Static Web (index.html present in root or immediate subfolder)
+        if "index.html" in entries:
+            target_port = port or find_free_port(3000)
+            return {
+                "type": "static-web",
+                "cmd": f"python -m http.server {target_port}",
+                "default_port": target_port,
+                "is_web": True,
+                "description": "Static Website (HTML/CSS/JS)",
+            }
+
+        # 3. Python FastAPI / Flask
+        if "main.py" in entries or "app.py" in entries:
+            file_to_check = (p / "main.py") if "main.py" in entries else (p / "app.py")
+            content = file_to_check.read_text(encoding="utf-8", errors="ignore")[:3000]
+            if "FastAPI" in content or "fastapi" in content:
+                target_port = port or find_free_port(8000)
+                cmd = f"python -m uvicorn main:app --reload --port {target_port}" if "main.py" in entries else f"python -m uvicorn app:app --reload --port {target_port}"
+                return {
+                    "type": "python-fastapi",
+                    "cmd": cmd,
+                    "default_port": target_port,
+                    "is_web": True,
+                    "description": "FastAPI Web Application",
+                }
+            elif "Flask" in content or "flask" in content:
+                target_port = port or find_free_port(5000)
+                return {
+                    "type": "python-flask",
+                    "cmd": f"python {file_to_check.name}",
+                    "default_port": target_port,
+                    "is_web": True,
+                    "description": "Flask Web Application",
+                }
+
+        # 4. Python run.py
+        if "run.py" in entries:
+            target_port = port or find_free_port(8000)
+            return {
+                "type": "python-script",
+                "cmd": "python run.py",
+                "default_port": target_port,
+                "is_web": True,
+                "description": "Python Application Runner",
+            }
+
+        # 5. Check if any HTML files exist
+        html_files = list(p.glob("*.html"))
+        if html_files:
+            target_port = port or find_free_port(3000)
+            return {
+                "type": "static-web",
+                "cmd": f"python -m http.server {target_port}",
+                "default_port": target_port,
+                "is_web": True,
+                "description": "Static Web Preview",
+            }
+
+        # 6. Fallback generic preview
+        target_port = port or find_free_port(3000)
+        return {
+            "type": "general",
+            "cmd": f"python -m http.server {target_port}",
+            "default_port": target_port,
+            "is_web": True,
+            "description": "General Workspace File Preview",
+        }
+
+    def host_workspace(self, folder_path: str, port: Optional[int] = None, db: Optional[Any] = None) -> Dict[str, Any]:
+        """Universally start or report running local dev server for a workspace."""
+        from app.services.workspace_service import workspace_service
+        p = str(Path(folder_path).resolve())
+
+        # Check if already running
+        existing = [proc for proc in workspace_service.list_background_processes() if proc.get("cwd") == p]
+        if existing:
+            first = existing[0]
+            return {
+                "success": True,
+                "status": "ALREADY_RUNNING",
+                "pid": first["pid"],
+                "url": first.get("url") or f"http://localhost:{first.get('port', 3000)}",
+                "port": first.get("port"),
+                "command": first.get("command"),
+                "verified_live": first.get("verified_live", True),
+                "message": f"Dev server already running at {first.get('url')} (PID: {first['pid']})",
+            }
+
+        plan = self.detect_host_command(p, port=port)
+        cmd = plan["cmd"]
+        res = workspace_service.run_command(p, command=cmd, is_daemon=True, db=db)
+        res["project_type"] = plan["type"]
+        res["description"] = plan["description"]
+        if not res.get("url") and plan.get("default_port"):
+            res["url"] = f"http://localhost:{plan['default_port']}"
+            res["port"] = plan["default_port"]
+        return res
+
+    def stop_workspace_host(self, folder_path: Optional[str] = None, pid: Optional[int] = None) -> Dict[str, Any]:
+        """Stop running dev servers for a workspace or by PID."""
+        from app.services.workspace_service import workspace_service
+        stopped = []
+        if pid:
+            res = workspace_service.stop_background_process(int(pid))
+            return {"success": res.get("success", False), "stopped_pids": [pid] if res.get("success") else []}
+
+        if folder_path:
+            p = str(Path(folder_path).resolve())
+            for proc in workspace_service.list_background_processes():
+                if proc.get("cwd") == p:
+                    res = workspace_service.stop_background_process(proc["pid"])
+                    if res.get("success"):
+                        stopped.append(proc["pid"])
+            return {"success": True, "stopped_pids": stopped, "count": len(stopped)}
+
+        return {"success": False, "error": "Specify folder_path or pid"}
 
     # ─── Recent Projects Management ──────────────────────────────────────────
 
