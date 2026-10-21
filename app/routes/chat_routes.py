@@ -53,6 +53,7 @@ class UndoToMessageRequest(BaseModel):
     message_id: int
     folder_path: Optional[str] = None
     restore_files: bool = True
+    revert_files: Optional[bool] = None
     delete_target: bool = False
 
 
@@ -328,8 +329,9 @@ def undo_to_message_route(
 
     restored_files = []
     cp_id = target_msg.checkpoint_id
+    should_restore = req.restore_files if req.revert_files is None else req.revert_files
 
-    if req.restore_files and req.folder_path:
+    if should_restore and req.folder_path:
         # 1. Try message checkpoint_id
         if cp_id:
             try:
