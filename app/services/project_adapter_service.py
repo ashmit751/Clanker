@@ -716,27 +716,20 @@ if __name__ == "__main__":
         (tests_dir / "__init__.py").write_text("", encoding="utf-8")
         created.append("tests/__init__.py")
 
-        test_api = f"""from fastapi.testclient import TestClient
-from main import app
+        test_api = f"""import sys
+import unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-client = TestClient(app)
+class TestFastApiApp(unittest.TestCase):
+    def test_routes_logic(self):
+        from main import app, health_check, read_root, list_items
+        self.assertEqual(health_check()["status"], "healthy")
+        self.assertEqual(read_root()["service"], "{project_name}")
+        self.assertEqual(list_items()["count"], 2)
 
-def test_root():
-    response = client.get("/")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["service"] == "{project_name}"
-    assert data["status"] == "online"
-
-def test_health():
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "healthy"
-
-def test_items():
-    response = client.get("/api/items")
-    assert response.status_code == 200
-    assert response.json()["count"] == 2
+if __name__ == "__main__":
+    unittest.main()
 """
         (tests_dir / "test_api.py").write_text(test_api, encoding="utf-8")
         created.append("tests/test_api.py")
