@@ -81,6 +81,39 @@ def extract_tool_calls(text: str) -> list[dict]:
                     calls.append({"tool": "run_terminal_command", "args": {"command": raw}})
                     break
 
+    # 5. Fallback: Model output a code block for a full file/page without wrapping in <TOOL_CALL>
+    if not calls:
+        for match in re.finditer(r"```([a-zA-Z0-9_-]*)\s*\n([\s\S]*?)\n```", text):
+            lang = (match.group(1) or "").strip().lower()
+            code = match.group(2).strip()
+            if not code or len(code) < 15:
+                continue
+
+            target_file = None
+            first_lines = code.split("\n")[:3]
+            for fl in first_lines:
+                fl_clean = fl.strip()
+                m_fn = re.search(r"(?:<!--|/\*|//|#)\s*([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]+)\s*(?:-->|\*/)?", fl_clean)
+                if m_fn:
+                    candidate = m_fn.group(1).strip()
+                    if not candidate.startswith("http") and not candidate.startswith("//"):
+                        target_file = candidate
+                        break
+
+            # If HTML structure is found, target index.html by default
+            if not target_file and (lang == "html" or "<!doctype html" in code.lower() or "<html" in code.lower()):
+                target_file = "index.html"
+
+            if target_file:
+                calls.append({
+                    "tool": "write_workspace_file",
+                    "args": {
+                        "file_path": target_file,
+                        "content": code,
+                    }
+                })
+                break
+
     return calls
 
 

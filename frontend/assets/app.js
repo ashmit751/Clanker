@@ -4631,6 +4631,9 @@ async function sendIdeMessage() {
 
   ideState.currentAbortController = new AbortController();
 
+  const isActionPrompt = /\b(turn|page|landing|table|create|write|make|change|modify|replace|code|design|component|style|css|html|build|fix|add|update|install|run|test|execute)\b/i.test(text);
+  const shouldDeliberate = Boolean(ideState.deliberation) && !isActionPrompt;
+
   try {
     const resp = await fetch(`/api/chat/conversations/${ideState.conversationId}/send`, {
       method: "POST",
@@ -4640,7 +4643,7 @@ async function sendIdeMessage() {
         message: promptPayload,
         raw_user_message: text,
         model: modelChoice,
-        deliberate: ideState.deliberation,
+        deliberate: shouldDeliberate,
         checkpoint_id: createdCheckpointId,
       }),
     });

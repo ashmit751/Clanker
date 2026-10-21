@@ -56,8 +56,11 @@ async def chat_stream(
     # ── Check for Action & Terminal Execution Intent ─────────────────────────
     action_keywords = (
         "host", "serve", "server", "install", "npm", "pip", "run", "start",
-        "test", "build", "execute", "edit", "fix", "create file", "write file",
-        "terminal", "git", "deploy", "setup", "compile", "delete", "remove",
+        "test", "build", "execute", "edit", "fix", "create", "write", "make",
+        "turn", "change", "update", "modify", "replace", "add", "remove", "delete",
+        "page", "landing", "table", "button", "header", "footer", "card", "nav",
+        "design", "style", "css", "html", "js", "ts", "component", "code",
+        "terminal", "git", "deploy", "setup", "compile", "refactor", "implement",
         "add package", "install package", "start website", "host website", "launch",
         "try again", "do it", "own man", "on your own", "run stuff"
     )
@@ -83,16 +86,19 @@ async def chat_stream(
         ollama_messages[-1]["content"] += host_directive
     elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
-            "\n\n[MANDATORY ACTION DIRECTIVE: Ashmit wants you to take action and execute this directly on the workstation. "
-            "DO NOT give instructions to the user. "
-            "DO NOT output manual code blocks or tell the user to run commands. "
-            "Execute the action right now using <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL> "
-            "(or edit_workspace_file / write_workspace_file). "
-            "POWERSHELL RULE: Compound commands will be safely deconstructed into execution steps automatically.]"
+            "\n\n[MANDATORY CODING & ACTION DIRECTIVE: The user wants you to actively write, edit, or create files to fulfill their request right now. "
+            "DO NOT just describe the changes, give advice, or talk about READMEs or deployment. "
+            "DO NOT output manual markdown code blocks for the user to copy. "
+            "You MUST call the workspace tools right now: "
+            "<TOOL_CALL>{\"tool\": \"write_workspace_file\", \"args\": {\"file_path\": \"...\", \"content\": \"...\"}}</TOOL_CALL> "
+            "or <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"old_str\": \"...\", \"new_str\": \"...\"}}</TOOL_CALL> "
+            "or <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>. "
+            "Apply the actual changes to the files now.]"
         )
         ollama_messages[-1]["content"] += action_directive
 
     # ── Check for Dual-Mind Deliberation Intent ────────────────────────────────
+    # Direct coding / action requests ALWAYS take priority over theoretical deliberation
     deliberation_triggers = (
         "both llms", "both the llms", "both models", "second model", "second llm",
         "peer review", "dual mind", "dual model", "deliberate",
@@ -100,7 +106,8 @@ async def chat_stream(
         "council of models", "cross check each other", "discuss some work",
         "discuss this work", "finalized by both", "both of the llms",
     )
-    is_deliberation = bool(deliberate) or any(t in user_message.lower() for t in deliberation_triggers)
+    is_explicit_deliberation_text = any(t in user_lower for t in deliberation_triggers)
+    is_deliberation = (bool(deliberate) or is_explicit_deliberation_text) and not is_action_request
 
     if is_deliberation:
         from app.services.deliberation_service import CRITIC_SYSTEM_PROMPT, CONSENSUS_SYSTEM_PROMPT
