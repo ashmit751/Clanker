@@ -5647,5 +5647,25 @@ body.resizing-y .ide-resizer {
   background: rgba(0, 240, 255, 0.08);
 }
 
+/* Universal Project Template Scaffolding Cards */
+.template-card {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 4px;
+  padding: 12px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+.template-card:hover {
+  border-color: var(--cyan);
+  background: var(--deep);
+}
+.template-card.selected {
+  border-color: var(--cyan);
+  background: var(--deep);
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.2);
+}
+
 
 

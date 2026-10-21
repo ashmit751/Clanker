@@ -2384,8 +2384,11 @@ function createMonacoInstance() {
 
 async function loadIdeWorkspaces() {
   try {
-    const list = await API.get("/api/workspace/workspaces");
-    ideState.workspaces = list;
+    const [list, recentList] = await Promise.all([
+      API.get("/api/workspace/workspaces").catch(() => []),
+      API.get("/api/workspace/recent-projects").catch(() => [])
+    ]);
+    ideState.workspaces = list || [];
     const selectEl = document.getElementById("ide-workspace-select");
     if (!selectEl) return;
     selectEl.innerHTML = "";
@@ -2393,21 +2396,44 @@ async function loadIdeWorkspaces() {
     const savedLast = localStorage.getItem("clanker_last_workspace");
     let chosenWs = null;
 
-    list.forEach((ws) => {
-      const opt = document.createElement("option");
-      opt.value = ws.path;
-      opt.textContent = ws.name;
-      if (savedLast && ws.path === savedLast) {
-        opt.selected = true;
-        chosenWs = ws.path;
-      } else if (ws.is_current && !chosenWs) {
-        opt.selected = true;
-        chosenWs = ws.path;
-      }
-      selectEl.appendChild(opt);
-    });
+    if (list && list.length > 0) {
+      const groupWorkspaces = document.createElement("optgroup");
+      groupWorkspaces.label = "ACTIVE WORKSPACES";
+      list.forEach((ws) => {
+        const opt = document.createElement("option");
+        opt.value = ws.path;
+        opt.textContent = ws.name;
+        if (savedLast && ws.path === savedLast) {
+          opt.selected = true;
+          chosenWs = ws.path;
+        } else if (ws.is_current && !chosenWs) {
+          opt.selected = true;
+          chosenWs = ws.path;
+        }
+        groupWorkspaces.appendChild(opt);
+      });
+      selectEl.appendChild(groupWorkspaces);
+    }
 
-    ideState.activeWorkspace = chosenWs || (list.length > 0 ? list[0].path : null);
+    const existingPaths = new Set((list || []).map((w) => w.path));
+    const validRecents = (recentList || []).filter((r) => r.exists && !existingPaths.has(r.path));
+    if (validRecents.length > 0) {
+      const groupRecent = document.createElement("optgroup");
+      groupRecent.label = "RECENT PROJECTS";
+      validRecents.forEach((rec) => {
+        const opt = document.createElement("option");
+        opt.value = rec.path;
+        opt.textContent = `${rec.name} (${rec.project_type || "project"})`;
+        if (savedLast && rec.path === savedLast && !chosenWs) {
+          opt.selected = true;
+          chosenWs = rec.path;
+        }
+        groupRecent.appendChild(opt);
+      });
+      selectEl.appendChild(groupRecent);
+    }
+
+    ideState.activeWorkspace = chosenWs || (list && list.length > 0 ? list[0].path : null);
     if (ideState.activeWorkspace) {
       updateTerminalCwdPill(ideState.activeWorkspace);
       await switchWorkspace(ideState.activeWorkspace, false);
@@ -3830,6 +3856,236 @@ async function submitCreateGitHubRepo() {
     if (btn) {
       btn.disabled = false;
       btn.textContent = "⚡ CREATE ON GITHUB";
+    }
+  }
+}
+
+// ─── Universal Project Creation & Template Selection ────────────────────────
+
+let selectedProjectTemplate = "react-vite-ts";
+let availableProjectTemplates = [];
+
+async function openNewProjectModal() {
+  const nameInput = document.getElementById("new-proj-name-input");
+  if (nameInput) nameInput.value = "";
+  updateNewProjectPathPreview();
+
+  const statusDiv = document.getElementById("new-proj-status");
+  if (statusDiv) statusDiv.style.display = "none";
+  const btn = document.getElementById("btn-submit-create-project");
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = "🚀 CREATE & OPEN PROJECT";
+  }
+
+  openModal("modal-new-project");
+  setTimeout(() => { if (nameInput) nameInput.focus(); }, 100);
+
+  // Load templates from API
+  const grid = document.getElementById("new-proj-templates-grid");
+  const prereqSummary = document.getElementById("template-prereq-summary");
+  try {
+    const templates = await API.get("/api/workspace/templates");
+    availableProjectTemplates = templates;
+    if (grid) {
+      grid.innerHTML = "";
+      templates.forEach((t, idx) => {
+        const card = document.createElement("div");
+        card.className = `template-card ${t.type === selectedProjectTemplate || idx === 0 ? "selected" : ""}`;
+        if (idx === 0 && !selectedProjectTemplate) selectedProjectTemplate = t.type;
+        card.id = `template-card-${t.type}`;
+        card.onclick = () => selectTemplateCard(t.type);
+
+        const isReady = t.ready_to_create;
+        const icon = t.is_web ? "🌐" : "⚙️";
+        card.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <span style="font-weight:700;color:var(--text-bright);font-size:12px">${icon} ${t.display_name}</span>
+            <span style="font-size:10px;padding:2px 6px;border-radius:2px;font-weight:700;background:${isReady ? 'rgba(0,255,160,0.15)' : 'rgba(255,60,60,0.15)'};color:${isReady ? 'var(--green)' : 'var(--red)'}">
+              ${isReady ? 'READY' : 'MISSING TOOLS'}
+            </span>
+          </div>
+          <div style="color:var(--text-muted);font-size:11px;line-height:1.3;margin-bottom:8px">${t.description}</div>
+          <div style="font-size:10px;color:var(--text-muted);display:flex;gap:6px;flex-wrap:wrap">
+            ${t.required_tools.map(tool => `<span style="background:var(--card-dark);padding:1px 5px;border-radius:2px;border:1px solid var(--border)">${tool}</span>`).join('')}
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+      if (prereqSummary) prereqSummary.textContent = `${templates.filter(t => t.ready_to_create).length} of ${templates.length} templates available on this workstation`;
+    }
+  } catch (err) {
+    if (grid) grid.innerHTML = `<div class="empty-state" style="color:var(--red)">Failed to load templates: ${err.message}</div>`;
+  }
+}
+
+function selectTemplateCard(templateType) {
+  selectedProjectTemplate = templateType;
+  document.querySelectorAll(".template-card").forEach(el => el.classList.remove("selected"));
+  const chosen = document.getElementById(`template-card-${templateType}`);
+  if (chosen) chosen.classList.add("selected");
+}
+
+function updateNewProjectPathPreview() {
+  const name = (document.getElementById("new-proj-name-input")?.value || "").trim().replace(/[^a-zA-Z0-9_\-\.]/g, "-");
+  const loc = (document.getElementById("new-proj-location-input")?.value || "C:\\Users\\win10\\Documents\\GitHub\\").trim();
+  const preview = document.getElementById("new-proj-target-preview");
+  if (preview) {
+    const sep = loc.endsWith("\\") || loc.endsWith("/") ? "" : "\\";
+    preview.textContent = name ? `${loc}${sep}${name}` : `${loc}${sep}<name>`;
+  }
+}
+
+async function submitCreateUniversalProject() {
+  const nameInput = document.getElementById("new-proj-name-input");
+  const rawName = (nameInput?.value || "").trim();
+  if (!rawName) {
+    toast("Please enter a project name", "warning");
+    if (nameInput) nameInput.focus();
+    return;
+  }
+  const name = rawName.replace(/[^a-zA-Z0-9_\-\.]/g, "-");
+  const location = (document.getElementById("new-proj-location-input")?.value || "C:\\Users\\win10\\Documents\\GitHub\\").trim();
+  const templateType = selectedProjectTemplate || "react-vite-ts";
+
+  const btn = document.getElementById("btn-submit-create-project");
+  const statusDiv = document.getElementById("new-proj-status");
+
+  try {
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "SCAFFOLDING PROJECT...";
+    }
+    if (statusDiv) {
+      statusDiv.style.display = "block";
+      statusDiv.style.background = "rgba(0, 240, 255, 0.1)";
+      statusDiv.style.border = "1px solid var(--cyan)";
+      statusDiv.style.color = "var(--cyan)";
+      statusDiv.innerHTML = `<span>⏳</span> Creating project <strong>${name}</strong> with ${templateType}...`;
+    }
+
+    const res = await API.post("/api/workspace/project/create", {
+      name: name,
+      location: location,
+      project_type: templateType,
+    });
+
+    if (res.success && res.path) {
+      toast(`Project ${name} created successfully!`, "success");
+      closeModal("modal-new-project");
+
+      // Switch to new workspace and navigate terminals
+      await loadIdeWorkspaces();
+      await switchWorkspace(res.path, true);
+    }
+  } catch (err) {
+    toast(`Failed to create project: ${err.message}`, "error");
+    if (statusDiv) {
+      statusDiv.style.display = "block";
+      statusDiv.style.background = "rgba(255, 60, 60, 0.15)";
+      statusDiv.style.border = "1px solid var(--red)";
+      statusDiv.style.color = "var(--red)";
+      statusDiv.textContent = `Error: ${err.message}`;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🚀 CREATE & OPEN PROJECT";
+    }
+  }
+}
+
+// ─── Git Clone Modal Functions ──────────────────────────────────────────────
+
+function openCloneRepoModal() {
+  const urlInput = document.getElementById("clone-repo-url-input");
+  if (urlInput) urlInput.value = "";
+  const nameInput = document.getElementById("clone-repo-name-input");
+  if (nameInput) nameInput.value = "";
+  updateCloneRepoPathPreview();
+
+  const statusDiv = document.getElementById("clone-repo-status");
+  if (statusDiv) statusDiv.style.display = "none";
+  const btn = document.getElementById("btn-submit-clone-repo");
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = "📥 CLONE REPOSITORY";
+  }
+
+  openModal("modal-clone-repo");
+  setTimeout(() => { if (urlInput) urlInput.focus(); }, 100);
+}
+
+function updateCloneRepoPathPreview() {
+  const url = (document.getElementById("clone-repo-url-input")?.value || "").trim();
+  const customName = (document.getElementById("clone-repo-name-input")?.value || "").trim();
+  let repoName = customName;
+  if (!repoName && url) {
+    const m = url.match(/\/([^\/]+?)(?:\.git)?$/);
+    if (m) repoName = m[1];
+  }
+  const loc = (document.getElementById("clone-repo-dest-input")?.value || "C:\\Users\\win10\\Documents\\GitHub\\").trim();
+  const preview = document.getElementById("clone-repo-preview-path");
+  if (preview) {
+    const sep = loc.endsWith("\\") || loc.endsWith("/") ? "" : "\\";
+    preview.textContent = repoName ? `${loc}${sep}${repoName}` : `${loc}${sep}<repo>`;
+  }
+}
+
+async function submitCloneGitRepository() {
+  const urlInput = document.getElementById("clone-repo-url-input");
+  const url = (urlInput?.value || "").trim();
+  if (!url) {
+    toast("Please enter a Git repository URL", "warning");
+    if (urlInput) urlInput.focus();
+    return;
+  }
+  const dest = (document.getElementById("clone-repo-dest-input")?.value || "C:\\Users\\win10\\Documents\\GitHub\\").trim();
+  const name = (document.getElementById("clone-repo-name-input")?.value || "").trim();
+
+  const btn = document.getElementById("btn-submit-clone-repo");
+  const statusDiv = document.getElementById("clone-repo-status");
+
+  try {
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "CLONING REPOSITORY...";
+    }
+    if (statusDiv) {
+      statusDiv.style.display = "block";
+      statusDiv.style.background = "rgba(0, 240, 255, 0.1)";
+      statusDiv.style.border = "1px solid var(--cyan)";
+      statusDiv.style.color = "var(--cyan)";
+      statusDiv.innerHTML = `<span>⏳</span> Cloning <strong>${url}</strong> into local workspace...`;
+    }
+
+    const res = await API.post("/api/workspace/project/clone", {
+      repo_url: url,
+      destination_dir: dest,
+      name: name || null,
+    });
+
+    if (res.success && res.path) {
+      toast(`Cloned ${res.project_name} successfully!`, "success");
+      closeModal("modal-clone-repo");
+
+      // Switch to new workspace and navigate terminals
+      await loadIdeWorkspaces();
+      await switchWorkspace(res.path, true);
+    }
+  } catch (err) {
+    toast(`Failed to clone: ${err.message}`, "error");
+    if (statusDiv) {
+      statusDiv.style.display = "block";
+      statusDiv.style.background = "rgba(255, 60, 60, 0.15)";
+      statusDiv.style.border = "1px solid var(--red)";
+      statusDiv.style.color = "var(--red)";
+      statusDiv.textContent = `Error: ${err.message}`;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "📥 CLONE REPOSITORY";
     }
   }
 }

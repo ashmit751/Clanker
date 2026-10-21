@@ -302,6 +302,14 @@
                   <option value="">LOADING WORKSPACES...</option>
                 </select>
               </div>
+              <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openNewProjectModal()" title="Create New Project from Universal Templates">
+                <span class="ide-btn-icon">🚀</span>
+                <span class="ide-btn-label">NEW PROJECT</span>
+              </button>
+              <button class="ide-tool-btn ide-btn-compact" onclick="openCloneRepoModal()" title="Clone Remote Git Repository">
+                <span class="ide-btn-icon">📥</span>
+                <span class="ide-btn-label">CLONE</span>
+              </button>
               <button class="ide-tool-btn ide-btn-compact active-accent" onclick="openCreateRepoModal()" title="Create New Repository on GitHub">
                 <span class="ide-btn-icon">🐙</span>
                 <span class="ide-btn-label">NEW REPO</span>
@@ -1357,6 +1365,92 @@
       <button class="btn btn-primary" id="btn-submit-create-repo" onclick="submitCreateGitHubRepo()">⚡ CREATE ON GITHUB</button>
     </div>
   </div>
+</div>
+
+<!-- Universal New Project Scaffolding Modal -->
+<div class="modal-overlay" id="modal-new-project" style="display:none">
+  <div class="modal" style="width:680px;max-width:94vw">
+    <div class="modal-header">
+      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px;font-size:14px">
+        <span>🚀</span> CREATE NEW PROJECT // UNIVERSAL WORKSPACE
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-new-project')">×</button>
+    </div>
+    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="color:var(--text-bright);font-weight:700">PROJECT NAME <span style="color:var(--cyan)">*</span></label>
+          <input type="text" id="new-proj-name-input" class="ide-input" placeholder="e.g. my-awesome-app" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateNewProjectPathPreview()" />
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="color:var(--text-bright);font-weight:700">DESTINATION DIRECTORY</label>
+          <input type="text" id="new-proj-location-input" class="ide-input" value="C:\Users\win10\Documents\GitHub\" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateNewProjectPathPreview()" />
+        </div>
+      </div>
+
+      <div style="color:var(--text-bright);font-weight:700;display:flex;align-items:center;justify-content:space-between">
+        <span>SELECT PROJECT TEMPLATE:</span>
+        <span style="color:var(--text-muted);font-size:11px" id="template-prereq-summary">Checking prerequisites...</span>
+      </div>
+
+      <!-- Template Cards Grid -->
+      <div id="new-proj-templates-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:10px;max-height:300px;overflow-y:auto;padding-right:4px">
+        <div class="empty-state">LOADING PROJECT TEMPLATES...</div>
+      </div>
+
+      <div style="background:var(--deep);border:1px dashed var(--border);padding:10px;border-radius:2px">
+        <div style="color:var(--text-muted);font-size:11px;margin-bottom:2px">PROJECT TARGET DIRECTORY:</div>
+        <div style="color:var(--cyan);font-weight:700;word-break:break-all" id="new-proj-target-preview">C:\Users\win10\Documents\GitHub\&lt;name&gt;</div>
+      </div>
+
+      <div id="new-proj-status" style="display:none;padding:8px;border-radius:2px;font-size:11px"></div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn btn-ghost" onclick="closeModal('modal-new-project')">CANCEL</button>
+      <button class="btn btn-primary" id="btn-submit-create-project" onclick="submitCreateUniversalProject()">🚀 CREATE & OPEN PROJECT</button>
+    </div>
+  </div>
+</div>
+
+<!-- Git Clone Repository Modal -->
+<div class="modal-overlay" id="modal-clone-repo" style="display:none">
+  <div class="modal" style="width:540px;max-width:92vw">
+    <div class="modal-header">
+      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px;font-size:14px">
+        <span>📥</span> CLONE GIT REPOSITORY
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-clone-repo')">×</button>
+    </div>
+    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <label style="color:var(--text-bright);font-weight:700">GIT REPOSITORY URL <span style="color:var(--cyan)">*</span></label>
+        <input type="text" id="clone-repo-url-input" class="ide-input" placeholder="https://github.com/owner/repository.git" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateCloneRepoPathPreview()" onkeydown="if(event.key==='Enter') submitCloneGitRepository()" />
+      </div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px">
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="color:var(--text-bright);font-weight:700">DESTINATION DIRECTORY</label>
+          <input type="text" id="clone-repo-dest-input" class="ide-input" value="C:\Users\win10\Documents\GitHub\" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateCloneRepoPathPreview()" />
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="color:var(--text-bright);font-weight:700">NAME (OPTIONAL)</label>
+          <input type="text" id="clone-repo-name-input" class="ide-input" placeholder="auto" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateCloneRepoPathPreview()" />
+        </div>
+      </div>
+
+      <div style="background:var(--deep);border:1px dashed var(--border);padding:10px;border-radius:2px">
+        <div style="color:var(--text-muted);font-size:11px;margin-bottom:2px">CLONE TARGET DESTINATION:</div>
+        <div style="color:var(--cyan);font-weight:700;word-break:break-all" id="clone-repo-preview-path">C:\Users\win10\Documents\GitHub\&lt;repo&gt;</div>
+      </div>
+
+      <div id="clone-repo-status" style="display:none;padding:8px;border-radius:2px;font-size:11px"></div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
+      <button class="btn btn-ghost" onclick="closeModal('modal-clone-repo')">CANCEL</button>
+      <button class="btn btn-primary" id="btn-submit-clone-repo" onclick="submitCloneGitRepository()">📥 CLONE REPOSITORY</button>
+    </div>
+  </div>
+</div>
+
 <!-- Create New Workflow Modal -->
 <div class="modal-overlay" id="modal-new-workflow">
   <div class="modal" style="width:420px">
