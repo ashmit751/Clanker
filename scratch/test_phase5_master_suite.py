@@ -17,6 +17,7 @@ Tests:
 import sys
 import os
 import time
+import json
 import shutil
 import urllib.request
 import urllib.error
@@ -47,7 +48,8 @@ from app.ai.tools import (
 )
 
 BASE_QA_DIR = Path(r"C:\Clanker-QA\phase5-tests")
-py_exe = sys.executable
+venv_py = PROJECT_ROOT / "venv" / "Scripts" / "python.exe"
+py_exe = str(venv_py) if venv_py.exists() else sys.executable
 
 def setup_clean_env():
     if BASE_QA_DIR.exists():
@@ -395,7 +397,8 @@ def test_g_existing_git_repository():
 
         # Check git status
         st_res = workspace_service.get_git_status(str(target), db=db)
-        assert "app.py" in [m["file"] for m in st_res.get("modified", [])]
+        changed_files = [m["file"] for m in st_res.get("files", [])]
+        assert "app.py" in changed_files, f"app.py should be in changed files: {changed_files}"
         print("  [OK] Git status reflects actual modified files.")
 
         print("  -> TEST G PASSED PERFECTLY")
