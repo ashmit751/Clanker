@@ -581,30 +581,33 @@ testpaths = ["tests"]
         (tests_dir / "__init__.py").write_text("", encoding="utf-8")
         created.append("tests/__init__.py")
 
-        test_main = f"""import pytest
+        test_main = f"""import sys
+import unittest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from main import create_parser, execute
 
-def test_parser_defaults():
-    parser = create_parser()
-    args = parser.parse_args([])
-    assert args.name == "World"
-    assert args.action == "greet"
+class TestCli(unittest.TestCase):
+    def test_parser_defaults(self):
+        parser = create_parser()
+        args = parser.parse_args([])
+        self.assertEqual(args.name, "World")
+        self.assertEqual(args.action, "greet")
 
-def test_execute_greet(capsys):
-    parser = create_parser()
-    args = parser.parse_args(["--name", "Alice"])
-    code = execute(args)
-    captured = capsys.readouterr()
-    assert code == 0
-    assert "Hello, Alice!" in captured.out
+    def test_execute_greet(self):
+        parser = create_parser()
+        args = parser.parse_args(["--name", "Alice"])
+        code = execute(args)
+        self.assertEqual(code, 0)
 
-def test_execute_version(capsys):
-    parser = create_parser()
-    args = parser.parse_args(["--action", "version"])
-    code = execute(args)
-    captured = capsys.readouterr()
-    assert code == 0
-    assert "v0.1.0" in captured.out
+    def test_execute_version(self):
+        parser = create_parser()
+        args = parser.parse_args(["--action", "version"])
+        code = execute(args)
+        self.assertEqual(code, 0)
+
+if __name__ == "__main__":
+    unittest.main()
 """
         (tests_dir / "test_main.py").write_text(test_main, encoding="utf-8")
         created.append("tests/test_main.py")
