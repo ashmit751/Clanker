@@ -4375,6 +4375,12 @@ function handleIdeInputKey(e) {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     sendIdeMessage();
+  } else if (e.key === "ArrowUp") {
+    const input = document.getElementById("ide-chat-input");
+    if (input && input.value.trim() === "" && !ideState.isAssistantBusy) {
+      e.preventDefault();
+      editLastIdeUserMessage();
+    }
   }
 }
 
@@ -4414,11 +4420,27 @@ async function sendIdeMessage() {
   ideState.isAssistantBusy = true;
   document.getElementById("ide-send-btn").disabled = true;
 
-  appendIdeChatMessage("user", text);
-
   if (window.innerWidth <= 768) {
     setIdeMobileView("assistant");
   }
+
+  // Create automatic task checkpoint for safe rollback BEFORE applying changes
+  let createdCheckpointId = null;
+  if (ideState.activeWorkspace) {
+    try {
+      const cpRes = await API.post("/api/workspace/checkpoint", {
+        folder_path: ideState.activeWorkspace,
+        description: "Auto-checkpoint before: " + text.slice(0, 45),
+      });
+      if (cpRes && cpRes.checkpoint_id) {
+        createdCheckpointId = cpRes.checkpoint_id;
+      }
+    } catch (cpErr) {
+      console.warn("Auto-checkpoint capture failed:", cpErr);
+    }
+  }
+
+  appendIdeChatMessage("user", text, null, createdCheckpointId);
 
   // Ensure active workspace tree is loaded
   if (!ideState.fileTree && ideState.activeWorkspace) {
@@ -4521,14 +4543,6 @@ async function sendIdeMessage() {
     agentBadge.textContent = "INSPECTING";
   }
 
-  // Create automatic task checkpoint for safe rollback
-  if (ideState.activeWorkspace) {
-    API.post("/api/workspace/checkpoint", {
-      folder_path: ideState.activeWorkspace,
-      description: "Auto-checkpoint before: " + text.slice(0, 45),
-    }).catch(() => {});
-  }
-
   ideState.currentAbortController = new AbortController();
 
   try {
@@ -4540,6 +4554,7 @@ async function sendIdeMessage() {
         message: promptPayload,
         model: modelChoice,
         deliberate: ideState.deliberation,
+        checkpoint_id: createdCheckpointId,
       }),
     });
 
@@ -4687,6 +4702,36 @@ async function sendIdeMessage() {
         }
       }
     }
+
+    // Synchronize latest message IDs and checkpoint tags onto chat rows
+    if (ideState.conversationId) {
+      API.get(`/api/chat/conversations/${ideState.conversationId}`)
+        .then((conv) => {
+          if (conv && conv.messages && conv.messages.length) {
+            const allRows = document.querySelectorAll("#ide-chat-stream .ide-chat-row");
+            if (allRows.length === conv.messages.length) {
+              allRows.forEach((r, idx) => {
+                r.dataset.messageId = conv.messages[idx].id;
+                if (conv.messages[idx].checkpoint_id) {
+                  r.dataset.checkpointId = conv.messages[idx].checkpoint_id;
+                }
+              });
+            } else {
+              const userRows = document.querySelectorAll("#ide-chat-stream .ide-chat-row.user");
+              const userMsgs = conv.messages.filter((m) => m.role === "user");
+              userRows.forEach((ur, idx) => {
+                if (userMsgs[idx]) {
+                  ur.dataset.messageId = userMsgs[idx].id;
+                  if (userMsgs[idx].checkpoint_id && !ur.dataset.checkpointId) {
+                    ur.dataset.checkpointId = userMsgs[idx].checkpoint_id;
+                  }
+                }
+              });
+            }
+          }
+        })
+        .catch(() => {});
+    }
   }
 }
 
@@ -4737,7 +4782,7 @@ async function loadIdeConversationForWorkspace(folderPath) {
           if (m.role === "user" && cleanContent.includes("USER REQUEST:\n")) {
             cleanContent = cleanContent.split("USER REQUEST:\n")[1] || cleanContent;
           }
-          appendIdeChatMessage(m.role, cleanContent);
+          appendIdeChatMessage(m.role, cleanContent, m.id, m.checkpoint_id);
         });
         stream.scrollTo({ top: stream.scrollHeight, behavior: "smooth" });
       } else {
@@ -4790,17 +4835,54 @@ async function startNewIdeProjectChat() {
   }
 }
 
-function appendIdeChatMessage(role, text) {
+function appendIdeChatMessage(role, text, messageId = null, checkpointId = null) {
   const stream = document.getElementById("ide-chat-stream");
   const welcome = stream.querySelector(".ide-chat-welcome");
   if (welcome) welcome.style.display = "none";
 
   const row = document.createElement("div");
   row.className = `ide-chat-row ${role}`;
+  row.dataset.role = role;
+  if (messageId) row.dataset.messageId = messageId;
+  if (checkpointId) row.dataset.checkpointId = checkpointId;
 
   const header = document.createElement("div");
   header.className = "ide-chat-row-header";
-  header.textContent = role === "user" ? "YOU //" : "CLANKER CODE //";
+
+  if (role === "user") {
+    row.dataset.rawText = text;
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = "YOU //";
+    header.appendChild(labelSpan);
+
+    const actionsSpan = document.createElement("span");
+    actionsSpan.className = "ide-chat-row-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "ide-msg-mini-btn";
+    editBtn.title = "Edit this prompt and optionally revert workspace changes made after it";
+    editBtn.innerHTML = "✏️ EDIT";
+    editBtn.onclick = (e) => {
+      e.stopPropagation();
+      editIdeUserMessage(row);
+    };
+    actionsSpan.appendChild(editBtn);
+
+    const undoBtn = document.createElement("button");
+    undoBtn.className = "ide-msg-mini-btn danger-undo";
+    undoBtn.title = "Revert workspace files back to checkpoint before this message and truncate subsequent conversation";
+    undoBtn.innerHTML = "↩️ UNDO CHANGES";
+    undoBtn.onclick = (e) => {
+      e.stopPropagation();
+      undoWorkspaceToMessage(row);
+    };
+    actionsSpan.appendChild(undoBtn);
+
+    header.appendChild(actionsSpan);
+  } else {
+    header.textContent = "CLANKER CODE //";
+  }
+
   row.appendChild(header);
 
   const bubble = document.createElement("div");
@@ -4815,6 +4897,252 @@ function appendIdeChatMessage(role, text) {
   stream.appendChild(row);
   stream.scrollTo({ top: stream.scrollHeight, behavior: "smooth" });
   return bubble;
+}
+
+// ─── Edit Prompt & Undo Workspace Changes Handlers ─────────────────────────────
+
+let pendingIdeEdit = null;
+
+function editLastIdeUserMessage() {
+  const stream = document.getElementById("ide-chat-stream");
+  if (!stream) return;
+  const userRows = stream.querySelectorAll(".ide-chat-row.user");
+  if (!userRows || userRows.length === 0) {
+    toast("No previous user message found to edit", "info");
+    return;
+  }
+  const lastUserRow = userRows[userRows.length - 1];
+  editIdeUserMessage(lastUserRow);
+}
+
+function editIdeUserMessage(row) {
+  if (!row) return;
+  const rawText = row.dataset.rawText || row.querySelector(".bubble-content")?.innerText || "";
+  const messageId = row.dataset.messageId || null;
+  const checkpointId = row.dataset.checkpointId || null;
+
+  pendingIdeEdit = {
+    row: row,
+    messageId: messageId,
+    checkpointId: checkpointId,
+    rawText: rawText,
+  };
+
+  const textarea = document.getElementById("edit-confirm-textarea");
+  if (textarea) {
+    textarea.value = rawText;
+  }
+
+  const revertBtn = document.getElementById("edit-confirm-revert-btn");
+  const hintEl = document.getElementById("edit-confirm-checkpoint-hint");
+  if (revertBtn) {
+    if (checkpointId) {
+      revertBtn.disabled = false;
+      revertBtn.style.opacity = "1";
+      if (hintEl) {
+        hintEl.innerHTML = `💡 <strong>Revert Files & Edit:</strong> Restores workspace files to snapshot <code>${escHtml(checkpointId)}</code>, undoing disk modifications made after this prompt.`;
+      }
+    } else {
+      revertBtn.disabled = false;
+      if (hintEl) {
+        hintEl.innerHTML = `💡 <strong>Notice:</strong> No checkpoint tag recorded on this message. Selecting revert will truncate subsequent messages from history.`;
+      }
+    }
+  }
+
+  openModal("modal-edit-confirm");
+  setTimeout(() => {
+    if (textarea) textarea.focus();
+  }, 100);
+}
+
+async function confirmExecuteEdit(revertFiles) {
+  if (!pendingIdeEdit) {
+    closeModal("modal-edit-confirm");
+    return;
+  }
+
+  const { row, messageId, checkpointId, rawText } = pendingIdeEdit;
+  let resolvedMsgId = messageId;
+  let resolvedCheckpointId = checkpointId;
+  const textarea = document.getElementById("edit-confirm-textarea");
+  const editedText = (textarea ? textarea.value.trim() : "") || rawText;
+
+  closeModal("modal-edit-confirm");
+
+  toast(revertFiles ? "Reverting workspace changes & preparing edit..." : "Trimming conversation & preparing edit...", "info");
+
+  try {
+    // If messageId was not populated in dataset yet, resolve dynamically from conversation API
+    if (ideState.conversationId && !resolvedMsgId) {
+      try {
+        const conv = await API.get(`/api/chat/conversations/${ideState.conversationId}`);
+        if (conv && conv.messages && conv.messages.length) {
+          const userMsgs = conv.messages.filter((m) => m.role === "user");
+          const allUserRows = Array.from(document.querySelectorAll("#ide-chat-stream .ide-chat-row.user"));
+          const rowIdx = allUserRows.indexOf(row);
+          if (rowIdx >= 0 && userMsgs[rowIdx]) {
+            resolvedMsgId = userMsgs[rowIdx].id;
+            if (!resolvedCheckpointId) resolvedCheckpointId = userMsgs[rowIdx].checkpoint_id;
+          } else if (userMsgs.length) {
+            resolvedMsgId = userMsgs[userMsgs.length - 1].id;
+            if (!resolvedCheckpointId) resolvedCheckpointId = userMsgs[userMsgs.length - 1].checkpoint_id;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (ideState.conversationId && resolvedMsgId) {
+      const resp = await API.post(`/api/chat/conversations/${ideState.conversationId}/undo-to-message`, {
+        message_id: resolvedMsgId,
+        checkpoint_id: resolvedCheckpointId,
+        revert_files: revertFiles,
+        folder_path: ideState.activeWorkspace,
+      });
+
+      if (resp && resp.status === "success") {
+        if (resp.checkpoint_restored) {
+          toast(`Workspace restored to checkpoint (${resp.checkpoint_id || "snapshot"})`, "success");
+        } else if (revertFiles && !resp.checkpoint_restored) {
+          toast("Chat truncated (no checkpoint file found on disk)", "info");
+        } else {
+          toast("Subsequent messages removed from history", "success");
+        }
+      }
+    }
+
+    // Remove this row and all subsequent rows from the DOM
+    let cur = row;
+    const toRemove = [];
+    while (cur) {
+      toRemove.push(cur);
+      cur = cur.nextElementSibling;
+    }
+    toRemove.forEach((el) => el.remove());
+
+    // Place the updated text into the ide input and focus
+    const input = document.getElementById("ide-chat-input");
+    if (input) {
+      input.value = editedText;
+      input.focus();
+      input.selectionStart = input.selectionEnd = input.value.length;
+    }
+
+    // Refresh IDE project files if files were reverted
+    if (revertFiles && ideState.activeWorkspace) {
+      await refreshFileTree();
+      await refreshGitStatus();
+      if (ideState.activeTabPath) {
+        const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+        if (tab) {
+          try {
+            const fresh = await API.get(`/api/workspace/file?file_path=${encodeURIComponent(tab.path)}`);
+            if (fresh && fresh.content !== undefined) {
+              tab.content = fresh.content;
+              tab.originalContent = fresh.content;
+              tab.isDirty = false;
+              if (ideState.monacoEditor) {
+                ideState.monacoEditor.setValue(fresh.content);
+              }
+              renderIdeOpenTabs();
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
+    toast("Ready to transmit updated prompt. Press [Enter] to send.", "success");
+  } catch (err) {
+    toast(`Edit/Undo operation failed: ${err.message}`, "error");
+  } finally {
+    pendingIdeEdit = null;
+  }
+}
+
+async function undoWorkspaceToMessage(row) {
+  if (!row) return;
+  const rawText = row.dataset.rawText || row.querySelector(".bubble-content")?.innerText || "";
+  let messageId = row.dataset.messageId || null;
+  let checkpointId = row.dataset.checkpointId || null;
+
+  const confirmMsg = checkpointId
+    ? `Revert all workspace files to the checkpoint before this prompt?\n\n"${rawText.slice(0, 60)}..."\n\nAll file changes made by subsequent AI tasks will be undone on disk, and subsequent messages will be deleted.`
+    : `Undo changes up to this message?\n\n"${rawText.slice(0, 60)}..."\n\nSubsequent conversation history will be truncated.`;
+
+  if (!confirm(confirmMsg)) return;
+
+  toast("Restoring workspace to checkpoint...", "info");
+
+  try {
+    if (ideState.conversationId && !messageId) {
+      try {
+        const conv = await API.get(`/api/chat/conversations/${ideState.conversationId}`);
+        if (conv && conv.messages && conv.messages.length) {
+          const userMsgs = conv.messages.filter((m) => m.role === "user");
+          const allUserRows = Array.from(document.querySelectorAll("#ide-chat-stream .ide-chat-row.user"));
+          const rowIdx = allUserRows.indexOf(row);
+          if (rowIdx >= 0 && userMsgs[rowIdx]) {
+            messageId = userMsgs[rowIdx].id;
+            if (!checkpointId) checkpointId = userMsgs[rowIdx].checkpoint_id;
+          } else if (userMsgs.length) {
+            messageId = userMsgs[userMsgs.length - 1].id;
+            if (!checkpointId) checkpointId = userMsgs[userMsgs.length - 1].checkpoint_id;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (ideState.conversationId && messageId) {
+      const resp = await API.post(`/api/chat/conversations/${ideState.conversationId}/undo-to-message`, {
+        message_id: messageId,
+        checkpoint_id: checkpointId,
+        revert_files: true,
+        folder_path: ideState.activeWorkspace,
+      });
+
+      if (resp && resp.status === "success") {
+        if (resp.checkpoint_restored) {
+          toast(`Workspace restored to checkpoint!`, "success");
+        } else {
+          toast("Chat history truncated to this point.", "info");
+        }
+      }
+    }
+
+    // Remove rows *following* this message row (keep this user message in chat)
+    let cur = row.nextElementSibling;
+    const toRemove = [];
+    while (cur) {
+      toRemove.push(cur);
+      cur = cur.nextElementSibling;
+    }
+    toRemove.forEach((el) => el.remove());
+
+    // Refresh file tree, git status, editor
+    if (ideState.activeWorkspace) {
+      await refreshFileTree();
+      await refreshGitStatus();
+      if (ideState.activeTabPath) {
+        const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+        if (tab) {
+          try {
+            const fresh = await API.get(`/api/workspace/file?file_path=${encodeURIComponent(tab.path)}`);
+            if (fresh && fresh.content !== undefined) {
+              tab.content = fresh.content;
+              tab.originalContent = fresh.content;
+              tab.isDirty = false;
+              if (ideState.monacoEditor) {
+                ideState.monacoEditor.setValue(fresh.content);
+              }
+              renderIdeOpenTabs();
+            }
+          } catch (_) {}
+        }
+      }
+    }
+  } catch (err) {
+    toast(`Undo failed: ${err.message}`, "error");
+  }
 }
 
 function abortIdeTask() {

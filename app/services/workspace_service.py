@@ -1550,9 +1550,9 @@ class WorkspaceService:
         """Create a rollback checkpoint of modified files before an AI operation."""
         if not self.is_safe_path(folder_path, db):
             raise PermissionError("Path outside approved workspaces.")
-        import time, json, shutil
+        import time, json, shutil, uuid
         p = Path(folder_path).resolve()
-        cp_id = f"cp_{int(time.time())}"
+        cp_id = f"cp_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
         cp_dir = p / ".clanker" / "checkpoints" / cp_id
         cp_dir.mkdir(parents=True, exist_ok=True)
 

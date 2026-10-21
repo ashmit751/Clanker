@@ -359,6 +359,8 @@ def undo_to_message_route(
 
     return {
         "success": True,
+        "status": "success",
+        "checkpoint_restored": bool(restored_files),
         "message_id": req.message_id,
         "checkpoint_id": cp_id,
         "restored_files": restored_files,
