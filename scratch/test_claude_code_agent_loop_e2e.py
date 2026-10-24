@@ -142,9 +142,9 @@ def main():
     # Step 1: Inspect Project
     print("  [Step 1] Inspect project structure...")
     files_res = registry.execute("list_workspace_files", {}, db)
-    print(f"    Discovered files: {[f.get('path') for f in files_res.get('files', [])]}")
-    assert any("index.html" in f.get("path", "") for f in files_res.get("files", []))
-    assert any("server.py" in f.get("path", "") for f in files_res.get("files", []))
+    print(f"    Discovered files: {[f.get('file') for f in files_res.get('files', [])]}")
+    assert any("index.html" in f.get("file", "") for f in files_res.get("files", []))
+    assert any("server.py" in f.get("file", "") for f in files_res.get("files", []))
 
     # Step 2: Read component to understand existing framework
     print("  [Step 2] Read existing component before editing...")

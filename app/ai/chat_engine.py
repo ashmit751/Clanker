@@ -2,7 +2,7 @@
 Chat orchestration — ties together Ollama, context, tools, and persistence.
 """
 import json
-from typing import AsyncIterator
+from typing import AsyncIterator, Any, Optional
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.services.ollama_service import ollama_service, OllamaError
