@@ -4678,13 +4678,6 @@ async function sendIdeMessage() {
     contextHeader += ` NEVER run 'npm start' unless 'package.json' exists.]\n`;
   }
 
-  // If user explicitly asks to host/run/serve/preview the project locally, trigger the hosting service
-  const isHostIntent = /^(host|run|preview|serve)\s*(this|the|it|locally|project|web|app)?/i.test(text.trim()) || /(host|serve|preview)\s+(this|the|it|locally|project|web|app)/i.test(text.trim());
-  if (isHostIntent && ideState.activeWorkspace) {
-    hostActiveWorkspace().catch(() => {});
-    contextHeader += `[SYSTEM NOTICE: Clanker background host service was automatically triggered to host this project. Inform the user and confirm the live server status.]\n`;
-  }
-
   // Inject project structure so model knows existing files and scripts
   if (ideState.fileTree) {
     const treeSummary = formatProjectTreeSummary(ideState.fileTree, 30);

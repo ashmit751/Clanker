@@ -12,6 +12,7 @@ from app.services.task_service import task_service
 from app.services.project_service import project_service
 from pathlib import Path
 from app.services.workspace_service import workspace_service
+from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 

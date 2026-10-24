@@ -58,10 +58,8 @@ async def chat_stream(
         "host", "serve", "server", "install", "npm", "pip", "run", "start",
         "test", "build", "execute", "edit", "fix", "create", "write", "make",
         "turn", "change", "update", "modify", "replace", "add", "remove", "delete",
-        "page", "landing", "table", "button", "header", "footer", "card", "nav",
-        "design", "style", "css", "html", "js", "ts", "component", "code",
-        "terminal", "git", "deploy", "setup", "compile", "refactor", "implement",
-        "add package", "install package", "start website", "host website", "launch",
+        "refactor", "implement", "deploy", "setup", "compile", "add package",
+        "install package", "start website", "host website", "launch",
         "try again", "do it", "own man", "on your own", "run stuff"
     )
     is_host_request = any(k in user_lower for k in ("host", "serve", "preview", "start server", "run dev", "start website", "host website", "launch site"))
@@ -80,20 +78,25 @@ async def chat_stream(
         host_directive = (
             "\n\n[MANDATORY HOSTING DIRECTIVE: The user wants to host and preview this project locally. "
             "Call <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL> right now to start the local dev or preview server. "
-            "DO NOT claim the project is hosted without executing the host_project tool. "
-            "DO NOT execute 'npm start' unless 'package.json' exists in this project.]"
+            "DO NOT claim the project is hosted without executing the host_project tool.]"
         )
         ollama_messages[-1]["content"] += host_directive
     elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
-            "\n\n[MANDATORY CODING & ACTION DIRECTIVE: The user wants you to actively write, edit, or create files to fulfill their request right now. "
-            "DO NOT just describe the changes, give advice, or talk about READMEs or deployment. "
-            "DO NOT output manual markdown code blocks for the user to copy. "
-            "You MUST call the workspace tools right now: "
-            "<TOOL_CALL>{\"tool\": \"write_workspace_file\", \"args\": {\"file_path\": \"...\", \"content\": \"...\"}}</TOOL_CALL> "
-            "or <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"old_str\": \"...\", \"new_str\": \"...\"}}</TOOL_CALL> "
-            "or <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>. "
-            "Apply the actual changes to the files now.]"
+            "\n\n[TASK REASONING & EXECUTION PROTOCOL:\n"
+            "1. Understand Intent in Context: Analyze what the user actually wants. "
+            "Distinguish UI elements (e.g. table, button, form) from backend/database structures (e.g. database table, migration, API endpoint). "
+            "Never pick or create an arbitrary file like 'table.html' merely because the word 'table' is in the query.\n"
+            "2. Inspect Before Modifying: If the target file or component is not already in your context, inspect the project first using "
+            "<TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL> or "
+            "<TOOL_CALL>{\"tool\": \"search_workspace_code\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or "
+            "<TOOL_CALL>{\"tool\": \"list_workspace_files\", \"args\": {}}</TOOL_CALL>.\n"
+            "3. Bounded Modifications: Apply targeted surgical edits to the existing component or file using "
+            "<TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
+            "Preserve all unrelated sections, styling, and navigation.\n"
+            "4. Execute & Verify: Run tests, builds, or dev servers using "
+            "<TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL> or "
+            "<TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>. Report real output and evidence of completion.]"
         )
         ollama_messages[-1]["content"] += action_directive
 
@@ -217,62 +220,70 @@ async def chat_stream(
             asyncio.create_task(_auto_title(conversation_id, all_messages, model))
         return
 
-    full_response = ""
-    is_tool_mode = False
-    buffered_content = ""
-    yielded_content = ""
+    MAX_TOOL_TURNS = 6
+    current_messages = list(ollama_messages)
+    accumulated_content = ""
 
-    try:
-        async for chunk_type, chunk in ollama_service.chat_stream(model, ollama_messages):
-            if chunk_type == "thinking":
-                yield ("thinking", chunk)
-                continue
-
-            full_response += chunk
-
-            if is_tool_mode:
-                continue
-
-            # Check if any tool call marker has appeared anywhere in full_response
-            tool_markers = ("<TOOL_CALL", '{"tool":', '{\n  "tool":', '```json\n{"tool"', '```tool_call')
-            has_tool_marker = any(marker in full_response for marker in tool_markers)
-            if has_tool_marker:
-                is_tool_mode = True
-                buffered_content = ""
-                yield ("thinking", "Executing system directive...")
-                continue
-
-            # Buffer ambiguous trailing characters that could be the start of a tool block
-            tail = (buffered_content + chunk)
-            if any(tail.endswith(m) for m in ("<", "<T", "<TO", "<TOO", "<TOOL", "<TOOL_", "<TOOL_C", "{", '{"', '{"t', '`', '``', '```')):
-                buffered_content += chunk
-                continue
-
-            # Flush buffered characters if it's safe conversational text
-            to_send = buffered_content + chunk
-            buffered_content = ""
-            yielded_content += to_send
-            yield ("content", to_send)
-
-    except OllamaError as e:
-        error_msg = f"⚠️ {e}"
-        conversation_service.add_message(db, conversation_id, "assistant", error_msg)
-        yield ("content", f"\n\n{error_msg}")
-        return
-
-    # Flush remaining buffer if not in tool mode
-    if buffered_content and not is_tool_mode:
-        yield ("content", buffered_content)
-        yielded_content += buffered_content
+    for turn_idx in range(MAX_TOOL_TURNS):
+        full_response = ""
+        is_tool_mode = False
         buffered_content = ""
+        yielded_turn_content = ""
 
-    # Check for tool calls in the response
-    tool_calls = extract_tool_calls(full_response)
-    if tool_calls:
+        try:
+            async for chunk_type, chunk in ollama_service.chat_stream(model, current_messages):
+                if chunk_type == "thinking":
+                    yield ("thinking", chunk)
+                    continue
+
+                full_response += chunk
+
+                if is_tool_mode:
+                    continue
+
+                # Check if any tool call marker has appeared anywhere in full_response
+                tool_markers = ("<TOOL_CALL", '{"tool":', '{\n  "tool":', '```json\n{"tool"', '```tool_call')
+                has_tool_marker = any(marker in full_response for marker in tool_markers)
+                if has_tool_marker:
+                    is_tool_mode = True
+                    buffered_content = ""
+                    yield ("thinking", "Executing system directive...")
+                    continue
+
+                # Buffer ambiguous trailing characters that could be the start of a tool block
+                tail = (buffered_content + chunk)
+                if any(tail.endswith(m) for m in ("<", "<T", "<TO", "<TOO", "<TOOL", "<TOOL_", "<TOOL_C", "{", '{"', '{"t', '`', '``', '```')):
+                    buffered_content += chunk
+                    continue
+
+                # Flush buffered characters if it's safe conversational text
+                to_send = buffered_content + chunk
+                buffered_content = ""
+                yielded_turn_content += to_send
+                yield ("content", to_send)
+
+        except OllamaError as e:
+            error_msg = f"⚠️ {e}"
+            conversation_service.add_message(db, conversation_id, "assistant", error_msg)
+            yield ("content", f"\n\n{error_msg}")
+            return
+
+        # Flush remaining buffer if not in tool mode
+        if buffered_content and not is_tool_mode:
+            yield ("content", buffered_content)
+            yielded_turn_content += buffered_content
+            buffered_content = ""
+
+        accumulated_content += yielded_turn_content
+
+        # Check for tool calls in the response
+        tool_calls = extract_tool_calls(full_response)
+        if not tool_calls:
+            # Model output final text without further tool calls
+            break
+
+        # Execute all extracted tool calls
         tool_results = []
-        research_tools = {"web_search", "read_webpage"}
-        has_research = any(call.get("tool") in research_tools for call in tool_calls)
-
         for call in tool_calls:
             tool_name = call.get("tool", "")
             tool_args = call.get("args", {})
@@ -285,143 +296,76 @@ async def chat_stream(
             elif tool_name in ("run_workspace_command", "run_terminal_command", "execute_terminal_command", "run_command", "execute_command"):
                 c = tool_args.get("command", "")
                 yield ("thinking", f"💻 Terminal: executing `{c}`...\n")
+            elif tool_name in ("read_workspace_file", "read_file"):
+                fp = tool_args.get("file_path") or tool_args.get("path", "")
+                yield ("thinking", f"📖 Reading file: {fp}...\n")
+            elif tool_name in ("search_workspace_code", "search_files"):
+                sq = tool_args.get("query", "")
+                yield ("thinking", f"🔍 Searching code: \"{sq}\"...\n")
+            elif tool_name in ("edit_workspace_file", "write_workspace_file"):
+                fp = tool_args.get("file_path", "")
+                yield ("thinking", f"✏️ Modifying workspace file: {fp}...\n")
+            elif tool_name == "host_project":
+                yield ("thinking", "🚀 Hosting project locally...\n")
             else:
                 yield ("thinking", f"Executing directive: {tool_name}...\n")
-            logger.info(f"Executing tool: {tool_name} args={tool_args}")
+
+            logger.info(f"[Turn {turn_idx}] Executing tool: {tool_name} args={tool_args}")
             result = registry.execute(tool_name, tool_args, db)
             tool_results.append({"tool": tool_name, "result": result})
 
-        # Format tool results for clean follow-up
         tool_result_text = json.dumps(tool_results, indent=2)
 
-        workspace_tools = {
-            "list_workspace_files",
-            "read_workspace_file",
-            "search_workspace_code",
-            "write_workspace_file",
-            "edit_workspace_file",
-            "git_status",
-            "git_commit",
-            "git_push",
-            "git_pull",
-            "git_diff",
-            "run_workspace_command",
-            "run_terminal_command",
-            "execute_terminal_command",
-            "run_command",
-            "execute_command",
-            "host_project",
-            "stop_project_host",
-            "create_project",
-            "list_background_processes",
-            "stop_background_process",
-        }
-        has_workspace = any(call.get("tool") in workspace_tools for call in tool_calls)
+        has_inspection = any(c.get("tool") in ("read_workspace_file", "list_workspace_files", "search_workspace_code") for c in tool_calls)
+        has_edit = any(c.get("tool") in ("edit_workspace_file", "write_workspace_file") for c in tool_calls)
+        has_cmd = any(c.get("tool") in ("run_workspace_command", "run_terminal_command", "execute_terminal_command", "run_command", "execute_command", "host_project") for c in tool_calls)
+        has_research = any(c.get("tool") in ("web_search", "read_webpage") for c in tool_calls)
 
-        if has_research:
+        if has_inspection:
+            follow_up_instruction = (
+                f"[System: Workspace inspection results:\n{tool_result_text}\n\n"
+                "Next Step Guidance:\n"
+                "- Now that you see the project files/code, take the appropriate action (e.g. modify the relevant existing file with edit_workspace_file, or write a needed file).\n"
+                "- If no file edits are needed, reply directly to the user with the answer.\n"
+                "- Never invent files like 'table.html'. Use the existing components discovered in inspection.\n"
+                "- Do NOT output raw JSON unless invoking another <TOOL_CALL>.]"
+            )
+        elif has_edit:
+            follow_up_instruction = (
+                f"[System: File modification results:\n{tool_result_text}\n\n"
+                "Next Step Guidance:\n"
+                "- Your edits have been applied. If appropriate, verify the project by running tests, builds, or dev server via run_terminal_command or host_project.\n"
+                "- If complete, report concisely what was modified and confirm the result.\n"
+                "- Do NOT output raw JSON unless invoking another <TOOL_CALL>.]"
+            )
+        elif has_cmd:
+            follow_up_instruction = (
+                f"[System: Terminal execution results:\n{tool_result_text}\n\n"
+                "Instructions for your response:\n"
+                "- Report the exact terminal execution results, stdout/stderr, and exit code.\n"
+                "- If a dev server was started, confirm the live URL and port.\n"
+                "- If a test or build succeeded or failed, report the actual factual outcome.\n"
+                "- Do NOT output raw JSON in your final response.]"
+            )
+        elif has_research:
             follow_up_instruction = (
                 f"[System: Web research results:\n{tool_result_text}\n\n"
-                "Instructions for your response:\n"
-                "- Synthesize and answer the user's inquiry thoroughly, accurately, and clearly using the research results.\n"
-                "- Include specific details, dates/timelines, and factual answers found in the results.\n"
-                "- If you need to read the full page of a specific result to answer thoroughly, you may call read_webpage.\n"
+                "Synthesize and answer the user's inquiry thoroughly, accurately, and clearly using the research results.\n"
                 "- Provide clickable markdown links for all cited sources in the format [Source Title](URL).\n"
-                "- Distinguish between newer information from the web search and older knowledge.\n"
-                "- Keep your tone direct, intelligent, and capable — never say 'sir' or sound like a formal butler.\n"
-                "- Do NOT invent sources or URLs; only link to genuine URLs from the search results.\n"
-                "- Do NOT output any raw JSON, tool call tags, or code blocks for the response.]"
-            )
-        elif has_workspace:
-            follow_up_instruction = (
-                f"[System: Workspace & Terminal execution results:\n{tool_result_text}\n\n"
-                "Instructions for your response:\n"
-                "- Report what you executed, the exact terminal output, and what was achieved (e.g. packages installed, server URL if hosting, tests run, files modified).\n"
-                "- If a dev server or website was launched in the background, confirm that the server is now running live and specify the host URL/port.\n"
-                "- Keep your tone direct, intelligent, and capable as an engineering partner. Never sound formal or sycophantic.\n"
-                "- Do NOT output raw JSON or tool tags in your final text.]"
+                "- Do NOT output raw JSON in your final response.]"
             )
         else:
             follow_up_instruction = (
-                f"[System: Tool execution result:\n{tool_result_text}\n"
-                "Now reply directly to the user as Clanker. Keep it natural, casual, and concise (1-2 sentences). "
-                "Confirm what was done. Never say 'sir', 'certainly', or sound like a formal butler. "
-                "Do NOT output any JSON, code blocks, or tool tags.]"
+                f"[System: Tool execution results:\n{tool_result_text}\n\n"
+                "Now reply directly to the user as Clanker. Keep it natural, casual, and concise. "
+                "Confirm what was done. Do NOT output raw JSON.]"
             )
 
-        follow_up_messages = ollama_messages + [
-            {"role": "assistant", "content": full_response},
-            {"role": "user", "content": follow_up_instruction},
-        ]
+        current_messages.append({"role": "assistant", "content": full_response})
+        current_messages.append({"role": "user", "content": follow_up_instruction})
 
-        follow_up_text = ""
-        try:
-            # Stream the natural language follow-up directly to the user
-            async for f_type, f_chunk in ollama_service.chat_stream(model, follow_up_messages):
-                if f_type == "content":
-                    follow_up_text += f_chunk
-                yield (f_type, f_chunk)
-        except OllamaError as e:
-            logger.error(f"Follow-up streaming failed, attempting chat_complete: {e}")
-            try:
-                follow_up_text = await ollama_service.chat_complete(model, follow_up_messages)
-                if follow_up_text:
-                    yield ("content", follow_up_text)
-            except Exception as e2:
-                logger.error(f"Fallback complete failed: {e2}")
-
-        # Check if the model made a secondary tool call (e.g. run_terminal_command after edit_workspace_file, or read_webpage after web_search)
-        second_tool_calls = extract_tool_calls(follow_up_text)
-        if second_tool_calls:
-            second_tool_results = []
-            for call in second_tool_calls:
-                t_name = call.get("tool", "")
-                t_args = call.get("args", {})
-                if t_name == "read_webpage":
-                    u = t_args.get("url", "")
-                    yield ("thinking", f"Reading article content: {u[:60]}...\n")
-                elif t_name in ("run_workspace_command", "run_terminal_command", "execute_terminal_command", "run_command", "execute_command"):
-                    c = t_args.get("command", "")
-                    yield ("thinking", f"💻 Terminal: executing `{c}`...\n")
-                else:
-                    yield ("thinking", f"Executing directive: {t_name}...\n")
-                res = registry.execute(t_name, t_args, db)
-                second_tool_results.append({"tool": t_name, "result": res})
-
-            has_sec_workspace = any(call.get("tool") in workspace_tools for call in second_tool_calls)
-            if has_sec_workspace:
-                final_instruction = (
-                    f"[System: Terminal and workspace execution results:\n{json.dumps(second_tool_results, indent=2)}\n\n"
-                    "Instructions for your response:\n"
-                    "- Report the terminal execution results, output, and exit status clearly.\n"
-                    "- Confirm what was changed or executed.\n"
-                    "- Do NOT output raw JSON or tool tags.]"
-                )
-            else:
-                final_instruction = (
-                    f"[System: Tool execution results:\n{json.dumps(second_tool_results, indent=2)}\n\n"
-                    "Synthesize everything and answer the user thoroughly with dates, details, and clickable markdown links [Title](URL) if web sources were queried. "
-                    "Do NOT output any JSON or tool tags.]"
-                )
-            final_messages = follow_up_messages + [
-                {"role": "assistant", "content": follow_up_text},
-                {"role": "user", "content": final_instruction},
-            ]
-            final_follow_up_text = ""
-            try:
-                async for f_type, f_chunk in ollama_service.chat_stream(model, final_messages):
-                    if f_type == "content":
-                        final_follow_up_text += f_chunk
-                    yield (f_type, f_chunk)
-                follow_up_text = final_follow_up_text
-            except Exception as e3:
-                logger.error(f"Second follow-up streaming failed: {e3}")
-
-        clean_follow_up = strip_tool_calls(follow_up_text).strip()
-        final_text = clean_follow_up or strip_tool_calls(yielded_content).strip() or "Done."
-        conversation_service.add_message(db, conversation_id, "assistant", final_text)
-    else:
-        clean_text = strip_tool_calls(full_response).strip()
-        conversation_service.add_message(db, conversation_id, "assistant", clean_text)
+    clean_final = strip_tool_calls(accumulated_content).strip() or "Task complete."
+    conversation_service.add_message(db, conversation_id, "assistant", clean_final)
 
     # ── Auto-title ────────────────────────────────────────────────────────────
     # Refresh message count after saving

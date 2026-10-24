@@ -1199,7 +1199,34 @@ class ProjectAdapterService:
                 s.bind(("", 0))
                 return s.getsockname()[1]
 
-        # 1. Node / Web projects (package.json)
+        # 1. .NET / C# Projects (.csproj)
+        csproj_files = [f for f in entries if f.endswith(".csproj")]
+        if csproj_files:
+            target_csproj = p / csproj_files[0]
+            try:
+                cs_text = target_csproj.read_text(encoding="utf-8", errors="ignore").lower()
+                is_aspnet = "microsoft.aspnetcore" in cs_text or "web" in cs_text
+            except Exception:
+                is_aspnet = False
+            if is_aspnet:
+                target_port = port or find_free_port(5000)
+                return {
+                    "type": "dotnet-web",
+                    "cmd": f"dotnet run --urls=http://localhost:{target_port}",
+                    "default_port": target_port,
+                    "is_web": True,
+                    "description": ".NET Core Web Application",
+                }
+            else:
+                return {
+                    "type": "dotnet-cli",
+                    "cmd": "dotnet run",
+                    "default_port": None,
+                    "is_web": False,
+                    "description": ".NET Console Application",
+                }
+
+        # 2. Node / Web projects (package.json)
         if "package.json" in entries:
             try:
                 pkg_data = json.loads((p / "package.json").read_text(encoding="utf-8", errors="ignore"))
@@ -1230,7 +1257,7 @@ class ProjectAdapterService:
             except Exception:
                 pass
 
-        # 2. Static Web (index.html present in root or immediate subfolder)
+        # 3. Static Web (index.html present in root or immediate subfolder)
         if "index.html" in entries:
             target_port = port or find_free_port(3000)
             return {
@@ -1241,7 +1268,7 @@ class ProjectAdapterService:
                 "description": "Static Website (HTML/CSS/JS)",
             }
 
-        # 3. Python FastAPI / Flask
+        # 4. Python FastAPI / Flask
         if "main.py" in entries or "app.py" in entries:
             file_to_check = (p / "main.py") if "main.py" in entries else (p / "app.py")
             content = file_to_check.read_text(encoding="utf-8", errors="ignore")[:3000]
@@ -1264,8 +1291,35 @@ class ProjectAdapterService:
                     "is_web": True,
                     "description": "Flask Web Application",
                 }
+            elif "pipeline.py" in entries:
+                return {
+                    "type": "python-automation",
+                    "cmd": "python pipeline.py",
+                    "default_port": None,
+                    "is_web": False,
+                    "description": "Python Automation Pipeline",
+                }
+            else:
+                # Standard Python CLI
+                return {
+                    "type": "python-cli",
+                    "cmd": f"python {file_to_check.name}",
+                    "default_port": None,
+                    "is_web": False,
+                    "description": "Python CLI Application",
+                }
 
-        # 4. Python run.py
+        # 5. Python pipeline.py
+        if "pipeline.py" in entries:
+            return {
+                "type": "python-automation",
+                "cmd": "python pipeline.py",
+                "default_port": None,
+                "is_web": False,
+                "description": "Python Automation Pipeline",
+            }
+
+        # 6. Python run.py
         if "run.py" in entries:
             target_port = port or find_free_port(8000)
             return {
@@ -1276,7 +1330,7 @@ class ProjectAdapterService:
                 "description": "Python Application Runner",
             }
 
-        # 5. Check if any HTML files exist
+        # 7. Check if any HTML files exist
         html_files = list(p.glob("*.html"))
         if html_files:
             target_port = port or find_free_port(3000)
@@ -1288,7 +1342,7 @@ class ProjectAdapterService:
                 "description": "Static Web Preview",
             }
 
-        # 6. Fallback generic preview
+        # 8. Fallback generic preview
         target_port = port or find_free_port(3000)
         return {
             "type": "general",
@@ -1311,21 +1365,28 @@ class ProjectAdapterService:
                 "success": True,
                 "status": "ALREADY_RUNNING",
                 "pid": first["pid"],
-                "url": first.get("url") or f"http://localhost:{first.get('port', 3000)}",
+                "url": first.get("url") or (f"http://localhost:{first.get('port', 3000)}" if first.get("port") else None),
                 "port": first.get("port"),
                 "command": first.get("command"),
                 "verified_live": first.get("verified_live", True),
+                "is_web": True,
                 "message": f"Dev server already running at {first.get('url')} (PID: {first['pid']})",
             }
 
         plan = self.detect_host_command(p, port=port)
         cmd = plan["cmd"]
-        res = workspace_service.run_command(p, command=cmd, is_daemon=True, db=db)
+        is_web = plan.get("is_web", True)
+        res = workspace_service.run_command(p, command=cmd, is_daemon=is_web, db=db)
         res["project_type"] = plan["type"]
         res["description"] = plan["description"]
-        if not res.get("url") and plan.get("default_port"):
-            res["url"] = f"http://localhost:{plan['default_port']}"
-            res["port"] = plan["default_port"]
+        res["is_web"] = is_web
+        if is_web:
+            if not res.get("url") and plan.get("default_port"):
+                res["url"] = f"http://localhost:{plan['default_port']}"
+                res["port"] = plan["default_port"]
+        else:
+            res["url"] = None
+            res["port"] = None
         return res
 
     def stop_workspace_host(self, folder_path: Optional[str] = None, pid: Optional[int] = None) -> Dict[str, Any]:

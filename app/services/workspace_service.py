@@ -1025,7 +1025,7 @@ class WorkspaceService:
         daemon_keywords = (
             "npm run dev", "npm start", "npx vite", "yarn dev", "yarn start", "pnpm dev",
             "http.server", "uvicorn", "live-server", "http-server", "flask run",
-            "nodemon", "serve -s", "python host.py", "python run.py", "vite", "gatsby develop"
+            "nodemon", "serve -s", "python -m http.server", "vite", "gatsby develop"
         )
         cmd_lower = command.lower().strip()
         is_server_launch = is_daemon or any(k in cmd_lower for k in daemon_keywords)
@@ -1521,6 +1521,40 @@ class WorkspaceService:
             info["package_manager"] = "go"
             info["test_cmd"] = "go test ./..."
             info["build_cmd"] = "go build"
+        elif any(f.endswith((".csproj", ".sln")) for f in entries) or any(f.endswith(".cs") for f in entries):
+            info["type"] = "C# / .NET Project"
+            info["language"] = "C#"
+            info["package_manager"] = "dotnet / NuGet"
+            info["test_cmd"] = "dotnet test"
+            info["build_cmd"] = "dotnet build"
+            info["dev_cmd"] = "dotnet run"
+            # Check if web application
+            is_aspnet = False
+            for f in entries:
+                if f.endswith(".csproj"):
+                    try:
+                        cs_content = (p / f).read_text(encoding="utf-8", errors="ignore").lower()
+                        if "microsoft.aspnetcore" in cs_content or "web" in cs_content:
+                            is_aspnet = True
+                            break
+                    except Exception:
+                        pass
+            info["is_web"] = is_aspnet
+        elif "pom.xml" in entries or "build.gradle" in entries or any(f.endswith(".java") for f in entries):
+            info["type"] = "Java Application"
+            info["language"] = "Java"
+            info["package_manager"] = "Maven" if "pom.xml" in entries else ("Gradle" if "build.gradle" in entries else "javac")
+            info["test_cmd"] = "mvn test" if "pom.xml" in entries else ("gradle test" if "build.gradle" in entries else None)
+            info["build_cmd"] = "mvn compile" if "pom.xml" in entries else ("gradle build" if "build.gradle" in entries else "javac *.java")
+            info["dev_cmd"] = "mvn spring-boot:run" if "pom.xml" in entries else None
+        elif "composer.json" in entries or any(f.endswith(".php") for f in entries):
+            info["type"] = "PHP Application"
+            info["language"] = "PHP"
+            info["package_manager"] = "composer"
+            info["test_cmd"] = "php -l index.php" if "index.php" in entries else None
+            info["build_cmd"] = "composer install" if "composer.json" in entries else None
+            info["dev_cmd"] = "php -S localhost:8000"
+            info["is_web"] = True
         elif any(f.endswith((".js", ".ts", ".html")) for f in entries):
             info["type"] = "Static Web / Scripts"
             info["language"] = "HTML / CSS / JS"
