@@ -317,9 +317,9 @@
                 <span class="ide-btn-label">NEW REPO</span>
               </button>
               <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
-              <button class="ide-tool-btn ide-btn-compact active-green" id="ide-host-btn" onclick="hostActiveWorkspace()" title="Host Project Locally & Open Live Preview" style="font-weight:700;border-color:var(--green);color:var(--green)">
+              <button class="ide-tool-btn ide-btn-compact active-green" id="ide-host-btn" onclick="hostActiveWorkspace()" title="Host Project Locally on Localhost" style="font-weight:700;border-color:var(--green);color:var(--green)">
                 <span class="ide-btn-icon">⚡</span>
-                <span class="ide-btn-label" id="ide-host-btn-label">HOST & PREVIEW</span>
+                <span class="ide-btn-label" id="ide-host-btn-label">HOST PROJECT</span>
               </button>
               <div class="ide-tech-pill ide-trust-pill" id="ide-trust-badge" onclick="openProjectTrustModal()" title="Project Trust & Security Permission Policy">🛡️ TRUSTED</div>
               <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openLocalAiSetupWizard()" title="Setup Local AI Models">
@@ -331,7 +331,7 @@
               <button class="ide-tool-btn ide-btn-icon-only" onclick="refreshFileTree()" title="Refresh Explorer">🔄</button>
             </div>
 
-            <!-- Center: Core Editor Actions (SAVE, NEW FILE, CHECKPOINTS, RUN, TEST, PREVIEW, PALETTE, GIT) -->
+            <!-- Center: Core Editor Actions (SAVE, NEW FILE, CHECKPOINTS, RUN, TEST, PALETTE, GIT) -->
             <div class="ide-toolbar-center">
               <div class="ide-action-group">
                 <button class="ide-tool-btn ide-save-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">
@@ -354,10 +354,6 @@
                 <button class="ide-tool-btn" id="ide-test-btn" onclick="runDetectedProjectTests()" title="Run Project Test Suite">
                   <span class="ide-btn-icon">🧪</span>
                   <span class="ide-btn-label">TEST</span>
-                </button>
-                <button class="ide-tool-btn ide-preview-btn" id="ide-toolbar-preview-btn" onclick="openPreviewDrawerTab()" title="Open Web Application Live Preview">
-                  <span class="ide-btn-icon">🌐</span>
-                  <span class="ide-btn-label">PREVIEW</span>
                 </button>
                 <button class="ide-tool-btn ide-checkpoint-btn" id="ide-checkpoints-btn" onclick="openCheckpointsDrawerTab()" title="Checkpoints & Rollbacks">
                   <span class="ide-btn-icon">🛡️</span>
@@ -574,7 +570,6 @@
             <div class="ide-drawer-header">
               <div class="ide-drawer-tabs">
                 <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">⌨ TERMINAL</button>
-                <button class="ide-drawer-tab" id="drawer-tab-preview" onclick="switchDrawerTab('preview')">🌐 PREVIEW</button>
                 <button class="ide-drawer-tab" id="drawer-tab-search" onclick="switchDrawerTab('search')">🔍 SEARCH</button>
                 <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT</button>
                 <button class="ide-drawer-tab" id="drawer-tab-commits" onclick="switchDrawerTab('commits')">COMMITS</button>
@@ -625,30 +620,6 @@
                     <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
                   </div>
                   <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Agent Execution Log initialized.</pre>
-                </div>
-              </div>
-
-              <!-- Web Application Live Preview Drawer View -->
-              <div class="ide-drawer-view" id="drawer-view-preview" style="display:none">
-                <div class="ide-preview-bar">
-                  <button class="ide-mini-btn" onclick="refreshPreviewFrame()" title="Refresh Web Preview">🔄</button>
-                  <button class="btn btn-primary" id="btn-preview-start-host" onclick="hostActiveWorkspace()" style="font-size:11px;padding:3px 10px;font-weight:700">⚡ START HOST</button>
-                  <button class="btn btn-ghost" id="btn-preview-stop-host" onclick="stopActiveDevServer()" style="font-size:11px;padding:3px 10px;color:var(--red);border-color:var(--red);display:none">⏹ STOP SERVER</button>
-                  <div class="ide-preview-url-box">
-                    <span class="preview-url-icon">🌐</span>
-                    <input type="text" class="ide-preview-url-input" id="ide-preview-url-input" value="http://localhost:3000" placeholder="http://localhost:3000" onkeydown="handlePreviewUrlKey(event)" />
-                    <button class="ide-cmd-exec-btn" onclick="loadPreviewUrl()">GO</button>
-                  </div>
-                  <div class="ide-preview-viewport-group">
-                    <button class="ide-mini-btn active" id="btn-vp-full" onclick="setPreviewViewport('full')" title="Full Desktop View">🖥️ 100%</button>
-                    <button class="ide-mini-btn" id="btn-vp-tablet" onclick="setPreviewViewport('tablet')" title="Tablet View (768px)">📱 768px</button>
-                    <button class="ide-mini-btn" id="btn-vp-mobile" onclick="setPreviewViewport('mobile')" title="Mobile View (375px)">📱 375px</button>
-                  </div>
-                  <button class="ide-mini-btn" onclick="openPreviewExternal()" title="Open in default browser">↗ BROWSER</button>
-                  <button class="ide-mini-btn danger" onclick="stopActiveDevServer()" title="Stop Background Dev Server">⏹ STOP</button>
-                </div>
-                <div class="ide-preview-viewport" id="ide-preview-viewport">
-                  <iframe id="ide-preview-frame" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"></iframe>
                 </div>
               </div>
 

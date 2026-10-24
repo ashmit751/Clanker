@@ -83,20 +83,20 @@ async def chat_stream(
         ollama_messages[-1]["content"] += host_directive
     elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
-            "\n\n[TASK REASONING & EXECUTION PROTOCOL:\n"
-            "1. Understand Intent in Context: Analyze what the user actually wants. "
-            "Distinguish UI elements (e.g. table, button, form) from backend/database structures (e.g. database table, migration, API endpoint). "
-            "Never pick or create an arbitrary file like 'table.html' merely because the word 'table' is in the query.\n"
-            "2. Inspect Before Modifying: If the target file or component is not already in your context, inspect the project first using "
+            "\n\n[TASK REASONING & AUTONOMOUS EXECUTION PROTOCOL:\n"
+            "1. Think On Your Own & Plan: Analyze what Ashmit actually wants. Formulate your solution, inspect existing files first using "
             "<TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL> or "
-            "<TOOL_CALL>{\"tool\": \"search_workspace_code\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or "
-            "<TOOL_CALL>{\"tool\": \"list_workspace_files\", \"args\": {}}</TOOL_CALL>.\n"
-            "3. Bounded Modifications: Apply targeted surgical edits to the existing component or file using "
-            "<TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
-            "Preserve all unrelated sections, styling, and navigation.\n"
-            "4. Execute & Verify: Run tests, builds, or dev servers using "
-            "<TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL> or "
-            "<TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>. Report real output and evidence of completion.]"
+            "<TOOL_CALL>{\"tool\": \"search_workspace_code\", \"args\": {\"query\": \"...\"}}</TOOL_CALL>. "
+            "Never pick or create dummy files like 'table.html' when updating an existing project or dashboard.\n"
+            "2. Bounded Surgical Edits: Apply targeted edits using "
+            "<TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL> (or write_workspace_file for new files). "
+            "Preserve all existing styling, navigation, and unrelated code.\n"
+            "3. Autonomous Hosting Mandate: Whenever you modify or create web files (HTML, CSS, JS, React, Vite, Node, Python web apps), "
+            "you MUST autonomously host the project using <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL> on your own thought so Ashmit can view the live site on localhost immediately.\n"
+            "4. Comprehensive Reporting & Proactive Suggestions:\n"
+            "   - List all files modified or created and describe the exact changes made.\n"
+            "   - State the live localhost URL (e.g. http://localhost:3000).\n"
+            "   - Proactively suggest 2-3 logical next steps or enhancements thought up on your own.]"
         )
         ollama_messages[-1]["content"] += action_directive
 
@@ -398,24 +398,48 @@ async def chat_stream(
                 "- Output a valid <TOOL_CALL> for the next step, or respond directly if answering a question.]"
             )
         elif has_edit:
+            edited_files = [str(c.get("args", {}).get("file_path", "")).lower() for c in tool_calls]
+            is_web_edit = any(
+                p.endswith((".html", ".htm", ".css", ".js", ".jsx", ".tsx", ".vue", ".svelte", ".php")) or "index" in p or "app" in p
+                for p in edited_files
+            )
+
             follow_up_instruction = (
                 f"[System: File modification applied successfully:\n{tool_result_text}\n\n"
-                "Verification Step:\n"
-                "- Your edits have been applied. Now verify the project by running relevant tests, builds, or dev server using run_terminal_command or host_project.\n"
-                "- Inspect the real stdout/stderr and exit code.\n"
-                "- Output <TOOL_CALL> to run verification, or confirm the result if verification is complete.]"
+                "Autonomous Next Action Protocol:\n"
+            )
+            if is_web_edit:
+                follow_up_instruction += (
+                    "- AUTONOMOUS HOSTING MANDATE: You created or modified web assets. On your own thought, immediately host the site on localhost by calling:\n"
+                    "  <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>\n"
+                    "- Output this tool call now so Ashmit can see the live changes on localhost immediately without asking.\n"
+                )
+            else:
+                follow_up_instruction += (
+                    "- If this is a runnable script or CLI, verify it now with run_terminal_command, or proceed to final reporting.\n"
+                )
+            follow_up_instruction += (
+                "- When delivering your final response to Ashmit, you MUST follow this structure:\n"
+                "  1. Direct confirmation of completed work.\n"
+                "  2. 📝 Changes Applied: Bulleted list of every file modified/created and exactly what was added or changed.\n"
+                "  3. 🌐 Live Localhost URL: The running localhost address (e.g. http://localhost:3000).\n"
+                "  4. 💡 Proactive Suggestions (Thoughts by Clanker): 2-3 creative next steps or enhancements thought of on your own.\n"
+                "- Do NOT output raw JSON in your final conversational response.]"
             )
         elif has_cmd:
             follow_up_instruction = (
-                f"[System: Terminal execution completed successfully (exit code 0):\n{tool_result_text}\n\n"
-                "Verification & Reporting Protocol:\n"
-                "- Summarize the completed task concisely:\n"
-                "  * Exactly which files were modified.\n"
-                "  * Which commands/tests were executed and confirmed passed.\n"
-                "  * Live URL and port if a server is running.\n"
-                "  * Any aspects that remain unverified.\n"
-                "- Distinguish clearly between code edits, successful tests, and running servers.\n"
-                "- Do NOT output raw JSON.]"
+                f"[System: Terminal / Project execution completed:\n{tool_result_text}\n\n"
+                "Final Reporting & Proactive Suggestions Protocol:\n"
+                "Deliver your finalized response to Ashmit following this exact structure:\n"
+                "1. Direct confirmation of completed actions and live verification.\n"
+                "2. 📝 Changes Applied:\n"
+                "   - Clear bulleted list of all files created or modified.\n"
+                "   - Specific breakdown of changes made (new styles, markup adjustments, logic added).\n"
+                "3. 🌐 Live Localhost URL:\n"
+                "   - The exact localhost address (e.g. http://localhost:3000) so Ashmit can view the site directly in his browser.\n"
+                "4. 💡 Proactive Suggestions (Thoughts by Clanker):\n"
+                "   - 2 to 3 creative, high-value suggestions or next steps thought up on your own (e.g. animations, responsive polish, dark/light theme, extra controls, automated tests).\n"
+                "Keep your tone sharp, casual, and capable. Do NOT output raw JSON or tool tags.]"
             )
         elif has_research:
             follow_up_instruction = (

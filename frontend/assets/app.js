@@ -2918,7 +2918,7 @@ function toggleIdePanel(panelName) {
 }
 
 function switchDrawerTab(tabName) {
-  const tabs = ["output", "preview", "search", "git", "commits", "checkpoints", "diagnostics"];
+  const tabs = ["output", "search", "git", "commits", "checkpoints", "diagnostics"];
   tabs.forEach((t) => {
     const tabEl = document.getElementById(`drawer-tab-${t}`);
     const viewEl = document.getElementById(`drawer-view-${t}`);
@@ -2934,11 +2934,6 @@ function switchDrawerTab(tabName) {
   }
   if (tabName === "output") {
     setTimeout(fitActiveTerminal, 100);
-  } else if (tabName === "preview") {
-    const frame = document.getElementById("ide-preview-frame");
-    if (frame && (!frame.src || frame.src === "about:blank")) {
-      loadPreviewUrl();
-    }
   } else if (tabName === "search") {
     setTimeout(() => document.getElementById("ide-global-search-input")?.focus(), 80);
   } else if (tabName === "git") {
@@ -4212,68 +4207,19 @@ async function submitCloneGitRepository() {
   }
 }
 
-// ─── Web Application Live Preview Panel ─────────────────────────────────────
+// ─── Localhost Project Server ───────────────────────────────────────────────
 
 function openPreviewDrawerTab(url = null) {
-  if (url) {
-    ideState.previewUrl = url;
-    const input = document.getElementById("ide-preview-url-input");
-    if (input) input.value = url;
-    const frame = document.getElementById("ide-preview-frame");
-    if (frame) frame.src = url;
-  }
-  switchDrawerTab("preview");
-}
-
-function refreshPreviewFrame() {
-  const frame = document.getElementById("ide-preview-frame");
-  if (frame) {
-    const curr = frame.src;
-    frame.src = "about:blank";
-    setTimeout(() => { frame.src = curr; }, 50);
-  }
-}
-
-function loadPreviewUrl() {
-  const input = document.getElementById("ide-preview-url-input");
-  const frame = document.getElementById("ide-preview-frame");
-  if (!input || !frame) return;
-  let url = input.value.trim();
-  if (url && !/^https?:\/\//i.test(url)) {
-    url = "http://" + url;
-    input.value = url;
-  }
-  ideState.previewUrl = url;
-  frame.src = url;
-}
-
-function handlePreviewUrlKey(e) {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    loadPreviewUrl();
-  }
-}
-
-function setPreviewViewport(mode) {
-  const frame = document.getElementById("ide-preview-frame");
-  const btnFull = document.getElementById("btn-vp-full");
-  const btnTab = document.getElementById("btn-vp-tablet");
-  const btnMob = document.getElementById("btn-vp-mobile");
-  if (!frame) return;
-
-  frame.className = "";
-  if (mode === "tablet") frame.classList.add("vp-tablet");
-  else if (mode === "mobile") frame.classList.add("vp-mobile");
-
-  btnFull?.classList.toggle("active", mode === "full");
-  btnTab?.classList.toggle("active", mode === "tablet");
-  btnMob?.classList.toggle("active", mode === "mobile");
-}
-
-function openPreviewExternal() {
-  const input = document.getElementById("ide-preview-url-input");
-  const url = input ? input.value : ideState.previewUrl;
+  // Preview drawer removed per user preference; open directly in browser
   if (url) window.open(url, "_blank");
+}
+
+function refreshPreviewFrame() {}
+function loadPreviewUrl() {}
+function handlePreviewUrlKey(e) {}
+function setPreviewViewport(mode) {}
+function openPreviewExternal() {
+  if (ideState.previewUrl) window.open(ideState.previewUrl, "_blank");
 }
 
 async function hostActiveWorkspace() {
@@ -4283,8 +4229,6 @@ async function hostActiveWorkspace() {
   }
   const hostBtn = document.getElementById("ide-host-btn");
   const hostBtnLabel = document.getElementById("ide-host-btn-label");
-  const previewStartBtn = document.getElementById("btn-preview-start-host");
-  const previewStopBtn = document.getElementById("btn-preview-stop-host");
 
   try {
     toast("Hosting project locally...", "info");
@@ -4296,7 +4240,7 @@ async function hostActiveWorkspace() {
 
     if (res.success && res.url) {
       toast(`Project live at ${res.url}`, "success");
-      openPreviewDrawerTab(res.url);
+      ideState.previewUrl = res.url;
 
       if (hostBtnLabel) hostBtnLabel.textContent = `LIVE: ${res.port || "ONLINE"}`;
       if (hostBtn) {
@@ -4304,11 +4248,6 @@ async function hostActiveWorkspace() {
         hostBtn.style.color = "var(--green)";
         hostBtn.onclick = () => stopActiveDevServer();
         hostBtn.title = `Server live at ${res.url} (Click to stop)`;
-      }
-      if (previewStartBtn) previewStartBtn.style.display = "none";
-      if (previewStopBtn) {
-        previewStopBtn.style.display = "inline-block";
-        previewStopBtn.textContent = `⏹ STOP (${res.port || "SERVER"})`;
       }
 
       // Log to interactive terminal
@@ -4323,11 +4262,11 @@ async function hostActiveWorkspace() {
       }
     } else {
       toast(`Hosting failed: ${res.error || res.message || "Unknown error"}`, "error");
-      if (hostBtnLabel) hostBtnLabel.textContent = "HOST & PREVIEW";
+      if (hostBtnLabel) hostBtnLabel.textContent = "HOST PROJECT";
     }
   } catch (err) {
     toast(`Host error: ${err.message}`, "error");
-    if (hostBtnLabel) hostBtnLabel.textContent = "HOST & PREVIEW";
+    if (hostBtnLabel) hostBtnLabel.textContent = "HOST PROJECT";
   }
 }
 
@@ -4354,17 +4293,13 @@ async function stopActiveDevServer() {
     }
     const hostBtn = document.getElementById("ide-host-btn");
     const hostBtnLabel = document.getElementById("ide-host-btn-label");
-    if (hostBtnLabel) hostBtnLabel.textContent = "HOST & PREVIEW";
+    if (hostBtnLabel) hostBtnLabel.textContent = "HOST PROJECT";
     if (hostBtn) {
       hostBtn.style.borderColor = "";
       hostBtn.style.color = "";
       hostBtn.onclick = () => hostActiveWorkspace();
-      hostBtn.title = "Host Project Locally & Open Live Preview";
+      hostBtn.title = "Host Project Locally on Localhost";
     }
-    const previewStartBtn = document.getElementById("btn-preview-start-host");
-    const previewStopBtn = document.getElementById("btn-preview-stop-host");
-    if (previewStartBtn) previewStartBtn.style.display = "inline-block";
-    if (previewStopBtn) previewStopBtn.style.display = "none";
   } catch (err) {
     toast(`Failed to stop server: ${err.message}`, "error");
   }
@@ -4720,7 +4655,7 @@ async function sendIdeMessage() {
     }
   }
 
-  const promptPayload = `${contextHeader}USER REQUEST:\n${text}`;
+  const promptPayload = `${contextHeader}USER REQUEST:\n${text}\n\n[INSTRUCTION: Think through the task on your own. Apply targeted file modifications, autonomously host the site via host_project if web files are created or changed so localhost is live, list every change you made, and suggest proactive enhancements.]`;
 
   if (!ideState.conversationId) {
     try {
@@ -4755,8 +4690,7 @@ async function sendIdeMessage() {
 
   ideState.currentAbortController = new AbortController();
 
-  const isActionPrompt = /\b(turn|page|landing|table|create|write|make|change|modify|replace|code|design|component|style|css|html|build|fix|add|update|install|run|test|execute)\b/i.test(text);
-  const shouldDeliberate = Boolean(ideState.deliberation) && !isActionPrompt;
+  const shouldDeliberate = Boolean(ideState.deliberation);
 
   try {
     const resp = await fetch(`/api/chat/conversations/${ideState.conversationId}/send`, {
