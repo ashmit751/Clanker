@@ -57,8 +57,8 @@
         <button class="nav-item" id="nav-ide" onclick="showPage('ide')" title="CLANKER CODE">
           <span class="nav-icon">⌨</span> <span class="nav-text">CLANKER CODE</span>
         </button>
-        <button class="nav-item" id="nav-automation" onclick="showPage('automation')" title="Automation Workflows">
-          <span class="nav-icon">⚡</span> <span class="nav-text">Automation</span>
+        <button class="nav-item" id="nav-automation" onclick="showPage('automation')" title="AutoClank">
+          <span class="nav-icon">⚡</span> <span class="nav-text">AutoClank</span>
         </button>
         <button class="nav-item" id="nav-tasks" onclick="showPage('tasks')" title="Task Registry">
           <span class="nav-icon">◫</span> <span class="nav-text">Task Registry</span>
@@ -863,27 +863,27 @@
           <!-- ─── VIEW 1: AUTOMATION DASHBOARD / LANDING ───────────────── -->
           <div id="automation-dashboard-view">
             <!-- Dashboard Top Header -->
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;border-bottom:1px solid rgba(255,255,255,0.06);padding-bottom:16px">
-              <div>
-                <div style="display:flex;align-items:center;gap:12px">
-                  <span style="font-size:22px">⚡</span>
-                  <div>
-                    <h2 style="font-size:18px;font-weight:800;letter-spacing:-0.3px;margin:0">AUTOMATION STUDIO</h2>
-                    <div style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono)">Local-first visual workflow automation & AI agent orchestration</div>
-                  </div>
+            <div class="autoclank-topbar">
+              <div class="autoclank-header-left">
+                <div class="autoclank-hex-icon">
+                  <span>⚡</span>
+                </div>
+                <div class="autoclank-title-group">
+                  <div class="autoclank-main-title">AUTOCLANK</div>
+                  <div class="autoclank-sub-title">LOCAL DAG ORCHESTRATION // AUTONOMOUS AI AGENT ENGINE</div>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;gap:12px">
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
                 <div class="automation-view-switcher">
                   <button class="automation-view-tab active" id="tab-auto-dash" onclick="switchToDashboardView()">
-                    <span>📊</span> DASHBOARD
+                    <span>◈</span> DASHBOARD
                   </button>
                   <button class="automation-view-tab" id="tab-auto-studio" onclick="switchToStudioView()">
-                    <span>⚡</span> STUDIO CANVAS
+                    <span>⚡</span> CANVAS
                   </button>
                 </div>
-                <div style="font-family:var(--font-mono);font-size:10.5px;padding:5px 10px;background:rgba(0,230,118,0.1);border:1px solid rgba(0,230,118,0.3);color:var(--green);border-radius:4px;display:flex;align-items:center;gap:6px">
-                  <div class="pulse-dot-sm" style="background:var(--green)"></div>
+                <div class="status-pill connected" style="padding:4px 10px;font-size:10px">
+                  <div class="status-dot"></div>
                   <span>RUNTIME ONLINE (PORT 7842)</span>
                 </div>
               </div>
@@ -916,20 +916,20 @@
             <!-- Dashboard Action & Filter Bar -->
             <div class="automation-dash-actions">
               <div class="automation-search-box">
-                <span style="color:var(--text-muted)">🔍</span>
-                <input type="text" id="dashboard-search-input" placeholder="Search automations by title or tag..." oninput="filterDashboardWorkflows(this.value)" />
+                <span style="color:var(--cyan)">:: SEARCH</span>
+                <input type="text" id="dashboard-search-input" placeholder="FILTER AUTOCLANK WORKFLOWS..." oninput="filterDashboardWorkflows(this.value)" />
               </div>
               <div class="automation-buttons-group">
                 <button class="btn btn-primary" onclick="openNewWorkflowModal()" style="display:flex;align-items:center;gap:6px">
                   <span>+</span> NEW WORKFLOW
                 </button>
-                <button class="btn btn-secondary" onclick="openAIWorkflowModal()" style="display:flex;align-items:center;gap:6px;border-color:rgba(0,240,255,0.4);color:var(--cyan)">
+                <button class="btn btn-secondary active-cyan" onclick="openAIWorkflowModal()" style="display:flex;align-items:center;gap:6px">
                   <span>✨</span> DESCRIBE WITH AI
                 </button>
-                <button class="btn btn-ghost" onclick="openTemplatesGalleryModal()" style="display:flex;align-items:center;gap:6px">
+                <button class="btn btn-secondary" onclick="openTemplatesGalleryModal()" style="display:flex;align-items:center;gap:6px">
                   <span>📦</span> TEMPLATES
                 </button>
-                <button class="btn btn-ghost" onclick="triggerWorkflowJsonImport()" style="display:flex;align-items:center;gap:6px">
+                <button class="btn btn-secondary" onclick="triggerWorkflowJsonImport()" style="display:flex;align-items:center;gap:6px">
                   <span>⇩</span> IMPORT JSON
                 </button>
               </div>
@@ -1839,24 +1839,24 @@
 
 <!-- Create New Workflow Modal -->
 <div class="modal-overlay" id="modal-new-workflow">
-  <div class="modal" style="width:420px">
+  <div class="modal" style="width:440px">
     <div class="modal-header">
-      <div class="modal-title">⚡ CREATE WORKFLOW</div>
+      <div class="modal-title">⚡ INITIATE AUTOCLANK WORKFLOW</div>
       <button class="modal-close" onclick="closeModal('modal-new-workflow')">×</button>
     </div>
     <div class="modal-body">
       <div class="form-group">
-        <label class="form-label">WORKFLOW NAME *</label>
-        <input type="text" class="form-input" id="new-wf-name-input" placeholder="e.g. AI Content Generator" onkeydown="if(event.key==='Enter') confirmCreateNewWorkflow()" />
+        <label class="form-label">AUTOCLANK WORKFLOW NAME *</label>
+        <input type="text" class="form-input" id="new-wf-name-input" placeholder="e.g. AI News Aggregator & Classifier" onkeydown="if(event.key==='Enter') confirmCreateNewWorkflow()" />
       </div>
       <div class="form-group">
-        <label class="form-label">DESCRIPTION (OPTIONAL)</label>
-        <textarea class="form-textarea" id="new-wf-desc-input" placeholder="Workflow purpose..." rows="2"></textarea>
+        <label class="form-label">DIRECTIVE DESCRIPTION (OPTIONAL)</label>
+        <textarea class="form-textarea" id="new-wf-desc-input" placeholder="Describe the workflow purpose..." rows="2"></textarea>
       </div>
     </div>
     <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modal-new-workflow')">CANCEL</button>
-      <button class="btn btn-primary" onclick="confirmCreateNewWorkflow()">▶ CREATE WORKFLOW</button>
+      <button class="btn btn-secondary" onclick="closeModal('modal-new-workflow')">CANCEL</button>
+      <button class="btn btn-primary" onclick="confirmCreateNewWorkflow()">⚡ INITIALIZE DIRECTIVE</button>
     </div>
   </div>
 </div>
@@ -1866,16 +1866,16 @@
   <div class="modal" style="width:580px;max-width:92vw">
     <div class="modal-header">
       <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
-        <span>✨</span> DESCRIBE AUTOMATION WITH AI
+        <span>✨</span> GENERATE AUTOCLANK WORKFLOW WITH AI
       </div>
       <button class="modal-close" onclick="closeModal('modal-ai-workflow-generate')">×</button>
     </div>
     <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
       <div style="font-size:12px;color:var(--text-muted);line-height:1.4">
-        Describe the automation you want in plain English. Clanker's local AI model will select suitable blocks, configure parameters, and generate an executable workflow.
+        Describe the automation directive in natural language. Clanker's local Ollama AI model will construct the DAG topology, configure node parameters, and generate an executable AutoClank workflow.
       </div>
       <div class="form-group">
-        <label class="form-label">AUTOMATION GOAL *</label>
+        <label class="form-label">AUTOCLANK DIRECTIVE GOAL *</label>
         <textarea class="form-textarea" id="ai-wf-prompt-input" rows="4" placeholder="e.g. Every morning at 9 AM, fetch the latest tech news RSS feed, summarize the top articles using Ollama, and write the summary to daily_briefing.md" style="font-family:var(--font-mono);font-size:12px"></textarea>
       </div>
       <div class="form-group">
@@ -1887,9 +1887,9 @@
       <div id="ai-wf-gen-status" style="display:none;padding:10px;border-radius:4px;font-family:var(--font-mono);font-size:11.5px"></div>
     </div>
     <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
-      <button class="btn btn-ghost" onclick="closeModal('modal-ai-workflow-generate')">CANCEL</button>
+      <button class="btn btn-secondary" onclick="closeModal('modal-ai-workflow-generate')">CANCEL</button>
       <button class="btn btn-primary" id="btn-submit-ai-workflow" onclick="submitAIWorkflowGeneration()">
-        ⚡ GENERATE WORKFLOW
+        ⚡ COMPILE WORKFLOW
       </button>
     </div>
   </div>
@@ -1900,13 +1900,13 @@
   <div class="modal" style="width:780px;max-width:95vw;max-height:85vh">
     <div class="modal-header">
       <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
-        <span>📦</span> AUTOMATION TEMPLATES GALLERY
+        <span>📦</span> AUTOCLANK TEMPLATES GALLERY
       </div>
       <button class="modal-close" onclick="closeModal('modal-workflow-templates')">×</button>
     </div>
     <div class="modal-body" style="padding-bottom:12px">
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px">
-        Production-ready, pre-validated workflow templates. Click any card to install directly into your workspace.
+        Pre-validated AutoClank DAG templates ready for immediate local deployment. Click any card to install directly into your workspace.
       </div>
       <div class="templates-gallery-grid" id="templates-gallery-grid">
         <div class="empty-state">LOADING TEMPLATES...</div>

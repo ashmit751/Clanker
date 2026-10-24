@@ -1,5 +1,5 @@
 /**
- * Clanker Visual Automation Studio (n8n-inspired).
+ * AutoClank — Local Visual DAG Orchestration & Automation Engine (n8n-inspired).
  * Manages:
  * - Two-view architecture: Dashboard Landing & Visual Studio Canvas
  * - Real-time DAG workflow editor with pan/zoom, SVG wiring, auto-layout
@@ -124,15 +124,15 @@ function renderDashboardView() {
 
   if (wfs.length === 0) {
     grid.innerHTML = `
-      <div style="grid-column: 1 / -1; padding: 40px; text-align: center; background: #151b2d; border: 1px dashed rgba(255,255,255,0.1); border-radius: 6px">
-        <div style="font-size: 32px; margin-bottom: 8px">⚡</div>
-        <div style="font-size: 16px; font-weight: 700; color: #ffffff">NO AUTOMATION WORKFLOWS CONFIGURED</div>
-        <div style="font-size: 12px; color: #7e8da4; margin-top: 6px; max-width: 400px; margin-left: auto; margin-right: auto">
-          Get started by choosing a production template, describing an automation with AI, or creating a fresh workflow.
+      <div style="grid-column: 1 / -1; padding: 48px; text-align: center; background: rgba(4,15,32,0.85); border: 1px dashed var(--border); position: relative">
+        <div style="font-size: 32px; margin-bottom: 8px; filter: drop-shadow(0 0 8px var(--cyan))">⚡</div>
+        <div style="font-family: var(--font-hud); font-size: 14px; font-weight: 700; color: var(--cyan); letter-spacing: 2px">NO AUTOCLANK DIRECTIVES CONFIGURED</div>
+        <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); margin-top: 8px; max-width: 480px; margin-left: auto; margin-right: auto; line-height: 1.5">
+          INITIALIZE YOUR FIRST LOCAL DAG DIRECTIVE USING PRE-VALIDATED TEMPLATES, NATURAL LANGUAGE AI COMPILER, OR CUSTOM CANVAS CONSTRUCTION.
         </div>
-        <div style="display: flex; gap: 10px; justify-content: center; margin-top: 16px">
-          <button class="btn btn-primary" onclick="openTemplatesGalleryModal()">📦 Browse Templates</button>
-          <button class="btn btn-secondary" onclick="openAIWorkflowModal()">✨ Describe with AI</button>
+        <div style="display: flex; gap: 12px; justify-content: center; margin-top: 20px">
+          <button class="btn btn-primary" onclick="openTemplatesGalleryModal()">📦 BROWSE TEMPLATES</button>
+          <button class="btn btn-secondary active-cyan" onclick="openAIWorkflowModal()">✨ DESCRIBE WITH AI</button>
         </div>
       </div>
     `;
