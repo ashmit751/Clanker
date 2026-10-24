@@ -4505,6 +4505,25 @@ body.resizing-y .ide-resizer {
 .ide-xterm-host .xterm-viewport::-webkit-scrollbar-thumb {
   background: var(--border);
 }
+.ide-xterm-host .xterm-hover-style {
+  text-decoration: underline !important;
+  cursor: pointer !important;
+  color: var(--cyan, #00d4ff) !important;
+}
+.ide-xterm-host .terminal a,
+.ide-terminal-log a,
+.ide-term-link {
+  color: var(--cyan, #00d4ff) !important;
+  text-decoration: underline !important;
+  cursor: pointer !important;
+  transition: all 0.15s ease;
+}
+.ide-xterm-host .terminal a:hover,
+.ide-terminal-log a:hover,
+.ide-term-link:hover {
+  color: #ffffff !important;
+  text-shadow: 0 0 8px rgba(0, 212, 255, 0.8) !important;
+}
 
 /* Web Application Live Preview Drawer */
 .ide-preview-bar {

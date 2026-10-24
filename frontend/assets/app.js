@@ -3066,6 +3066,130 @@ async function createNewInteractiveTerminalTab(explicitShell = null) {
   }
 }
 
+function openTerminalLink(event, uri) {
+  if (!uri) return;
+  let targetUrl = String(uri).trim();
+  // Strip trailing punctuation from terminal outputs
+  targetUrl = targetUrl.replace(/[.,;:!?)>\]`"']+$/, "");
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    targetUrl = "http://" + targetUrl;
+  }
+  try {
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
+  } catch (e) {
+    console.warn("Could not open terminal link in new window:", e);
+  }
+
+  // If this is a local development server URL, also sync it to Clanker's live preview
+  if (/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])/i.test(targetUrl)) {
+    try {
+      const previewInput = document.getElementById("ide-preview-url-input");
+      if (previewInput) {
+        previewInput.value = targetUrl;
+        ideState.previewUrl = targetUrl;
+      }
+      const frame = document.getElementById("ide-preview-frame");
+      if (frame) {
+        frame.src = targetUrl;
+      }
+      toast(`Opening local server: ${targetUrl}`, "info");
+    } catch (_) {}
+  }
+}
+
+function attachTerminalLinkSupport(term) {
+  // Regex matches:
+  // 1. Standard URLs starting with http:// or https://
+  // 2. Localhost, 127.0.0.1, 0.0.0.0, or [::1] with optional port and path
+  const terminalLinkRegex = /(?:https?:\/\/[^\s"'!*(){}|\\^<>`]+|(?:(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:\/[^\s"'!*(){}|\\^<>`]*)?))[^\s"':,.!?{}|\\^~\[\]`()<>]/;
+
+  // 1. Use WebLinksAddon if loaded from CDN
+  if (typeof WebLinksAddon !== "undefined" && WebLinksAddon.WebLinksAddon) {
+    try {
+      const webLinks = new WebLinksAddon.WebLinksAddon(openTerminalLink, {
+        urlRegex: terminalLinkRegex,
+        hover: (event, text) => {
+          if (term.element) term.element.style.cursor = "pointer";
+        },
+        leave: () => {
+          if (term.element) term.element.style.cursor = "";
+        },
+      });
+      term.loadAddon(webLinks);
+      return;
+    } catch (err) {
+      console.warn("Failed to load WebLinksAddon, using native xterm link provider:", err);
+    }
+  }
+
+  // 2. Native xterm.js 5.x registerLinkProvider fallback (works completely offline)
+  try {
+    const globalRegex = new RegExp(terminalLinkRegex.source, "g");
+    term.registerLinkProvider({
+      provideLinks(bufferLineNumber, callback) {
+        const line = term.buffer.active.getLine(bufferLineNumber - 1);
+        if (!line) {
+          callback(undefined);
+          return;
+        }
+        const lineText = line.translateToString(true);
+        const links = [];
+        let match;
+        globalRegex.lastIndex = 0;
+        while ((match = globalRegex.exec(lineText)) !== null) {
+          const matchedText = match[0];
+          const startX = match.index + 1;
+          const endX = startX + matchedText.length;
+          links.push({
+            range: {
+              start: { x: startX, y: bufferLineNumber },
+              end: { x: endX, y: bufferLineNumber },
+            },
+            text: matchedText,
+            activate: (e, text) => {
+              openTerminalLink(e, text);
+            },
+          });
+        }
+        callback(links.length > 0 ? links : undefined);
+      },
+    });
+  } catch (nativeErr) {
+    console.error("Could not register native terminal link provider:", nativeErr);
+  }
+}
+
+function appendTerminalLogText(logEl, text) {
+  if (!logEl || !text) return;
+  const linkRegex = /(?:https?:\/\/[^\s"'!*(){}|\\^<>`]+|(?:(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:\/[^\s"'!*(){}|\\^<>`]*)?))[^\s"':,.!?{}|\\^~\[\]`()<>]/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = linkRegex.exec(text)) !== null) {
+    const rawUrl = match[0];
+    const before = text.substring(lastIdx, match.index);
+    if (before) logEl.appendChild(document.createTextNode(before));
+
+    let fullUrl = rawUrl.trim().replace(/[.,;:!?)>\]`"']+$/, "");
+    if (!/^https?:\/\//i.test(fullUrl)) fullUrl = "http://" + fullUrl;
+    const a = document.createElement("a");
+    a.href = fullUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = rawUrl;
+    a.className = "ide-term-link";
+    a.title = `Click to open ${fullUrl}`;
+    a.onclick = (e) => {
+      e.stopPropagation();
+      openTerminalLink(e, fullUrl);
+    };
+    logEl.appendChild(a);
+    lastIdx = match.index + rawUrl.length;
+  }
+  const rem = text.substring(lastIdx);
+  if (rem) logEl.appendChild(document.createTextNode(rem));
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
 function attachInteractiveTerminalSession(sessionInfo) {
   const host = document.getElementById("ide-xterm-host");
   if (!host || typeof Terminal === "undefined") return;
@@ -3112,6 +3236,7 @@ function attachInteractiveTerminalSession(sessionInfo) {
 
   const fitAddon = new FitAddon.FitAddon();
   term.loadAddon(fitAddon);
+  attachTerminalLinkSupport(term);
   term.open(sessionDiv);
 
   // Setup WebSocket connection
@@ -3448,8 +3573,7 @@ async function runIdeTerminalCommand(explicitCmd = null) {
   const log = document.getElementById("ide-terminal-log");
   if (log) {
     const timeStr = new Date().toLocaleTimeString();
-    log.textContent += `\n\n[${timeStr}] $ ${cmd}\n`;
-    log.scrollTop = log.scrollHeight;
+    appendTerminalLogText(log, `\n\n[${timeStr}] $ ${cmd}\n`);
   }
 
   try {
@@ -3464,10 +3588,9 @@ async function runIdeTerminalCommand(explicitCmd = null) {
     }
 
     if (log) {
-      if (res.output) log.textContent += res.output;
-      else if (res.error) log.textContent += `Error: ${res.error}`;
-      else log.textContent += `(Exited with status code ${res.exit_code})`;
-      log.scrollTop = log.scrollHeight;
+      if (res.output) appendTerminalLogText(log, res.output);
+      else if (res.error) appendTerminalLogText(log, `Error: ${res.error}`);
+      else appendTerminalLogText(log, `(Exited with status code ${res.exit_code})`);
     }
 
     if (res.exit_code === 0 || res.status === "RUNNING_IN_BACKGROUND") {
@@ -3485,8 +3608,7 @@ async function runIdeTerminalCommand(explicitCmd = null) {
       activeTerm.xterm.write(`\r\n\x1b[31m[EXECUTION ERROR] ${err.message}\x1b[0m\r\n`);
     }
     if (log) {
-      log.textContent += `Execution failed: ${err.message}`;
-      log.scrollTop = log.scrollHeight;
+      appendTerminalLogText(log, `Execution failed: ${err.message}`);
     }
     toast(`Execution failed: ${err.message}`, "error");
   }
