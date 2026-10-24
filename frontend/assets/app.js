@@ -4860,21 +4860,8 @@ async function sendIdeMessage() {
       bubbleContent.innerHTML = '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
     }
 
-    // Autonomous Execution / 4-Option Permission Prompt:
-    // If Clanker proposed a terminal command, execute on its own if TRUSTED, or ask the 4 options if ASK_FIRST
-    const proposedCmd = extractProposedTerminalCommand(accumulatedContent);
-    if (proposedCmd && proposedCmd !== ideState._lastExecutedCommand) {
-      ideState._lastExecutedCommand = proposedCmd;
-      const permMode = ideState.projectTrust?.permission_mode || "TRUSTED";
-      if (permMode === "TRUSTED" || permMode === "AUTONOMOUS") {
-        toast(`Autonomous execution: ${proposedCmd.slice(0, 45)}...`, "info");
-        runIdeTerminalCommand(proposedCmd);
-      } else if (permMode === "ASK_FIRST") {
-        const cardHtml = renderPermissionCardHtml(proposedCmd);
-        bubbleContent.insertAdjacentHTML("beforeend", cardHtml);
-        document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
-      }
-    }
+    // Terminal tool calls are executed reliably and safely on the backend via the Claude-Code-style agent loop.
+    // Conversational text and markdown code snippets are never blindly auto-executed in PowerShell.
   } catch (err) {
     if (err.name === "AbortError") {
       bubbleContent.innerHTML += `<div style="color:var(--crimson);font-family:var(--font-mono);font-size:11px;margin-top:6px">[TASK INTERRUPTED BY USER]</div>`;

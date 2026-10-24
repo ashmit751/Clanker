@@ -223,6 +223,19 @@ async def chat_stream(
     MAX_TOOL_TURNS = 6
     current_messages = list(ollama_messages)
     accumulated_content = ""
+    executed_tools_history = []
+    consecutive_failing_signatures = {}
+
+    def _is_tool_failure(res: Any) -> bool:
+        if not isinstance(res, dict):
+            return False
+        if res.get("error"):
+            return True
+        if res.get("success") is False:
+            return True
+        if res.get("exit_code") is not None and res.get("exit_code") != 0:
+            return True
+        return False
 
     for turn_idx in range(MAX_TOOL_TURNS):
         full_response = ""
@@ -282,11 +295,30 @@ async def chat_stream(
             # Model output final text without further tool calls
             break
 
-        # Execute all extracted tool calls
+        # Execute all extracted tool calls with explicit execution IDs and lifecycle tracking
         tool_results = []
-        for call in tool_calls:
+        any_turn_failure = False
+
+        for i, call in enumerate(tool_calls):
             tool_name = call.get("tool", "")
             tool_args = call.get("args", {})
+            call_id = f"call_t{turn_idx}_{i}_{tool_name}"
+
+            # Loop / repeated action detection for failing operations
+            call_sig = f"{tool_name}:{json.dumps(tool_args, sort_keys=True)}"
+            if call_sig in consecutive_failing_signatures and consecutive_failing_signatures[call_sig] >= 2:
+                yield ("thinking", f"⚠️ Loop detected: skipping repeated failing action `{tool_name}`...\n")
+                loop_result = {
+                    "error": (
+                        f"Repeated failing tool call blocked. '{tool_name}' has already failed repeatedly with these exact arguments. "
+                        "Stop repeating this identical command. Diagnose the root cause, inspect files, adapt your strategy, or report the blocker."
+                    ),
+                    "success": False,
+                }
+                tool_results.append({"call_id": call_id, "tool": tool_name, "success": False, "result": loop_result})
+                any_turn_failure = True
+                continue
+
             if tool_name == "web_search":
                 q = tool_args.get("query", "")
                 yield ("thinking", f"Searching the web for: \"{q}\"...\n")
@@ -310,9 +342,32 @@ async def chat_stream(
             else:
                 yield ("thinking", f"Executing directive: {tool_name}...\n")
 
-            logger.info(f"[Turn {turn_idx}] Executing tool: {tool_name} args={tool_args}")
+            logger.info(f"[{call_id}] Executing tool: {tool_name} args={tool_args}")
             result = registry.execute(tool_name, tool_args, db)
-            tool_results.append({"tool": tool_name, "result": result})
+            is_fail = _is_tool_failure(result)
+
+            if is_fail:
+                any_turn_failure = True
+                consecutive_failing_signatures[call_sig] = consecutive_failing_signatures.get(call_sig, 0) + 1
+            else:
+                # Reset failing count if file was edited or command succeeded
+                if tool_name in ("edit_workspace_file", "write_workspace_file"):
+                    consecutive_failing_signatures.clear()
+                elif call_sig in consecutive_failing_signatures:
+                    consecutive_failing_signatures.pop(call_sig, None)
+
+            tool_results.append({
+                "call_id": call_id,
+                "tool": tool_name,
+                "success": not is_fail,
+                "result": result,
+            })
+            executed_tools_history.append({
+                "call_id": call_id,
+                "tool": tool_name,
+                "args": tool_args,
+                "success": not is_fail,
+            })
 
         tool_result_text = json.dumps(tool_results, indent=2)
 
@@ -321,31 +376,46 @@ async def chat_stream(
         has_cmd = any(c.get("tool") in ("run_workspace_command", "run_terminal_command", "execute_terminal_command", "run_command", "execute_command", "host_project") for c in tool_calls)
         has_research = any(c.get("tool") in ("web_search", "read_webpage") for c in tool_calls)
 
-        if has_inspection:
+        # ── Claude-Code-Style Feedback Orchestration ─────────────────────────
+        if any_turn_failure:
             follow_up_instruction = (
-                f"[System: Workspace inspection results:\n{tool_result_text}\n\n"
-                "Next Step Guidance:\n"
-                "- Now that you see the project files/code, take the appropriate action (e.g. modify the relevant existing file with edit_workspace_file, or write a needed file).\n"
-                "- If no file edits are needed, reply directly to the user with the answer.\n"
+                f"[System: One or more tool operations failed.\n"
+                f"Execution Results:\n{tool_result_text}\n\n"
+                "Claude-Code-Style Adaptive Recovery Protocol (Inspect -> Diagnose -> Repair -> Verify):\n"
+                "1. Read the error and identify the exact root cause.\n"
+                "2. If a file edit is needed, inspect the file first with read_workspace_file, then apply the fix with edit_workspace_file.\n"
+                "3. Rerun verification with run_terminal_command once repaired.\n"
+                "4. Do NOT repeat the exact same failing command without fixing the underlying cause.\n"
+                "Output a valid <TOOL_CALL> to execute your recovery step, or report the blocker clearly if unrecoverable.]"
+            )
+        elif has_inspection:
+            follow_up_instruction = (
+                f"[System: Workspace inspection completed:\n{tool_result_text}\n\n"
+                "Plan Formation & Modification Step:\n"
+                "- Now that you see the real project structure, select the appropriate existing file and apply your targeted modifications using edit_workspace_file.\n"
+                "- Preserve all unrelated sections, styling, and navigation.\n"
                 "- Never invent files like 'table.html'. Use the existing components discovered in inspection.\n"
-                "- Do NOT output raw JSON unless invoking another <TOOL_CALL>.]"
+                "- Output a valid <TOOL_CALL> for the next step, or respond directly if answering a question.]"
             )
         elif has_edit:
             follow_up_instruction = (
-                f"[System: File modification results:\n{tool_result_text}\n\n"
-                "Next Step Guidance:\n"
-                "- Your edits have been applied. If appropriate, verify the project by running tests, builds, or dev server via run_terminal_command or host_project.\n"
-                "- If complete, report concisely what was modified and confirm the result.\n"
-                "- Do NOT output raw JSON unless invoking another <TOOL_CALL>.]"
+                f"[System: File modification applied successfully:\n{tool_result_text}\n\n"
+                "Verification Step:\n"
+                "- Your edits have been applied. Now verify the project by running relevant tests, builds, or dev server using run_terminal_command or host_project.\n"
+                "- Inspect the real stdout/stderr and exit code.\n"
+                "- Output <TOOL_CALL> to run verification, or confirm the result if verification is complete.]"
             )
         elif has_cmd:
             follow_up_instruction = (
-                f"[System: Terminal execution results:\n{tool_result_text}\n\n"
-                "Instructions for your response:\n"
-                "- Report the exact terminal execution results, stdout/stderr, and exit code.\n"
-                "- If a dev server was started, confirm the live URL and port.\n"
-                "- If a test or build succeeded or failed, report the actual factual outcome.\n"
-                "- Do NOT output raw JSON in your final response.]"
+                f"[System: Terminal execution completed successfully (exit code 0):\n{tool_result_text}\n\n"
+                "Verification & Reporting Protocol:\n"
+                "- Summarize the completed task concisely:\n"
+                "  * Exactly which files were modified.\n"
+                "  * Which commands/tests were executed and confirmed passed.\n"
+                "  * Live URL and port if a server is running.\n"
+                "  * Any aspects that remain unverified.\n"
+                "- Distinguish clearly between code edits, successful tests, and running servers.\n"
+                "- Do NOT output raw JSON.]"
             )
         elif has_research:
             follow_up_instruction = (

@@ -539,13 +539,20 @@ class ShellService:
                     )
 
             dur = int((time.time() - t0) * 1000)
-            combined_output = (proc.stdout + ("\n" + proc.stderr if proc.stderr else "")).strip()
+            raw_stderr = proc.stderr or ""
+            clean_err = raw_stderr
+            if "#< CLIXML" in clean_err:
+                matches = re.findall(r'<S S="[^"]*">([^<]*)</S>', clean_err)
+                if matches:
+                    clean_err = "".join(matches).replace("_x000D__x000A_", "\n").replace("_x000A_", "\n").strip()
+
+            combined_output = (proc.stdout + ("\n" + clean_err if clean_err else "")).strip()
 
             op_status = ExecutionState.SUCCEEDED if proc.returncode == 0 else ExecutionState.FAILED
             op.status = op_status
             op.exit_code = proc.returncode
             op.stdout = proc.stdout
-            op.stderr = proc.stderr
+            op.stderr = clean_err
             op.output = combined_output
             op.duration_ms = dur
 
@@ -556,7 +563,7 @@ class ShellService:
                 success=proc.returncode == 0,
                 status=op_status,
                 stdout=proc.stdout,
-                stderr=proc.stderr,
+                stderr=clean_err,
                 output=combined_output,
                 duration_ms=dur,
                 operation=op,
