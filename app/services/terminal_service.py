@@ -4,6 +4,7 @@ Uses pywinpty (Windows ConPTY) to run genuine interactive PowerShell, CMD, or WS
 with bidirectional WebSocket streaming, ANSI color handling, resize, and process lifecycle control.
 """
 import os
+import sys
 import shutil
 import uuid
 import socket
@@ -88,6 +89,12 @@ class TerminalService:
         elif dot_venv_scripts.exists():
             env["PATH"] = str(dot_venv_scripts) + os.pathsep + env.get("PATH", "")
             env["VIRTUAL_ENV"] = str(cwd / ".venv")
+        elif sys.prefix != sys.base_prefix:
+            active_scripts = Path(sys.executable).parent
+            if active_scripts.exists():
+                env["PATH"] = str(active_scripts) + os.pathsep + env.get("PATH", "")
+                if "VIRTUAL_ENV" not in env:
+                    env["VIRTUAL_ENV"] = sys.prefix
 
         # Spawn ConPTY process
         dimensions = (max(rows, 10), max(cols, 20))

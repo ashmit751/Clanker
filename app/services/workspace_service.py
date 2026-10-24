@@ -4,6 +4,7 @@ Provides file tree exploration, safe reading/writing, git inspection,
 and enforces strict directory allowlists and sensitive file protections.
 """
 import os
+import sys
 import subprocess
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -1013,6 +1014,12 @@ class WorkspaceService:
             env["PATH"] = os.pathsep.join(path_prefix) + os.pathsep + env.get("PATH", "")
             if "VIRTUAL_ENV" not in env:
                 env["VIRTUAL_ENV"] = str(p / "venv") if (p / "venv").exists() else str(p / ".venv")
+        elif sys.prefix != sys.base_prefix:
+            active_scripts = Path(sys.executable).parent
+            if active_scripts.exists():
+                env["PATH"] = str(active_scripts) + os.pathsep + env.get("PATH", "")
+                if "VIRTUAL_ENV" not in env:
+                    env["VIRTUAL_ENV"] = sys.prefix
 
         # Auto-detect long-running dev servers and web hosts
         daemon_keywords = (

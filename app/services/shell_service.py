@@ -4,6 +4,7 @@ Supports Windows PowerShell 5.1, PowerShell 7 (pwsh), Command Prompt (cmd), Git 
 Enforces strict exit-code preservation, dependency ordering, and stops on failure.
 """
 import os
+import sys
 import re
 import shutil
 import subprocess
@@ -323,11 +324,13 @@ class ShellService:
             # In PowerShell: run step; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             script_parts = []
             for i, cmd in enumerate(commands):
-                script_parts.append(cmd)
+                cmd_clean = cmd.strip()
+                if (cmd_clean.startswith('"') or cmd_clean.startswith("'")) and not cmd_clean.startswith("&"):
+                    cmd_clean = f"& {cmd_clean}"
+                script_parts.append(cmd_clean)
                 if i < len(commands) - 1:
                     # Enforce stop-on-failure: if command fails (either via $LASTEXITCODE or $?), abort immediately!
-                    script_parts.append("if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }")
-                    script_parts.append("if (-not $?) { exit 1 }")
+                    script_parts.append("if ($LASTEXITCODE -ne $null -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } elseif (-not $?) { exit 1 }")
             return " ; ".join(script_parts)
 
         # 2. Command Prompt (cmd.exe): Use &&
@@ -408,6 +411,12 @@ class ShellService:
         elif dot_venv_scripts.exists():
             env["PATH"] = str(dot_venv_scripts) + os.pathsep + env.get("PATH", "")
             env["VIRTUAL_ENV"] = str(cwd / ".venv")
+        elif sys.prefix != sys.base_prefix:
+            active_scripts = Path(sys.executable).parent
+            if active_scripts.exists():
+                env["PATH"] = str(active_scripts) + os.pathsep + env.get("PATH", "")
+                if "VIRTUAL_ENV" not in env:
+                    env["VIRTUAL_ENV"] = sys.prefix
 
         cmd = step.command.strip()
         op.status = ExecutionState.RUNNING
@@ -491,8 +500,12 @@ class ShellService:
             else:
                 st = shell_info.shell_type
                 if st in (ShellType.POWERSHELL, ShellType.PWSH):
-                    ps_target = f"& {cmd}" if (cmd.startswith('"') or cmd.startswith("'")) and not cmd.startswith("&") else cmd
-                    ps_cmd = f"{ps_target} ; if ($LASTEXITCODE -ne $null -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}"
+                    cmd_clean = cmd.strip()
+                    if (cmd_clean.startswith('"') or cmd_clean.startswith("'")) and not cmd_clean.startswith("&"):
+                        ps_target = f"& {cmd_clean}"
+                    else:
+                        ps_target = cmd_clean
+                    ps_cmd = f"{ps_target} ; if ($LASTEXITCODE -ne $null -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }} elseif (-not $?) {{ exit 1 }}"
                     proc = subprocess.run(
                         [shell_info.executable, "-NoProfile", "-NonInteractive", "-Command", ps_cmd],
                         cwd=str(cwd),

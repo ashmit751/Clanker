@@ -4212,14 +4212,23 @@ async function hostActiveWorkspace() {
 async function stopActiveDevServer() {
   try {
     toast("Stopping dev server...", "info");
-    const procs = await API.get("/api/workspace/processes");
-    if (Array.isArray(procs) && procs.length > 0) {
-      for (const p of procs) {
-        await API.post("/api/workspace/processes/stop", { pid: p.pid });
+    if (ideState.activeWorkspace) {
+      const res = await API.post("/api/workspace/stop-host", { folder_path: ideState.activeWorkspace });
+      if (res && res.stopped_pids && res.stopped_pids.length > 0) {
+        toast(`Stopped dev server (PID: ${res.stopped_pids.join(", ")}) safely.`, "success");
+      } else {
+        toast("No active managed dev server running for this project.", "info");
       }
-      toast(`Stopped ${procs.length} active server process(es) safely.`, "success");
     } else {
-      toast("No active managed dev servers are running.", "info");
+      const procs = await API.get("/api/workspace/processes");
+      if (Array.isArray(procs) && procs.length > 0) {
+        for (const p of procs) {
+          await API.post("/api/workspace/processes/stop", { pid: p.pid });
+        }
+        toast(`Stopped ${procs.length} active server process(es) safely.`, "success");
+      } else {
+        toast("No active managed dev servers are running.", "info");
+      }
     }
     const hostBtn = document.getElementById("ide-host-btn");
     const hostBtnLabel = document.getElementById("ide-host-btn-label");
@@ -5767,7 +5776,7 @@ async function runDetectedProjectCommand() {
   }
   const chosenCmd = prompt("Run Project Command in Terminal:", cmd || "python main.py");
   if (!chosenCmd) return;
-  switchDrawerTab("terminal");
+  switchDrawerTab("output");
   runIdeTerminalCommand(chosenCmd);
 }
 
