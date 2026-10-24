@@ -58,6 +58,10 @@ def init_db() -> None:
             "ALTER TABLE reminders ADD COLUMN last_fired_at DATETIME DEFAULT NULL",
             "ALTER TABLE reminders ADD COLUMN spoken_phrase TEXT DEFAULT NULL",
             "ALTER TABLE reminders ADD COLUMN action_type VARCHAR(50) DEFAULT 'speak'",
+            "ALTER TABLE workflows ADD COLUMN is_active BOOLEAN DEFAULT 0",
+            "ALTER TABLE workflows ADD COLUMN tags VARCHAR(255) DEFAULT ''",
+            "ALTER TABLE workflow_runs ADD COLUMN inputs_json TEXT DEFAULT '{}'",
+            "ALTER TABLE workflow_runs ADD COLUMN approval_state_json TEXT DEFAULT '{}'",
         ]:
             try:
                 conn.execute(text(migration))

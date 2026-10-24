@@ -125,6 +125,14 @@ class SchedulerService:
         self.scheduler.start()
         logger.info("Scheduler started (reminders every 15s, post queue every 30s)")
 
+        # Initialize workflow automation scheduler
+        try:
+            from app.services.workflow_scheduler import workflow_scheduler
+            workflow_scheduler.set_scheduler(self.scheduler)
+            workflow_scheduler.sync_all_active_workflows()
+        except Exception as e:
+            logger.error(f"Failed to initialize workflow_scheduler: {e}")
+
     def stop(self):
         if self.scheduler.running:
             self.scheduler.shutdown()
