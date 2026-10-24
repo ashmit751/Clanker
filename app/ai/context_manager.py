@@ -10,9 +10,85 @@ from app.ai.tools import registry
 from app.services.memory_service import memory_service
 from app.services.task_service import task_service
 from app.services.project_service import project_service
-from app.core.logging import get_logger
+from pathlib import Path
+from app.services.workspace_service import workspace_service
 
 logger = get_logger(__name__)
+
+
+def get_active_project_context(db: Session) -> str:
+    """
+    Build explicit project-context layer for the active workspace:
+    - Root directory
+    - Detected technology stack & architecture
+    - Manifests, entry points, and directory layout
+    - Lifecycle commands (dev, build, test)
+    - Active background servers & ports
+    - Uncommitted git changes
+    """
+    try:
+        active_root = workspace_service.get_active_workspace()
+        if not active_root or not active_root.exists():
+            return ""
+
+        info = workspace_service.detect_project_type(str(active_root), db=db)
+        lines = [
+            f"- Workspace Root: {active_root}",
+            f"- Project Type / Stack: {info.get('type', 'General Codebase')} ({info.get('language', 'Plaintext')})",
+        ]
+
+        # Lifecycle commands
+        cmds = []
+        if info.get("dev_cmd"):
+            cmds.append(f"Dev: `{info['dev_cmd']}`")
+        if info.get("build_cmd"):
+            cmds.append(f"Build: `{info['build_cmd']}`")
+        if info.get("test_cmd"):
+            cmds.append(f"Test: `{info['test_cmd']}`")
+        if cmds:
+            lines.append(f"- Lifecycle Commands: {', '.join(cmds)}")
+
+        # Root files and entry points
+        entries = []
+        try:
+            for child in sorted(active_root.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+                if child.name in (".git", "node_modules", "venv", ".venv", "__pycache__", ".pytest_cache", "dist", "build"):
+                    continue
+                if child.is_dir():
+                    # Check for immediate notable sub-items in src/ or app/
+                    if child.name.lower() in ("src", "app", "components", "pages", "routes"):
+                        sub_items = [s.name for s in sorted(child.iterdir())[:6] if not s.name.startswith(".")]
+                        entries.append(f"{child.name}/ ({', '.join(sub_items)})")
+                    else:
+                        entries.append(f"{child.name}/")
+                else:
+                    entries.append(child.name)
+                if len(entries) >= 20:
+                    break
+        except Exception:
+            pass
+
+        if entries:
+            lines.append(f"- Key Files & Structure: {', '.join(entries[:15])}")
+
+        # Active servers
+        bg_procs = workspace_service.list_background_processes()
+        active_servers = [p for p in bg_procs if str(Path(p.get("cwd", "")).resolve()) == str(active_root.resolve())]
+        if active_servers:
+            srv_desc = [f"{s.get('url', 'port ' + str(s.get('port')))} (PID: {s.get('pid')})" for s in active_servers]
+            lines.append(f"- Running Local Servers: {', '.join(srv_desc)}")
+
+        # Git status
+        git_res = workspace_service.get_git_status(str(active_root), db=db)
+        if git_res.get("is_git"):
+            branch = git_res.get("branch", "main")
+            summary = git_res.get("summary", "clean")
+            lines.append(f"- Git Status: Branch `{branch}` ({summary})")
+
+        return "\n".join(lines)
+    except Exception as e:
+        logger.warning(f"Failed to assemble active project context: {e}")
+        return ""
 
 
 def build_system_message(db: Session, user_query: str = "") -> str:
@@ -45,10 +121,15 @@ def build_system_message(db: Session, user_query: str = "") -> str:
         if overdue_tasks:
             parts.append(f"Overdue ({len(overdue_tasks)}): " + ", ".join(t.title for t in overdue_tasks[:3]))
 
-    # Active projects (names only)
+    # Active project context layer
+    proj_context = get_active_project_context(db)
+    if proj_context:
+        parts.append(f"\n## Active Project Context\n{proj_context}")
+
+    # Active projects overview
     projects = project_service.list_projects(db, status="active")
     if projects:
-        parts.append("\n## Active Projects")
+        parts.append("\n## All Tracked Projects")
         parts.append(", ".join(p.name for p in projects))
 
     # Reminders: Daily Morning Routine, Specific Timed Reminders, & Interval Routines

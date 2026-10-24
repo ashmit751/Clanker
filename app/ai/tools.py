@@ -100,10 +100,6 @@ def extract_tool_calls(text: str) -> list[dict]:
                         target_file = candidate
                         break
 
-            # If HTML structure is found, target index.html by default
-            if not target_file and (lang == "html" or "<!doctype html" in code.lower() or "<html" in code.lower()):
-                target_file = "index.html"
-
             if target_file:
                 calls.append({
                     "tool": "write_workspace_file",
@@ -165,15 +161,12 @@ class ToolRegistry:
             return self._cached_text
 
         lines = [
-            "CRITICAL ACTION-FIRST MANDATE:",
-            "You are an autonomous engineering agent with direct control over the terminal and workspace (like Antigravity).",
-            "When the user requests an action (e.g. host website, install npm/pip packages, run code/tests, edit/create files, git commands):",
-            "- DO NOT reply with manual instructions or tell the user to open a terminal.",
-            "- DO NOT print bash code blocks and expect the user to run them.",
-            "- YOU MUST EXECUTE THE ACTION DIRECTLY on the workstation using <TOOL_CALL>.",
-            "- If editing/writing files: call edit_workspace_file or write_workspace_file.",
-            "- If running terminal commands: call run_terminal_command (supports both one-shot commands and hosting dev servers in background).",
-            "- Always verify the terminal output and report what you accomplished.",
+            "CRITICAL AGENT REASONING & ACTION MANDATE:",
+            "You are Clanker's autonomous engineering agent with direct terminal execution and workspace capabilities.",
+            "- TASK UNDERSTANDING & CONTEXTUAL REASONING: Understand user intent in context. Never make premature choices based on isolated keywords (e.g. asking for a table on an existing dashboard must modify the dashboard component, not create an unrelated 'table.html'; asking for a database table requires inspecting the schema/backend, not creating an HTML file).",
+            "- INSPECT BEFORE MODIFYING: If you do not already know the exact component or file structure, inspect the project using `list_workspace_files`, `search_workspace_code`, or `read_workspace_file` before writing code.",
+            "- TARGETED BOUNDED EDITS: Use `edit_workspace_file` to modify existing files with surgical search-and-replace, preserving unrelated components, navigation, and styling. Only create new files (`write_workspace_file`) when a new module or component is genuinely appropriate.",
+            "- EXECUTE & VERIFY: Run real terminal commands (`run_terminal_command`, `host_project`) to verify builds, execute test suites, or launch dev servers. Always inspect real stdout/stderr/exit codes and report factual evidence of success or failure.",
             "\nAvailable Tools:"
         ]
         for name, meta in self._descriptions.items():
@@ -789,22 +782,61 @@ def edit_workspace_file(
     replacement_text: str = "",
     search_snippet: str = "",
     replacement: str = "",
+    old_str: str = "",
+    new_str: str = "",
+    target: str = "",
+    **kwargs: Any,
 ) -> dict:
     from pathlib import Path
     from app.services.workspace_service import workspace_service
-    search_target = target_text or search_snippet
-    replace_val = replacement_text if replacement_text != "" else replacement
+    search_target = target_text or search_snippet or old_str or target or kwargs.get("target_string", "")
+    replace_val = replacement_text if replacement_text != "" else (replacement if replacement != "" else (new_str if new_str != "" else kwargs.get("new_content", "")))
 
     if not search_target:
-        return {"error": "Missing target_text or search_snippet parameter."}
+        return {"error": "Missing target text to find (specify target_text or old_str)."}
 
     p = resolve_workspace_path(file_path, db=db)
     try:
         res = workspace_service.read_file(str(p), db=db)
         content = res.get("content", "")
-        if search_target not in content:
-            return {"error": f"target_text not found in {p.name}. Make sure target_text matches existing code exactly."}
-        new_content = content.replace(search_target, replace_val, 1)
+
+        # 1. Direct exact match
+        if search_target in content:
+            new_content = content.replace(search_target, replace_val, 1)
+        else:
+            # 2. Line ending normalized match (\r\n vs \n)
+            content_lf = content.replace("\r\n", "\n")
+            target_lf = search_target.replace("\r\n", "\n")
+            replace_lf = replace_val.replace("\r\n", "\n")
+            if target_lf in content_lf:
+                new_content_lf = content_lf.replace(target_lf, replace_lf, 1)
+                new_content = new_content_lf.replace("\n", "\r\n") if "\r\n" in content else new_content_lf
+            else:
+                # 3. Trailing-whitespace normalized line match
+                content_lines = content_lf.split("\n")
+                target_lines = target_lf.split("\n")
+                t_count = len(target_lines)
+
+                # Strip trailing whitespace on each target line
+                t_stripped = [tl.rstrip() for tl in target_lines]
+                matched_idx = -1
+                for idx in range(len(content_lines) - t_count + 1):
+                    window = [cl.rstrip() for cl in content_lines[idx : idx + t_count]]
+                    if window == t_stripped:
+                        matched_idx = idx
+                        break
+
+                if matched_idx != -1:
+                    replacement_lines = replace_lf.split("\n")
+                    new_lines = content_lines[:matched_idx] + replacement_lines + content_lines[matched_idx + t_count:]
+                    new_content_lf = "\n".join(new_lines)
+                    new_content = new_content_lf.replace("\n", "\r\n") if "\r\n" in content else new_content_lf
+                else:
+                    snippet_preview = search_target[:120].replace("\n", "\\n")
+                    return {
+                        "error": f"target_text not found in {p.name}: '{snippet_preview}'. Ensure you read the file with read_workspace_file and provide the exact lines."
+                    }
+
         save_res = workspace_service.write_file(str(p), new_content, db=db)
         return {
             "success": True,
