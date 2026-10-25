@@ -483,7 +483,7 @@
                     <span class="ide-agent-badge" id="ide-agent-state" style="display:none">IDLE</span>
                   </div>
                   <div class="ide-assistant-header-right">
-                    <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model">
+                    <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model" onchange="selectIdeCodingModel(this.value)">
                       <option value="">LOADING MODELS...</option>
                     </select>
                     <button class="ide-mini-btn" id="ide-abort-btn" style="display:none;color:var(--crimson);border-color:var(--crimson)" onclick="abortIdeTask()" title="Abort AI Generation">■ STOP</button>

@@ -185,20 +185,69 @@ async function checkOllamaStatus() {
 async function loadModels() {
   try {
     const data = await API.get("/api/ollama/models");
+    const models = data.models || [];
+
+    // 1. Topbar General-Purpose Chat Model Selector
     const sel = document.getElementById("model-selector");
-    sel.innerHTML = "";
-    if (!data.models || data.models.length === 0) {
-      sel.innerHTML = '<option value="">NO MODELS</option>';
-      return;
+    if (sel) {
+      sel.innerHTML = "";
+      if (models.length === 0) {
+        sel.innerHTML = '<option value="">NO MODELS DETECTED</option>';
+      } else {
+        const savedGeneral = localStorage.getItem("clanker_general_model");
+        const defaultGeneral = savedGeneral || (models.some(m => m.name === "qwen3:8b") ? "qwen3:8b" : (data.current || models[0].name));
+        models.forEach(m => {
+          const opt = document.createElement("option");
+          opt.value = m.name;
+          opt.textContent = m.name.toUpperCase();
+          if (m.name === defaultGeneral) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        state.activeModel = defaultGeneral;
+      }
     }
-    data.models.forEach(m => {
-      const opt = document.createElement("option");
-      opt.value = m.name;
-      opt.textContent = m.name.toUpperCase();
-      if (m.name === data.current) opt.selected = true;
-      sel.appendChild(opt);
-    });
-    state.activeModel = data.current || data.models[0].name;
+
+    // 2. Clanker Code IDE Assistant Coding Model Selector
+    const ideSel = document.getElementById("ide-assistant-model");
+    if (ideSel) {
+      ideSel.innerHTML = "";
+      if (models.length === 0) {
+        ideSel.innerHTML = '<option value="">NO MODELS DETECTED</option>';
+      } else {
+        const savedCoder = localStorage.getItem("clanker_ide_coding_model");
+        // Prefer dedicated coder model if present (e.g. qwen2.5-coder:7b or any model with 'coder')
+        let defaultCoder = savedCoder;
+        if (!defaultCoder) {
+          const coderModel = models.find(m => m.name === "qwen2.5-coder:7b") 
+            || models.find(m => m.name.toLowerCase().includes("coder"))
+            || models[0];
+          defaultCoder = coderModel ? coderModel.name : models[0].name;
+        }
+        models.forEach(m => {
+          const opt = document.createElement("option");
+          opt.value = m.name;
+          const isCoder = m.name.toLowerCase().includes("coder");
+          opt.textContent = (m.name + (isCoder ? " [CODE]" : "")).toUpperCase();
+          if (m.name === defaultCoder) opt.selected = true;
+          ideSel.appendChild(opt);
+        });
+        ideState.selectedModel = defaultCoder;
+      }
+    }
+
+    // 3. AutoClank Workflow Generator Model Selector
+    const wfSel = document.getElementById("ai-wf-model-select");
+    if (wfSel) {
+      const curWfVal = wfSel.value;
+      wfSel.innerHTML = '<option value="">Default System Model (Ollama)</option>';
+      models.forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.name;
+        opt.textContent = m.name;
+        if (m.name === curWfVal) opt.selected = true;
+        wfSel.appendChild(opt);
+      });
+    }
   } catch (e) {
     console.warn("Could not load models:", e);
   }
@@ -206,11 +255,23 @@ async function loadModels() {
 
 async function selectModel(model) {
   try {
-    await API.post("/api/ollama/model", {model});
+    await API.post("/api/ollama/model", {model, target: "general"});
     state.activeModel = model;
-    toast(`Model switched to ${model}`, "success");
+    localStorage.setItem("clanker_general_model", model);
+    toast(`General Chat model set to ${model}`, "success");
   } catch (e) {
     toast(`Model switch failed: ${e.message}`, "error");
+  }
+}
+
+async function selectIdeCodingModel(model) {
+  try {
+    await API.post("/api/ollama/model", {model, target: "coder"});
+    ideState.selectedModel = model;
+    localStorage.setItem("clanker_ide_coding_model", model);
+    toast(`IDE Coding model set to ${model}`, "success");
+  } catch (e) {
+    toast(`Coding model switch failed: ${e.message}`, "error");
   }
 }
 

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     # Ollama
     OLLAMA_HOST: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "qwen3:8b"
+    OLLAMA_CODER_MODEL: str = "qwen2.5-coder:7b"
     OLLAMA_TIMEOUT: int = 120
     OLLAMA_NUM_CTX: int = 8192
     OLLAMA_KEEP_ALIVE: str = "24h"
