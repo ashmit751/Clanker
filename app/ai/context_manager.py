@@ -34,8 +34,10 @@ def get_active_project_context(db: Session) -> str:
 
         info = workspace_service.detect_project_type(str(active_root), db=db)
         lines = [
-            f"- Workspace Root: {active_root}",
+            f"- Authoritative Canonical Workspace Root: {active_root}",
+            f"- Project Identifier / Name: {active_root.name}",
             f"- Project Type / Stack: {info.get('type', 'General Codebase')} ({info.get('language', 'Plaintext')})",
+            "- MANDATORY SCOPE: All workspace operations (read_workspace_file, edit_workspace_file, write_workspace_file, run_workspace_command) operate strictly on this project root. Never target external directories or Clanker's host repo.",
         ]
 
         # Lifecycle commands

@@ -2465,7 +2465,12 @@ async function loadIdeWorkspaces() {
     selectEl.innerHTML = "";
 
     const savedLast = localStorage.getItem("clanker_last_workspace");
-    let chosenWs = null;
+    const serverCurrentWs = (list || []).find((w) => w.is_current);
+    if (serverCurrentWs) {
+      chosenWs = serverCurrentWs.path;
+    } else if (savedLast && (list || []).some((w) => w.path === savedLast)) {
+      chosenWs = savedLast;
+    }
 
     if (list && list.length > 0) {
       const groupWorkspaces = document.createElement("optgroup");
@@ -2474,10 +2479,7 @@ async function loadIdeWorkspaces() {
         const opt = document.createElement("option");
         opt.value = ws.path;
         opt.textContent = ws.name;
-        if (savedLast && ws.path === savedLast) {
-          opt.selected = true;
-          chosenWs = ws.path;
-        } else if (ws.is_current && !chosenWs) {
+        if (chosenWs ? ws.path === chosenWs : ws.is_current) {
           opt.selected = true;
           chosenWs = ws.path;
         }
@@ -2495,9 +2497,8 @@ async function loadIdeWorkspaces() {
         const opt = document.createElement("option");
         opt.value = rec.path;
         opt.textContent = `${rec.name} (${rec.project_type || "project"})`;
-        if (savedLast && rec.path === savedLast && !chosenWs) {
+        if (chosenWs === rec.path) {
           opt.selected = true;
-          chosenWs = rec.path;
         }
         groupRecent.appendChild(opt);
       });
@@ -4774,6 +4775,7 @@ async function sendIdeMessage() {
         model: modelChoice,
         deliberate: shouldDeliberate,
         checkpoint_id: createdCheckpointId,
+        folder_path: ideState.activeWorkspace,
       }),
     });
 

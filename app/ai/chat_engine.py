@@ -84,19 +84,13 @@ async def chat_stream(
     elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
             "\n\n[TASK REASONING & AUTONOMOUS EXECUTION PROTOCOL:\n"
-            "1. Think On Your Own & Plan: Analyze what Ashmit actually wants. Formulate your solution, inspect existing files first using "
-            "<TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL> or "
-            "<TOOL_CALL>{\"tool\": \"search_workspace_code\", \"args\": {\"query\": \"...\"}}</TOOL_CALL>. "
-            "Never pick or create dummy files like 'table.html' when updating an existing project or dashboard.\n"
-            "2. Bounded Surgical Edits: Apply targeted edits using "
-            "<TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL> (or write_workspace_file for new files). "
-            "Preserve all existing styling, navigation, and unrelated code.\n"
-            "3. Autonomous Hosting Mandate: Whenever you modify or create web files (HTML, CSS, JS, React, Vite, Node, Python web apps), "
-            "you MUST autonomously host the project using <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL> on your own thought so Ashmit can view the live site on localhost immediately.\n"
-            "4. Comprehensive Reporting & Proactive Suggestions:\n"
-            "   - List all files modified or created and describe the exact changes made.\n"
-            "   - State the live localhost URL (e.g. http://localhost:3000).\n"
-            "   - Proactively suggest 2-3 logical next steps or enhancements thought up on your own.]"
+            "1. Tool-First Rule: You MUST execute real tools on the active workspace. On your very first turn, output a <TOOL_CALL>.\n"
+            "   - To inspect existing files, use: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
+            "   - To modify existing files, use: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
+            "   - Never claim changes were made without executing edit_workspace_file or write_workspace_file.\n"
+            "2. Bounded Surgical Edits: Target exact existing code. Preserve all unrelated styling, structure, and scripts.\n"
+            "3. Autonomous Hosting Mandate: Once web files are created or modified, host the site using <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>.\n"
+            "4. Only AFTER all tools have executed, summarize your changes, state the live localhost URL, and suggest enhancements.]"
         )
         ollama_messages[-1]["content"] += action_directive
 
@@ -292,6 +286,24 @@ async def chat_stream(
         # Check for tool calls in the response
         tool_calls = extract_tool_calls(full_response)
         if not tool_calls:
+            # If the user requested an action/modification, but the model generated pure conversation without any tool call:
+            if turn_idx == 0 and is_action_request:
+                logger.info("Action requested but model produced no tool calls on turn 0. Enforcing tool execution.")
+                yield ("thinking", "Executing workspace tools...\n")
+                current_messages.append({"role": "assistant", "content": full_response})
+                current_messages.append({
+                    "role": "user",
+                    "content": (
+                        "[SYSTEM ENFORCEMENT: You must execute real tools to perform this action. "
+                        "Do not output natural language descriptions or summaries before modifying or inspecting files. "
+                        "If you need to inspect an existing file (like index.html or style.css), call: "
+                        "<TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"index.html\"}}</TOOL_CALL>. "
+                        "If you are modifying a file, call: "
+                        "<TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"index.html\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
+                        "Output your <TOOL_CALL> now.]"
+                    )
+                })
+                continue
             # Model output final text without further tool calls
             break
 

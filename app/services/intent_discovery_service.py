@@ -65,13 +65,22 @@ class IntentDiscoveryService:
             return "DEPLOYMENT"
 
         # Explicit new project indicators
-        new_project_signals = (
-            "new project", "build me a portfolio", "create a website", "create a new",
-            "start a project", "build an app", "create an app", "make a website",
-            "make an app", "build me a", "make me a"
-        )
-        if any(sig in p for sig in new_project_signals):
-            return "NEW_PROJECT"
+        if not has_active_project:
+            new_project_signals = (
+                "new project", "build me a portfolio", "create a website", "create a new project",
+                "start a project", "build an app", "create an app", "make a website",
+                "make an app", "build me a", "make me a"
+            )
+            if any(sig in p for sig in new_project_signals):
+                return "NEW_PROJECT"
+        else:
+            # When an active project is already open, new project must be a deliberate explicit operation
+            explicit_new = (
+                "create a new project", "start a new project", "build a new project",
+                "scaffold a new project", "init a new project", "new project:"
+            )
+            if any(sig in p for sig in explicit_new) or re.search(r"\b(create|start|scaffold|build)\s+(a\s+)?new\s+project\b", p):
+                return "NEW_PROJECT"
 
         # Bug fix
         if any(w in p for w in ("fix", "bug", "error", "failing", "broken", "issue", "crash", "repair")):

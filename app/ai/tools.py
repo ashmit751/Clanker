@@ -11,6 +11,7 @@ Protocol:
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 from sqlalchemy.orm import Session
 from app.core.logging import get_logger
@@ -620,14 +621,14 @@ def list_workspace_files(db: Session, folder_path: str = "", max_depth: int = 4)
         return {"error": str(e)}
 
 
-def resolve_workspace_path(file_path: str, db: Session = None):
+def resolve_workspace_path(file_path: str, db: Session = None) -> Path:
     from pathlib import Path
     from app.services.workspace_service import workspace_service
-    p = Path(str(file_path).strip().strip("'\""))
-    if p.is_absolute():
-        return p
-    active = workspace_service.get_active_workspace()
-    # Check if relative path starts with active workspace directory name (e.g. "Portfolio-/src/App.js")
+    clean_str = str(file_path).strip().strip("'\"")
+    active = workspace_service.get_active_workspace().resolve()
+    p = Path(clean_str)
+
+    # Check if relative path starts with active workspace directory name (e.g. "clanker-agent-sandbox/index.html")
     parts = list(p.parts)
     root_name = active.name.lower().strip("-_ ")
     if parts and parts[0].lower().strip("-_ ") == root_name:
@@ -635,15 +636,26 @@ def resolve_workspace_path(file_path: str, db: Session = None):
             p = Path(*parts[1:])
         else:
             return active
-    if (active / p).exists():
-        return active / p
-    if db:
-        roots = workspace_service._get_allowed_roots(db)
-        for r in roots:
-            candidate = r / p
+
+    if p.is_absolute():
+        resolved = p.resolve()
+        try:
+            resolved.relative_to(active)
+            return resolved
+        except ValueError:
+            # Check if filename exists inside active workspace
+            candidate = active / p.name
             if candidate.exists():
                 return candidate
-    return (active / p).resolve()
+            raise PermissionError(f"Access denied: Target '{file_path}' is outside active workspace '{active}'")
+
+    resolved = (active / p).resolve()
+    try:
+        resolved.relative_to(active)
+    except ValueError:
+        raise PermissionError(f"Access denied: Path traversal detected outside active workspace: '{file_path}'")
+
+    return resolved
 
 
 @registry.register(

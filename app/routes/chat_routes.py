@@ -41,6 +41,7 @@ class SendMessageRequest(BaseModel):
     checkpoint_id: Optional[str] = None
     mode: Optional[str] = "build"
     answers: Optional[dict] = None
+    folder_path: Optional[str] = None
 
 
 class RegenerateRequest(BaseModel):
@@ -173,12 +174,22 @@ async def send_message(
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
         try:
+            if req.folder_path:
+                from app.services.workspace_service import workspace_service
+                from app.services.workspace_manager import workspace_manager
+                workspace_service.set_active_workspace(req.folder_path)
+                workspace_manager.set_active_workspace(req.folder_path)
+
             prompt_clean = req.raw_user_message or req.message
             if "USER REQUEST:\n" in prompt_clean:
                 prompt_clean = prompt_clean.split("USER REQUEST:\n", 1)[1].strip()
 
-            intent = intent_discovery_service.classify_intent(prompt_clean)
-            is_new_proj = intent == "NEW_PROJECT" or req.mode == "build_autonomous"
+            from app.services.workspace_service import workspace_service
+            active_ws = workspace_service.get_active_workspace()
+            has_active_ws = bool(active_ws and active_ws.exists())
+            intent = intent_discovery_service.classify_intent(prompt_clean, has_active_project=has_active_ws)
+            # Creating a new project must be a deliberate operation, never accidental
+            is_new_proj = (intent == "NEW_PROJECT" and not has_active_ws) or req.mode == "build_autonomous"
 
             if is_new_proj:
                 logger.info(f"Routing to AgentOrchestrator BUILD MODE: intent={intent}")

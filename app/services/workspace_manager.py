@@ -48,6 +48,12 @@ class WorkspaceManager:
                             return p
         except Exception as e:
             logger.warning(f"Could not load persisted workspace: {e}")
+
+        # Check default clanker-agent-sandbox location
+        sandbox = Path.home() / "Documents" / "GitHub" / "clanker-agent-sandbox"
+        if sandbox.exists() and sandbox.is_dir():
+            return sandbox.resolve()
+
         return Path(os.getcwd()).resolve()
 
     def persist_active_workspace(self, workspace_path: Path) -> None:

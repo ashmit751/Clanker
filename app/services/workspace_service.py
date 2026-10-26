@@ -253,20 +253,11 @@ class WorkspaceService:
         return Path(os.getcwd()).resolve()
 
     def _get_allowed_roots(self, db: Optional[Session] = None) -> List[Path]:
-        """Collect all approved roots from database and defaults."""
+        """Collect all approved roots strictly from active workspace and registered projects."""
         roots = []
-        if self.active_workspace_path:
-            act = Path(self.active_workspace_path).resolve()
-            if act.exists():
-                roots.append(act)
-
-        for r in self.default_roots:
-            if r not in roots:
-                roots.append(r)
-
-        user_home = Path.home().resolve()
-        if user_home not in roots:
-            roots.append(user_home)
+        act = self.get_active_workspace()
+        if act.exists():
+            roots.append(act)
 
         if db:
             # Add folders from approved_folders
