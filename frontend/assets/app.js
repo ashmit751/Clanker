@@ -682,6 +682,16 @@ async function executeChatStream(url, payload) {
           toast(payloadData.text, "error");
           streamDone = true;
           break;
+        } else if (payloadData.type === "stage") {
+          const stageMsg = payloadData.text || payloadData.content || "";
+          contentEl.innerHTML = `
+            <div class="thinking-box" style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);opacity:0.95;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.08);border-left:3px solid var(--cyan);">
+              <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
+              <strong>${escHtml(stageMsg)}</strong>
+            </div>
+            ${fullText ? renderMarkdown(fullText) : ""}
+          `;
+          scrollToBottom();
         } else if (payloadData.type === "thinking") {
           thinkingText += payloadData.text;
           const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
@@ -4796,7 +4806,13 @@ async function sendIdeMessage() {
 
         try {
           const data = JSON.parse(rawData);
-          if (data.type === "thinking") {
+          if (data.type === "stage") {
+            const stageText = data.text || data.content || "";
+            if (agentBadge) agentBadge.textContent = stageText.toUpperCase();
+            thinkingContainer.style.display = "flex";
+            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>${escHtml(stageText)}</strong>`;
+            document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+          } else if (data.type === "thinking") {
             const tText = data.text !== undefined ? data.text : (data.content || "");
             thinkingText += tText;
             thinkingContainer.style.display = "flex";
