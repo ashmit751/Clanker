@@ -13,6 +13,9 @@ from app.services.conversation_service import conversation_service
 from app.ai.chat_engine import chat_stream
 from app.core.logging import get_logger
 
+from app.services.agent_orchestrator import agent_orchestrator
+from app.services.intent_discovery_service import intent_discovery_service
+
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -36,6 +39,8 @@ class SendMessageRequest(BaseModel):
     model: Optional[str] = None
     deliberate: Optional[bool] = False
     checkpoint_id: Optional[str] = None
+    mode: Optional[str] = "build"
+    answers: Optional[dict] = None
 
 
 class RegenerateRequest(BaseModel):
@@ -168,17 +173,35 @@ async def send_message(
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
         try:
-            async for chunk_type, text in chat_stream(
-                stream_db,
-                conversation_id,
-                req.message,
-                req.model,
-                deliberate=bool(req.deliberate),
-                checkpoint_id=req.checkpoint_id,
-                display_message=req.raw_user_message,
-            ):
-                payload = json.dumps({"type": chunk_type, "text": text})
-                yield f"data: {payload}\n\n"
+            prompt_clean = req.raw_user_message or req.message
+            if "USER REQUEST:\n" in prompt_clean:
+                prompt_clean = prompt_clean.split("USER REQUEST:\n", 1)[1].strip()
+
+            intent = intent_discovery_service.classify_intent(prompt_clean)
+            is_new_proj = intent == "NEW_PROJECT" or req.mode == "build_autonomous"
+
+            if is_new_proj:
+                logger.info(f"Routing to AgentOrchestrator BUILD MODE: intent={intent}")
+                async for chunk_type, text in agent_orchestrator.execute_build_task(
+                    db=stream_db,
+                    user_prompt=prompt_clean,
+                    conversation_id=conversation_id,
+                    answers=req.answers,
+                ):
+                    payload = json.dumps({"type": chunk_type, "text": text})
+                    yield f"data: {payload}\n\n"
+            else:
+                async for chunk_type, text in chat_stream(
+                    stream_db,
+                    conversation_id,
+                    req.message,
+                    req.model,
+                    deliberate=bool(req.deliberate),
+                    checkpoint_id=req.checkpoint_id,
+                    display_message=req.raw_user_message,
+                ):
+                    payload = json.dumps({"type": chunk_type, "text": text})
+                    yield f"data: {payload}\n\n"
             yield "data: [DONE]\n\n"
         except Exception as e:
             logger.error(f"Stream error: {e}")
@@ -195,6 +218,33 @@ async def send_message(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+class DiscoveryRequest(BaseModel):
+    prompt: str
+
+
+@router.post("/discovery/questions")
+def get_discovery_questions(req: DiscoveryRequest):
+    """Retrieve adaptive questions and selectable options for a project request."""
+    intent = intent_discovery_service.classify_intent(req.prompt)
+    questions = intent_discovery_service.determine_questions_needed(intent, req.prompt)
+    return {
+        "intent": intent,
+        "questions": [q.dict() for q in questions],
+        "question_count": len(questions),
+    }
+
+
+class CancelTaskRequest(BaseModel):
+    task_id: str
+
+
+@router.post("/agent/cancel")
+def cancel_agent_task(req: CancelTaskRequest):
+    """Cancel an active agent task."""
+    cancelled = agent_orchestrator.cancel_task(req.task_id)
+    return {"task_id": req.task_id, "cancelled": cancelled}
 
 
 @router.post("/conversations/{conversation_id}/regenerate")

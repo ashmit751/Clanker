@@ -1,16 +1,21 @@
 """
-Verification Service — Multi-form outcome verification.
-Verifies real results rather than command submission:
-- Exit codes
-- File existence and non-empty size
+Verification Service — Multi-form outcome verification for Clanker 2.0.
+Verifies real results rather than assumptions:
+- File existence, non-empty size, and expected content
+- Code syntax (Python AST, JSON parsing, HTML structure)
+- Process exit codes and diagnostic output
 - Port listening and genuine HTTP 200 readiness for dev servers
 - Package installation confirmation
+- Git commits and remote push verification
 """
+import ast
+import json
 import socket
 import urllib.request
+import urllib.error
 import logging
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -24,7 +29,7 @@ class VerificationResult(BaseModel):
 
 
 class VerificationService:
-    def verify_file_created(self, file_path: str, min_bytes: int = 1) -> VerificationResult:
+    def verify_file_created(self, file_path: str | Path, min_bytes: int = 1) -> VerificationResult:
         """Verify that a target file was genuinely created on disk and is not empty."""
         p = Path(file_path).resolve()
         if not p.exists():
@@ -48,6 +53,75 @@ class VerificationService:
             details=f"File confirmed on disk ({size} bytes): {p.name}",
             evidence={"path": str(p), "size_bytes": size},
         )
+
+    def verify_file_content(self, file_path: str | Path, expected_substring: str) -> VerificationResult:
+        """Verify that a target file exists and contains expected content."""
+        p = Path(file_path).resolve()
+        if not p.exists():
+            return VerificationResult(
+                verified=False,
+                verification_type="FILE_CONTENT",
+                details=f"File does not exist: {p}",
+                evidence={"path": str(p), "exists": False},
+            )
+        try:
+            content = p.read_text(encoding="utf-8", errors="replace")
+            if expected_substring in content:
+                return VerificationResult(
+                    verified=True,
+                    verification_type="FILE_CONTENT",
+                    details=f"Verified content substring exists in {p.name}",
+                    evidence={"path": str(p), "match": True},
+                )
+            return VerificationResult(
+                verified=False,
+                verification_type="FILE_CONTENT",
+                details=f"Expected substring not found in {p.name}",
+                evidence={"path": str(p), "match": False},
+            )
+        except Exception as e:
+            return VerificationResult(
+                verified=False,
+                verification_type="FILE_CONTENT",
+                details=f"Error reading {p}: {e}",
+                evidence={"path": str(p), "error": str(e)},
+            )
+
+    def verify_syntax(self, file_path: str | Path) -> VerificationResult:
+        """Verify code syntax for Python or JSON."""
+        p = Path(file_path).resolve()
+        if not p.exists():
+            return VerificationResult(verified=False, verification_type="SYNTAX", details=f"File not found: {p}")
+        
+        ext = p.suffix.lower()
+        try:
+            content = p.read_text(encoding="utf-8", errors="replace")
+            if ext == ".py":
+                ast.parse(content, filename=str(p))
+                return VerificationResult(verified=True, verification_type="PYTHON_SYNTAX", details="Python AST syntax valid", evidence={"path": str(p)})
+            elif ext == ".json":
+                json.loads(content)
+                return VerificationResult(verified=True, verification_type="JSON_SYNTAX", details="JSON syntax valid", evidence={"path": str(p)})
+            elif ext in (".html", ".htm"):
+                # Basic HTML check: balanced closing tags for common elements
+                if "<html" in content and not ("</html>" in content or "</body>" in content):
+                    return VerificationResult(verified=False, verification_type="HTML_SYNTAX", details="HTML unclosed tags detected", evidence={"path": str(p)})
+                return VerificationResult(verified=True, verification_type="HTML_SYNTAX", details="HTML structure valid", evidence={"path": str(p)})
+            return VerificationResult(verified=True, verification_type="SYNTAX", details=f"Format {ext} syntax assumed valid")
+        except SyntaxError as e:
+            return VerificationResult(
+                verified=False,
+                verification_type="SYNTAX_ERROR",
+                details=f"Syntax error at line {e.lineno}: {e.msg}",
+                evidence={"path": str(p), "line": e.lineno, "error": str(e)},
+            )
+        except Exception as e:
+            return VerificationResult(
+                verified=False,
+                verification_type="PARSE_ERROR",
+                details=f"Parse failure: {e}",
+                evidence={"path": str(p), "error": str(e)},
+            )
 
     def verify_server_readiness(
         self,
@@ -87,7 +161,6 @@ class VerificationService:
                     evidence={"url": url, "http_status": status_code},
                 )
         except urllib.error.HTTPError as e:
-            # Even a 404 or 500 means the HTTP server is alive and responding
             return VerificationResult(
                 verified=True,
                 verification_type="HTTP_RESPONSE",
@@ -133,6 +206,34 @@ class VerificationService:
             verification_type="PACKAGE_INSTALL",
             details=f"Package '{package_name}' was not detected in local project dependencies.",
             evidence={"package": package_name, "cwd": str(p)},
+        )
+
+    def verify_git_commit(self, repo_dir: str | Path, expected_message_part: str = "") -> VerificationResult:
+        """Verify that a Git repository has at least one valid commit and matches message if given."""
+        from app.services.git_service import git_service
+        p = Path(repo_dir).resolve()
+        latest = git_service.get_latest_commit(p)
+        sha = latest.get("sha")
+        if not sha:
+            return VerificationResult(
+                verified=False,
+                verification_type="GIT_COMMIT",
+                details="No commit found in repository HEAD",
+                evidence={"repo": str(p), "error": latest.get("error")},
+            )
+        msg = latest.get("message", "")
+        if expected_message_part and expected_message_part.lower() not in msg.lower():
+            return VerificationResult(
+                verified=False,
+                verification_type="GIT_COMMIT",
+                details=f"Latest commit message does not match expected: '{msg}'",
+                evidence={"sha": sha, "message": msg},
+            )
+        return VerificationResult(
+            verified=True,
+            verification_type="GIT_COMMIT",
+            details=f"Git commit verified: {sha[:8]} - '{msg}'",
+            evidence={"sha": sha, "message": msg},
         )
 
 

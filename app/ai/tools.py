@@ -1048,7 +1048,7 @@ def list_project_templates_tool(db: Session) -> dict:
 
 
 @registry.register(
-    "create_project",
+    "scaffold_project_from_template",
     "Scaffold a complete, runnable software project from a supported project template adapter.",
     {
         "name": "string (required) — project name",
@@ -1095,6 +1095,35 @@ def clone_git_repository_tool(db: Session, repo_url: str, destination_dir: str, 
         return res
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+
+@registry.register(
+    "create_github_repository",
+    "Create a new remote repository on GitHub via authenticated API, configure remotes, and push initial commit.",
+    {
+        "repo_name": "string (required) — repository name",
+        "description": "string (optional) — repository description",
+        "private": "boolean (optional, default: false) — private or public repository",
+        "folder_path": "string (optional) — local project path to push, defaults to active workspace",
+    },
+)
+def create_github_repository_tool(
+    db: Session,
+    repo_name: str,
+    description: str = "",
+    private: bool = False,
+    folder_path: str = "",
+) -> dict:
+    from pathlib import Path
+    from app.services.workspace_manager import workspace_manager
+    from app.services.github_service import github_service
+    target_dir = Path(folder_path).resolve() if folder_path else workspace_manager.get_active_workspace()
+    return github_service.create_and_push_repository(
+        repo_dir=target_dir,
+        repo_name=repo_name,
+        description=description,
+        private=private,
+    )
 
 
 @registry.register(
