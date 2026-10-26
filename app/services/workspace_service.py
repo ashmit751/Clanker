@@ -105,10 +105,46 @@ class WorkspaceService:
             self.default_roots.append(user_gh.resolve())
         qa_root = Path("C:/Clanker-QA").resolve()
         self.default_roots.append(qa_root)
-        self.active_workspace_path: Optional[str] = str(Path(os.getcwd()).resolve())
+        
+        # Load persisted active workspace or default to clanker-agent-sandbox
+        self._workspace_state_file = Path("data/active_workspace.json")
+        self.active_workspace_path: Optional[str] = self._load_initial_active_workspace()
         self._bg_processes: Dict[int, Dict[str, Any]] = {}
         self._trust_file = Path("data/project_trust.json")
         self._project_trust: Dict[str, Dict[str, Any]] = self._load_project_trust()
+
+    def _load_initial_active_workspace(self) -> str:
+        """Resolve authoritative active workspace root on startup."""
+        try:
+            if self._workspace_state_file.exists():
+                import json
+                with open(self._workspace_state_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    p_str = data.get("active_workspace")
+                    if p_str:
+                        p = Path(p_str).resolve()
+                        if p.exists() and p.is_dir():
+                            return str(p)
+        except Exception as e:
+            logger.warning(f"Failed to read active workspace file: {e}")
+
+        # Check default sandbox location
+        sandbox = Path.home() / "Documents" / "GitHub" / "clanker-agent-sandbox"
+        if sandbox.exists() and sandbox.is_dir():
+            self._persist_active_workspace(str(sandbox.resolve()))
+            return str(sandbox.resolve())
+
+        return str(Path(os.getcwd()).resolve())
+
+    def _persist_active_workspace(self, folder_path: str):
+        """Persist active workspace path to disk."""
+        try:
+            import json
+            self._workspace_state_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._workspace_state_file, "w", encoding="utf-8") as f:
+                json.dump({"active_workspace": str(Path(folder_path).resolve())}, f, indent=2)
+        except Exception as e:
+            logger.warning(f"Failed to persist active workspace: {e}")
 
     def _load_project_trust(self) -> Dict[str, Dict[str, Any]]:
         """Load persisted project trust settings."""
@@ -194,6 +230,10 @@ class WorkspaceService:
             p = Path(folder_path).resolve()
             if p.exists() and p.is_dir():
                 self.active_workspace_path = str(p)
+                self._persist_active_workspace(str(p))
+                from app.services.workspace_manager import workspace_manager
+                workspace_manager.persist_active_workspace(p)
+                logger.info(f"Set authoritative active workspace to: {p}")
         except Exception as e:
             logger.warning(f"Failed to set active workspace {folder_path}: {e}")
 
@@ -201,7 +241,14 @@ class WorkspaceService:
         """Get the active workspace root Path."""
         if self.active_workspace_path:
             p = Path(self.active_workspace_path).resolve()
-            if p.exists():
+            if p.exists() and p.is_dir():
+                return p
+        # Check persisted file
+        p_str = self._load_initial_active_workspace()
+        if p_str:
+            p = Path(p_str).resolve()
+            if p.exists() and p.is_dir():
+                self.active_workspace_path = str(p)
                 return p
         return Path(os.getcwd()).resolve()
 
@@ -291,46 +338,61 @@ class WorkspaceService:
         return False
 
     def list_workspaces(self, db: Session) -> List[Dict[str, Any]]:
-        """List active and configured project workspaces."""
+        """List active and configured project workspaces with dynamic active flag."""
         workspaces = []
-        # Current repo as default
+        active_root = self.get_active_workspace().resolve()
         current_repo = Path(os.getcwd()).resolve()
-        workspaces.append({
-            "id": "current_repo",
-            "name": f"{current_repo.name} (Current Clanker)",
-            "path": str(current_repo),
-            "is_current": True,
-            "exists": current_repo.exists(),
-        })
 
-        # Registered projects
+        # 1. Registered projects from database
         projects = db.scalars(select(Project)).all()
         for p in projects:
             p_path = p.folder_path or ""
             if p_path and Path(p_path).resolve() != current_repo:
+                resolved_p = Path(p_path).resolve()
                 workspaces.append({
                     "id": f"proj_{p.id}",
                     "name": p.name,
-                    "path": p_path,
-                    "is_current": False,
-                    "exists": Path(p_path).exists() if p_path else False,
+                    "path": str(resolved_p),
+                    "is_current": (resolved_p == active_root),
+                    "exists": resolved_p.exists(),
                 })
 
-        # GitHub folder subprojects if available
+        # 2. Check for clanker-agent-sandbox specifically in ~/Documents/GitHub
+        user_sandbox = Path.home() / "Documents" / "GitHub" / "clanker-agent-sandbox"
+        if user_sandbox.exists() and not any(w["path"] == str(user_sandbox.resolve()) for w in workspaces):
+            workspaces.insert(0, {
+                "id": "clanker_agent_sandbox",
+                "name": "clanker-agent-sandbox",
+                "path": str(user_sandbox.resolve()),
+                "is_current": (user_sandbox.resolve() == active_root),
+                "exists": True,
+            })
+
+        # 3. Other GitHub folder subprojects
         gh_dir = Path.home() / "Documents" / "GitHub"
         if gh_dir.exists():
             try:
                 for item in gh_dir.iterdir():
                     if item.is_dir() and item.resolve() != current_repo and not any(w["path"] == str(item.resolve()) for w in workspaces):
+                        resolved_item = item.resolve()
                         workspaces.append({
                             "id": f"gh_{item.name}",
                             "name": item.name,
-                            "path": str(item.resolve()),
-                            "is_current": False,
+                            "path": str(resolved_item),
+                            "is_current": (resolved_item == active_root),
                             "exists": True,
                         })
             except Exception:
                 pass
+
+        # 4. Clanker IDE host repo itself (clearly marked as host codebase)
+        workspaces.append({
+            "id": "current_repo",
+            "name": f"{current_repo.name} (Clanker IDE Host)",
+            "path": str(current_repo),
+            "is_current": (current_repo == active_root),
+            "exists": current_repo.exists(),
+        })
 
         return workspaces
 
