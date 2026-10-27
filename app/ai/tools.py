@@ -12,7 +12,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 
@@ -101,6 +101,10 @@ class ToolRegistry:
             self._descriptions[name] = {"description": description, "schema": schema}
             return fn
         return decorator
+
+    def get(self, name: str) -> Optional[Callable]:
+        """Get registered tool callable by name."""
+        return self._tools.get(name)
 
     def execute(self, name: str, args: dict, db: Session) -> dict:
         """Execute a tool by name with validated args."""
@@ -543,6 +547,96 @@ def delete_memory(db: Session, memory_id: int) -> dict:
     from app.services.memory_service import memory_service
     success = memory_service.delete(db, memory_id)
     return {"success": success}
+
+
+@registry.register(
+    "search_vault",
+    "Search the Obsidian Brain vault for architectural notes, rules, personality specs, project history, and memories.",
+    {
+        "query": "string (required) — keyword, topic, or concept to search for in Obsidian Brain",
+        "category": "string (optional) — filter by category (e.g. '00 - Core', '01 - Personality', '03 - Memory', '04 - Projects', '07 - Decisions')",
+        "limit": "integer (optional, default: 4) — maximum number of notes to return",
+    },
+)
+def search_vault_tool(db: Session, query: str, category: str = "", limit: int = 4) -> dict:
+    from app.services.obsidian_vault_service import obsidian_vault_service
+    if not obsidian_vault_service.is_available():
+        return {"error": "Obsidian Brain vault is not available or unconfigured."}
+    results = obsidian_vault_service.search_notes(query, limit=limit, category=category or None)
+    return {
+        "query": query,
+        "count": len(results),
+        "notes": [
+            {
+                "title": note.title,
+                "category": note.category,
+                "relative_path": note.relative_path,
+                "summary": note.summary,
+                "tags": note.tags,
+                "wikilinks": note.wikilinks,
+                "score": round(score, 1),
+            }
+            for note, score in results
+        ],
+    }
+
+
+@registry.register(
+    "read_vault_note",
+    "Read the complete content and metadata of a specific note in the Obsidian Brain vault.",
+    {
+        "note_path": "string (required) — note title, filename, or relative path (e.g. 'Clanker Rules', 'Memory System.md', '00 - Core/Identity.md')",
+    },
+)
+def read_vault_note_tool(db: Session, note_path: str) -> dict:
+    from app.services.obsidian_vault_service import obsidian_vault_service
+    if not obsidian_vault_service.is_available():
+        return {"error": "Obsidian Brain vault is not available or unconfigured."}
+    note = obsidian_vault_service.get_note(note_path)
+    if not note:
+        return {"error": f"Note '{note_path}' not found in Obsidian Brain vault."}
+    return {
+        "title": note.title,
+        "relative_path": note.relative_path,
+        "category": note.category,
+        "tags": note.tags,
+        "summary": note.summary,
+        "is_readonly": note.is_readonly,
+        "content": note.content,
+    }
+
+
+@registry.register(
+    "save_vault_memory",
+    "Save durable persistent knowledge, project decisions, or verified lessons into the Obsidian Brain vault. Folder must be a writable directory (e.g. '03 - Memory', '06 - Sessions', '07 - Decisions').",
+    {
+        "title": "string (required) — descriptive note title",
+        "content": "string (required) — Markdown formatted content to store",
+        "folder": "string (optional, default: '03 - Memory') — target folder within vault",
+        "tags": "string (optional) — comma-separated tags",
+        "summary": "string (optional) — short one-line summary",
+    },
+)
+def save_vault_memory_tool(db: Session, title: str, content: str, folder: str = "03 - Memory", tags: str = "", summary: str = "") -> dict:
+    from app.services.obsidian_vault_service import obsidian_vault_service
+    if not obsidian_vault_service.is_available():
+        return {"error": "Obsidian Brain vault is not available or unconfigured."}
+    tag_list = [t.strip().lstrip("#") for t in tags.split(",") if t.strip()] if tags else []
+    try:
+        res = obsidian_vault_service.write_memory_note(
+            title=title,
+            content=content,
+            folder=folder or "03 - Memory",
+            tags=tag_list,
+            summary=summary,
+        )
+        return res
+    except PermissionError as pe:
+        return {"error": f"Permission Denied: {pe}"}
+    except ValueError as ve:
+        return {"error": f"Validation Error: {ve}"}
+    except Exception as e:
+        return {"error": str(e)}
 
 
 @registry.register(

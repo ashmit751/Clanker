@@ -20,6 +20,7 @@ from app.routes import (
     workspace_routes,
     setup_routes,
     workflow_routes,
+    vault_routes,
 )
 from app.services.scheduler_service import scheduler_service
 
@@ -56,6 +57,7 @@ def create_app() -> FastAPI:
     app.include_router(workspace_routes.router)
     app.include_router(setup_routes.router)
     app.include_router(workflow_routes.router)
+    app.include_router(vault_routes.router)
 
     # Serve static frontend
     static_dir = Path("frontend")

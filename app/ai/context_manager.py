@@ -12,6 +12,7 @@ from app.services.task_service import task_service
 from app.services.project_service import project_service
 from pathlib import Path
 from app.services.workspace_service import workspace_service
+from app.services.obsidian_vault_service import obsidian_vault_service
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -106,13 +107,39 @@ def build_system_message(db: Session, user_query: str = "") -> str:
     now = datetime.now()
     parts.append(f"\n## Current Context\nDate/Time: {now.strftime('%A, %B %d, %Y — %H:%M')}")
 
-    # Relevant memories
+    # ── Layer 1: Core Behavioral Rules & Identity from Obsidian Brain ────────
+    if obsidian_vault_service.is_available():
+        core_rules = obsidian_vault_service.get_core_rules()
+        if core_rules:
+            parts.append(f"\n## Authoritative Core Rules & Identity (Obsidian Brain)\n{core_rules}")
+
+        # ── Layer 2: Contextual Personality Guidance ─────────────────────────
+        if user_query:
+            pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
+            if pers_guide:
+                parts.append(f"\n## Personality Mode\n{pers_guide}")
+
+        # ── Layer 3: Relevant Knowledge & Memory Notes from Obsidian Brain ────
+        if user_query:
+            vault_context = obsidian_vault_service.format_context_prompt(
+                user_query,
+                budget_chars=settings.OBSIDIAN_CONTEXT_BUDGET_CHARS,
+            )
+            if vault_context:
+                parts.append(f"\n{vault_context}")
+
+    # ── Layer 4: Operational Memories & Preferences from SQLite ──────────────
     if user_query:
-        memories = memory_service.get_relevant(db, user_query, limit=3)
-        if memories:
-            parts.append("\n## Relevant Memories")
-            for mem in memories:
-                parts.append(f"- {mem.content}")
+        # Structured memories (user preferences, verified technical fixes, project checkpoints)
+        structured_context = memory_service.format_context_prompt(db, query=user_query)
+        if structured_context:
+            parts.append(f"\n{structured_context}")
+        else:
+            legacy_mems = memory_service.get_relevant(db, user_query, limit=3)
+            if legacy_mems:
+                parts.append("\n## Relevant Memories")
+                for mem in legacy_mems:
+                    parts.append(f"- {mem.content}")
 
     # Today's tasks (brief summary)
     today_tasks = task_service.list_today(db)

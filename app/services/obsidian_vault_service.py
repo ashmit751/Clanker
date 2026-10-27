@@ -19,7 +19,7 @@ import difflib
 import tempfile
 import threading
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
@@ -44,9 +44,10 @@ PERMITTED_WRITE_FOLDERS = {
 
 # Credentials and secrets patterns that must NEVER be written to the vault
 SECRET_PATTERNS = [
-    r"ghp_[a-zA-Z0-9]{36}",
-    r"github_pat_[a-zA-Z0-9_]{82}",
-    r"sk-[a-zA-Z0-9]{48}",
+    r"ghp_[a-zA-Z0-9]{20,50}",
+    r"gho_[a-zA-Z0-9]{20,50}",
+    r"github_pat_[a-zA-Z0-9_]{40,100}",
+    r"sk-[a-zA-Z0-9]{20,60}",
     r"Bearer\s+[a-zA-Z0-9_\-\.]{20,}",
     r"-----BEGIN (?:RSA |EC )?PRIVATE KEY-----",
     r"password\s*[:=]\s*['\"][^'\"]+['\"]",
@@ -113,6 +114,26 @@ class ObsidianVaultService:
     def is_available(self) -> bool:
         """Check if the Obsidian vault is configured and accessible."""
         return self.get_vault_path() is not None
+
+    def get_status(self) -> Dict[str, Any]:
+        """Return runtime status of the vault integration."""
+        self.refresh_index()
+        p = self.get_vault_path()
+        with self._lock:
+            folders: Dict[str, int] = {}
+            for n in self._notes_by_path.values():
+                folders[n.category] = folders.get(n.category, 0) + 1
+            return {
+                "available": p is not None,
+                "vault_path": str(p) if p else None,
+                "note_count": len(self._notes_by_path),
+                "folders": folders,
+                "write_enabled": settings.OBSIDIAN_WRITE_ENABLED,
+                "context_budget_chars": settings.OBSIDIAN_CONTEXT_BUDGET_CHARS,
+                "retrieval_limit": settings.OBSIDIAN_RETRIEVAL_LIMIT,
+                "last_index_time": self._last_index_time,
+            }
+
 
     def _contains_secrets(self, text: str) -> bool:
         """Scan text for sensitive credentials."""
@@ -231,7 +252,7 @@ class ObsidianVaultService:
         if not vault_root:
             return 0
 
-        now = datetime.utcnow().timestamp()
+        now = datetime.now(timezone.utc).timestamp()
         if not force and self._initialized and (now - self._last_index_time < self._index_ttl_seconds):
             return len(self._notes_by_path)
 
@@ -560,7 +581,7 @@ class ObsidianVaultService:
         # Format note with standard Obsidian YAML frontmatter
         tag_list = tags or []
         tag_str = "[" + ", ".join(f'"{t.strip().lstrip("#")}"' for t in tag_list if t.strip()) + "]"
-        now_iso = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
         clean_summary = summary or self._extract_summary(content, 180)
         formatted_md = (
@@ -623,7 +644,7 @@ class ObsidianVaultService:
             raise ValueError("Security Violation: Append rejected due to credential pattern.")
 
         current = resolved.read_text(encoding="utf-8", errors="replace")
-        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+        now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         updated = current.rstrip() + f"\n\n---\n*Update ({now_str})*:\n{addition.strip()}\n"
 
         temp_fd, temp_path_str = tempfile.mkstemp(dir=str(resolved.parent), prefix=".tmp_vault_")
