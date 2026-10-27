@@ -259,6 +259,11 @@ class WorkspaceService:
         if act.exists():
             roots.append(act)
 
+        # Include current Clanker IDE repo for project inspection
+        curr = Path(os.getcwd()).resolve()
+        if curr not in roots:
+            roots.append(curr)
+
         if db:
             # Add folders from approved_folders
             try:
@@ -491,6 +496,13 @@ class WorkspaceService:
             raise PermissionError(f"Access denied: '{file_path}' is outside approved workspaces.")
 
         p = Path(file_path).resolve()
+        act = self.get_active_workspace()
+        if act.exists():
+            try:
+                p.relative_to(act)
+            except ValueError:
+                raise PermissionError(f"Access denied: '{file_path}' is outside active workspace '{act}'.")
+
         p.parent.mkdir(parents=True, exist_ok=True)
 
         temp_path = p.with_suffix(f"{p.suffix}.clanker_tmp")

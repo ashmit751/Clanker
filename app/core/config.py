@@ -30,8 +30,63 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "sqlite:///./data/clanker.db"
 
+    # Obsidian Brain Integration
+    OBSIDIAN_VAULT_PATH: str = ""
+    OBSIDIAN_INDEX_ENABLED: bool = True
+    OBSIDIAN_CONTEXT_BUDGET_CHARS: int = 4000
+    OBSIDIAN_RETRIEVAL_LIMIT: int = 4
+    OBSIDIAN_WRITE_ENABLED: bool = True
+
     # System prompt
     SYSTEM_PROMPT_FILE: str = "config/system_prompt.txt"
+
+    def get_obsidian_vault_path(self) -> Path | None:
+        """Resolve authoritative Obsidian vault root, checking config and auto-discovery."""
+        import os
+        import json
+
+        # 1. Explicit configuration from environment or .env
+        if self.OBSIDIAN_VAULT_PATH:
+            p = Path(self.OBSIDIAN_VAULT_PATH).resolve()
+            if p.exists() and p.is_dir():
+                return p
+
+        # 2. Check known common paths on Windows
+        candidate_paths = [
+            Path("E:/vault/Clanker Brain"),
+            Path("E:/vault"),
+            Path.home() / "Documents" / "Clanker Brain",
+            Path.home() / "Documents" / "Obsidian Vault" / "Clanker Brain",
+            Path("C:/Clanker Brain"),
+        ]
+        for candidate in candidate_paths:
+            if candidate.exists() and candidate.is_dir():
+                # Check for Clanker Brain subfolder or core folder
+                if (candidate / "00 - Core").exists():
+                    return candidate.resolve()
+                if (candidate / "Clanker Brain" / "00 - Core").exists():
+                    return (candidate / "Clanker Brain").resolve()
+
+        # 3. Read Obsidian application configuration (%APPDATA%/obsidian/obsidian.json)
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            cfg_path = Path(appdata) / "obsidian" / "obsidian.json"
+            if cfg_path.exists():
+                try:
+                    with open(cfg_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    vaults = data.get("vaults", {})
+                    for v in vaults.values():
+                        v_path = Path(v.get("path", ""))
+                        if v_path.exists() and v_path.is_dir():
+                            if (v_path / "00 - Core").exists():
+                                return v_path.resolve()
+                            if (v_path / "Clanker Brain" / "00 - Core").exists():
+                                return (v_path / "Clanker Brain").resolve()
+                except Exception:
+                    pass
+
+        return None
 
     def get_system_prompt(self) -> str:
         """Read system prompt from file, fall back to default."""
