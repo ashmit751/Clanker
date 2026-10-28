@@ -339,6 +339,14 @@
                   <span class="ide-btn-label">SAVE</span>
                   <kbd class="ide-btn-kbd">Ctrl+S</kbd>
                 </button>
+                <button class="ide-tool-btn" id="ide-saveas-btn" onclick="saveActiveFileAs()" title="Save As (Ctrl+Shift+S)">
+                  <span class="ide-btn-icon">💾+</span>
+                  <span class="ide-btn-label">SAVE AS</span>
+                </button>
+                <button class="ide-tool-btn" id="ide-format-btn" onclick="formatActiveFile()" title="Format Code (Shift+Alt+F)">
+                  <span class="ide-btn-icon">✨</span>
+                  <span class="ide-btn-label">FORMAT</span>
+                </button>
                 <button class="ide-tool-btn ide-newfile-btn" id="ide-new-file-btn" onclick="openNewFilePrompt()" title="Create New File">
                   <span class="ide-btn-icon">＋</span>
                   <span class="ide-btn-label">NEW FILE</span>
@@ -466,7 +474,9 @@
                   <span class="ide-status-sep">//</span>
                   <span id="ide-status-lang">PLAINTEXT</span>
                   <span class="ide-status-sep">//</span>
-                  <span>UTF-8</span>
+                  <span id="ide-status-encoding">UTF-8</span>
+                  <span class="ide-status-sep">//</span>
+                  <span id="ide-status-eol">LF</span>
                 </div>
               </div>
             </section>
@@ -2185,6 +2195,8 @@
   <div class="ide-context-item" onclick="contextActionNewFile()">📄 New File Inside</div>
   <div class="ide-context-item" onclick="contextActionNewFolder()">📁 New Folder Inside</div>
   <div class="ide-context-item" onclick="contextActionRename()">✏ Rename</div>
+  <div class="ide-context-item" onclick="contextActionMove()">📦 Move / Relocate</div>
+  <div class="ide-context-item" onclick="contextActionDuplicate()">📑 Duplicate / Copy</div>
   <div class="ide-context-item" onclick="contextActionCopyPath()">📋 Copy Relative Path</div>
   <div class="ide-context-separator"></div>
   <div class="ide-context-item danger" onclick="contextActionDelete()">🗑 Delete</div>

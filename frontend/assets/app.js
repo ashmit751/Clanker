@@ -2292,8 +2292,18 @@ function setupIdeShortcuts() {
       e.preventDefault();
       decreaseFontSize();
     }
+    // Shift+Alt+F: Format Document
+    else if (e.shiftKey && e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      formatActiveFile();
+    }
+    // Ctrl+Alt+S: Save As
+    else if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveActiveFileAs();
+    }
     // Ctrl+S: Save current file
-    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
       e.preventDefault();
       saveActiveFile();
     }
@@ -2783,6 +2793,8 @@ async function openFileInTab(filePath, targetLine = null) {
         path: fileData.path,
         name: fileData.name,
         language: fileData.language || "plaintext",
+        encoding: fileData.encoding || "utf-8",
+        lineEndings: fileData.line_endings || "LF",
         content: fileData.content || "",
         originalContent: fileData.content || "",
         isDirty: false,
@@ -2819,6 +2831,10 @@ async function openFileInTab(filePath, targetLine = null) {
 
   document.getElementById("ide-status-filepath").textContent = tab.path;
   document.getElementById("ide-status-lang").textContent = tab.language.toUpperCase();
+  const encEl = document.getElementById("ide-status-encoding");
+  if (encEl) encEl.textContent = (tab.encoding || "UTF-8").toUpperCase();
+  const eolEl = document.getElementById("ide-status-eol");
+  if (eolEl) eolEl.textContent = tab.lineEndings || "LF";
   document.getElementById("ide-active-file-pill").textContent = tab.name;
 
   document.querySelectorAll(".tree-node").forEach((n) => {
@@ -2938,6 +2954,85 @@ async function saveActiveFile() {
     await refreshGitStatus();
   } catch (err) {
     toast(`SAVE FAILED: ${err.message}`, "error");
+  }
+}
+
+async function saveActiveFileAs() {
+  if (!ideState.activeTabPath) {
+    toast("No active file to save as", "info");
+    return;
+  }
+  const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+  if (!tab) return;
+
+  const content = ideState.monacoEditor
+    ? ideState.monacoEditor.getValue()
+    : document.getElementById("fallback-editor-textarea")?.value || "";
+
+  const newPath = prompt("Save file as (relative path or filename):", tab.name);
+  if (!newPath || newPath.trim() === tab.name) return;
+
+  const resolvedPath = newPath.includes("\\") || newPath.includes("/")
+    ? newPath.trim()
+    : (ideState.activeWorkspace ? `${ideState.activeWorkspace}\\${newPath.trim()}` : newPath.trim());
+
+  try {
+    const res = await API.post("/api/workspace/file", {
+      file_path: resolvedPath,
+      content: content,
+    });
+    toast(`Saved as: ${res.path}`, "success");
+    refreshFileTree();
+    await openFileInTab(res.path);
+    await refreshGitStatus();
+  } catch (err) {
+    toast(`Save As failed: ${err.message}`, "error");
+  }
+}
+
+async function formatActiveFile() {
+  if (!ideState.activeTabPath) {
+    toast("No active file to format", "info");
+    return;
+  }
+  const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+  if (!tab) return;
+
+  if (ideState.monacoEditor) {
+    try {
+      const action = ideState.monacoEditor.getAction("editor.action.formatDocument");
+      if (action) {
+        await action.run();
+        toast("Document formatted", "success");
+        return;
+      }
+    } catch (e) {
+      // Fallback to backend formatter
+    }
+  }
+
+  const content = ideState.monacoEditor
+    ? ideState.monacoEditor.getValue()
+    : document.getElementById("fallback-editor-textarea")?.value || "";
+
+  try {
+    const res = await API.post("/api/workspace/file/format", {
+      file_path: tab.path,
+      content: content,
+    });
+    if (res.changed && res.formatted_content) {
+      if (ideState.monacoEditor) {
+        ideState.monacoEditor.setValue(res.formatted_content);
+      } else {
+        const fallback = document.getElementById("fallback-editor-textarea");
+        if (fallback) fallback.value = res.formatted_content;
+      }
+      toast("Formatted code", "success");
+    } else {
+      toast("Code is already clean", "info");
+    }
+  } catch (err) {
+    toast(`Format failed: ${err.message}`, "error");
   }
 }
 
@@ -5397,6 +5492,55 @@ function contextActionRename() {
       refreshFileTree();
     })
     .catch((err) => toast(`Rename failed: ${err.message}`, "error"));
+}
+
+function contextActionMove() {
+  if (!selectedContextNode) return;
+  const currentPath = selectedContextNode.path;
+  const targetPath = prompt(`Move '${selectedContextNode.name}' to (relative to workspace or absolute):`, currentPath);
+  if (!targetPath || targetPath.trim() === currentPath) return;
+
+  API.post("/api/workspace/node/move", {
+    source_path: currentPath,
+    target_path: targetPath.trim(),
+    overwrite: false,
+  })
+    .then((res) => {
+      toast(`Moved to '${res.destination}'`, "success");
+      const tab = ideState.openTabs.find((t) => t.path === currentPath);
+      if (tab) {
+        tab.path = res.destination;
+        tab.name = res.name;
+        if (ideState.activeTabPath === currentPath) ideState.activeTabPath = res.destination;
+        renderIdeTabs();
+      }
+      refreshFileTree();
+    })
+    .catch((err) => toast(`Move failed: ${err.message}`, "error"));
+}
+
+function contextActionDuplicate() {
+  if (!selectedContextNode) return;
+  const currentPath = selectedContextNode.path;
+  const ext = selectedContextNode.is_dir ? "" : (currentPath.includes(".") ? currentPath.substring(currentPath.lastIndexOf(".")) : "");
+  const base = selectedContextNode.is_dir ? currentPath : (ext ? currentPath.substring(0, currentPath.lastIndexOf(".")) : currentPath);
+  const defaultTarget = `${base}_copy${ext}`;
+  const targetPath = prompt(`Duplicate '${selectedContextNode.name}' to:`, defaultTarget);
+  if (!targetPath || targetPath.trim() === currentPath) return;
+
+  API.post("/api/workspace/node/copy", {
+    source_path: currentPath,
+    target_path: targetPath.trim(),
+    overwrite: false,
+  })
+    .then((res) => {
+      toast(`Duplicated to '${res.destination}'`, "success");
+      refreshFileTree();
+      if (!selectedContextNode.is_dir) {
+        openFileInTab(res.destination);
+      }
+    })
+    .catch((err) => toast(`Duplicate failed: ${err.message}`, "error"));
 }
 
 function contextActionCopyPath() {
