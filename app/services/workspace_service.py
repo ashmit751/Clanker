@@ -470,13 +470,18 @@ class WorkspaceService:
                 "mtime": stat.st_mtime,
             }
 
+        encoding_used = "utf-8"
         try:
             content = p.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             try:
                 content = p.read_text(encoding="cp1252")
+                encoding_used = "windows-1252"
             except Exception as e:
                 raise ValueError(f"Unable to decode text file: {e}")
+
+        # Detect line endings
+        line_endings = "CRLF" if "\r\n" in content else "LF"
 
         ext = p.suffix.lower()
         return {
@@ -485,6 +490,8 @@ class WorkspaceService:
             "is_binary": False,
             "content": content,
             "language": TEXT_EXTENSIONS.get(ext, "plaintext"),
+            "encoding": encoding_used,
+            "line_endings": line_endings,
             "size": stat.st_size,
             "mtime": stat.st_mtime,
             "is_sensitive": self.is_sensitive(p.name),
@@ -589,6 +596,129 @@ class WorkspaceService:
 
         p.rename(dest)
         return {"success": True, "old_path": str(p), "new_path": str(dest), "name": clean_name}
+
+    def move_node(self, source_path: str, target_path: str, overwrite: bool = False, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Safely move a file or directory to a new target path within approved workspaces."""
+        if not self.is_safe_path(source_path, db):
+            raise PermissionError(f"Access denied: '{source_path}' is outside approved workspaces.")
+        if not self.is_safe_path(target_path, db):
+            raise PermissionError(f"Access denied: '{target_path}' is outside approved workspaces.")
+
+        src = Path(source_path).resolve()
+        dst = Path(target_path).resolve()
+
+        if not src.exists():
+            raise FileNotFoundError(f"Source path not found: '{source_path}'")
+
+        roots = self._get_allowed_roots(db)
+        if src in roots:
+            raise PermissionError("Cannot move a project workspace root directory.")
+
+        if dst.exists() and dst.is_dir() and not (dst == src.parent):
+            dst = dst / src.name
+
+        if dst.exists() and not overwrite:
+            raise FileExistsError(f"Destination already exists: '{dst}'")
+
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        if overwrite and dst.exists():
+            if dst.is_dir():
+                shutil.rmtree(dst)
+            else:
+                dst.unlink()
+
+        shutil.move(str(src), str(dst))
+        return {"success": True, "source": str(src), "destination": str(dst), "name": dst.name}
+
+    def copy_node(self, source_path: str, target_path: str, overwrite: bool = False, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Safely copy or duplicate a file or directory to a new target path."""
+        if not self.is_safe_path(source_path, db):
+            raise PermissionError(f"Access denied: '{source_path}' is outside approved workspaces.")
+        if not self.is_safe_path(target_path, db):
+            raise PermissionError(f"Access denied: '{target_path}' is outside approved workspaces.")
+
+        src = Path(source_path).resolve()
+        dst = Path(target_path).resolve()
+
+        if not src.exists():
+            raise FileNotFoundError(f"Source path not found: '{source_path}'")
+
+        if dst.exists() and not overwrite:
+            raise FileExistsError(f"Destination already exists: '{dst}'")
+
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        if src.is_dir():
+            if dst.exists() and overwrite:
+                shutil.rmtree(dst)
+            shutil.copytree(str(src), str(dst))
+        else:
+            shutil.copy2(str(src), str(dst))
+
+        return {"success": True, "source": str(src), "destination": str(dst), "name": dst.name}
+
+    def search_files_by_name(self, folder_path: str, query: str, max_results: int = 50, db: Optional[Session] = None) -> List[Dict[str, Any]]:
+        """Search for files in workspace matching a name or path fragment."""
+        if not self.is_safe_path(folder_path, db):
+            raise PermissionError(f"Access denied: '{folder_path}' is outside approved workspaces.")
+
+        root = Path(folder_path).resolve()
+        if not root.exists() or not root.is_dir():
+            return []
+
+        q = query.lower().strip()
+        results = []
+        for p in root.rglob("*"):
+            if any(part in IGNORED_DIRS for part in p.parts):
+                continue
+            if self.is_sensitive(p.name):
+                continue
+            rel = str(p.relative_to(root)).replace("\\", "/")
+            if not q or q in p.name.lower() or q in rel.lower():
+                ext = p.suffix.lower()
+                results.append({
+                    "name": p.name,
+                    "relative_path": rel,
+                    "path": str(p),
+                    "is_dir": p.is_dir(),
+                    "size": p.stat().st_size if p.is_file() else 0,
+                    "language": TEXT_EXTENSIONS.get(ext, "plaintext"),
+                })
+                if len(results) >= max_results:
+                    break
+        return results
+
+    def format_code(self, file_path: str, content: Optional[str] = None, db: Optional[Session] = None) -> Dict[str, Any]:
+        """Format source code using language formatters or fallback indentation."""
+        if not self.is_safe_path(file_path, db):
+            raise PermissionError(f"Access denied: '{file_path}' is outside approved workspaces.")
+
+        p = Path(file_path).resolve()
+        text = content if content is not None else (p.read_text(encoding="utf-8") if p.exists() else "")
+        ext = p.suffix.lower()
+        formatted = text
+
+        if ext == ".json":
+            try:
+                import json
+                data = json.loads(text)
+                formatted = json.dumps(data, indent=2) + "\n"
+            except Exception:
+                pass
+        elif ext == ".py":
+            try:
+                import autopep8
+                formatted = autopep8.fix_code(text)
+            except ImportError:
+                pass
+
+        return {
+            "success": True,
+            "path": str(p),
+            "formatted_content": formatted,
+            "changed": (formatted != text),
+        }
 
     def get_git_status(self, folder_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
         """Inspect Git branch, changes, and uncommitted status."""

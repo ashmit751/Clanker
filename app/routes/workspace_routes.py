@@ -38,6 +38,23 @@ class RenameNodeRequest(BaseModel):
     new_name: str
 
 
+class MoveNodeRequest(BaseModel):
+    source_path: str
+    target_path: str
+    overwrite: bool = False
+
+
+class CopyNodeRequest(BaseModel):
+    source_path: str
+    target_path: str
+    overwrite: bool = False
+
+
+class FormatCodeRequest(BaseModel):
+    file_path: str
+    content: Optional[str] = None
+
+
 @router.get("/workspaces")
 def list_workspaces(db: Session = Depends(get_db)):
     """List available project workspaces."""
@@ -141,6 +158,64 @@ def rename_node(req: RenameNodeRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail=str(e))
     except FileExistsError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/node/move")
+def move_node(req: MoveNodeRequest, db: Session = Depends(get_db)):
+    """Safely move a file or folder within the workspace."""
+    try:
+        return workspace_service.move_node(req.source_path, req.target_path, req.overwrite, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except (FileNotFoundError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/node/copy")
+def copy_node(req: CopyNodeRequest, db: Session = Depends(get_db)):
+    """Safely copy or duplicate a file or folder within the workspace."""
+    try:
+        return workspace_service.copy_node(req.source_path, req.target_path, req.overwrite, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except (FileNotFoundError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/files/search-names")
+def search_files_by_name(
+    folder_path: str = Query(...),
+    query: str = Query(...),
+    max_results: int = Query(50),
+    db: Session = Depends(get_db),
+):
+    """Search for files in workspace matching a name or path fragment."""
+    try:
+        results = workspace_service.search_files_by_name(folder_path, query, max_results, db)
+        return {"query": query, "results": results, "count": len(results)}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/file/format")
+def format_file_code(req: FormatCodeRequest, db: Session = Depends(get_db)):
+    """Format source code using language formatter or fallback indentation."""
+    try:
+        return workspace_service.format_code(req.file_path, req.content, db)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
