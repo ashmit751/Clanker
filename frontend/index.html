@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CLANKER // LOCAL AI SYSTEM</title>
-  <meta name="description" content="Clanker: Advanced Local AI Desktop Interface" />
+  <title>Clanker — AI Coding Workspace</title>
+  <meta name="description" content="Clanker: Local-First AI Coding Workspace & Engineering Agent" />
   <link rel="manifest" href="/assets/manifest.json" />
-  <meta name="theme-color" content="#010610" />
+  <meta name="theme-color" content="#141414" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="stylesheet" href="/assets/style.css?v=4.6" />
+  <link rel="stylesheet" href="/assets/style.css?v=5.0" />
   <link rel="stylesheet" href="/assets/automation.css?v=2.0" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
@@ -19,2183 +19,761 @@
 </head>
 <body>
 <div id="app">
-  <div class="app-shell">
-    <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="toggleMobileSidebar(false)"></div>
 
-    <!-- ═══════════════════════════════════════════════════
-         SIDEBAR — NAVIGATION MODULE
-    ═══════════════════════════════════════════════════ -->
-    <aside class="sidebar" id="sidebar">
+  <!-- ═══════════════════════════════════════════════════
+       1. TOP COMMAND & NAVIGATION BAR (CURSOR STYLE)
+  ═══════════════════════════════════════════════════ -->
+  <header class="cursor-topbar">
+    <div class="topbar-left">
+      <div class="brand-badge">
+        <span class="brand-icon">⚡</span>
+        <span>CLANKER</span>
+        <span class="brand-sub">LOCAL AI</span>
+      </div>
+    </div>
 
-      <!-- Logo -->
-      <div class="sidebar-header">
-        <div class="logo-row">
-          <div class="logo-hex">
-            <span class="logo-icon">⚡</span>
-          </div>
-          <div class="logo-text-block">
-            <div class="logo-name">CLANKER</div>
-            <div class="logo-sub">ADVANCED AI INTERFACE</div>
-          </div>
-          <button class="sidebar-rail-btn" id="sidebar-rail-btn" onclick="toggleSidebarRail()" title="Minimize to icon rail">◀</button>
-        </div>
-        <div class="status-line">
-          <div class="pulse-dot" id="sidebar-pulse"></div>
-          <span class="status-text blink" id="sidebar-status-text">INITIALIZING...</span>
-        </div>
+    <!-- Center Quick Open Command Pill -->
+    <div class="topbar-center">
+      <button class="quick-open-pill" id="btn-quick-open" onclick="openQuickOpenModal()" title="Search & Quick Open Files">
+        <span style="display:flex;align-items:center;gap:6px">
+          <span>🔍</span>
+          <span id="topbar-project-display">Open Workspace File...</span>
+        </span>
+        <kbd>Ctrl+P</kbd>
+      </button>
+    </div>
+
+    <div class="topbar-right">
+      <!-- Ollama Status Pill -->
+      <div class="topbar-btn" id="ollama-status" onclick="checkOllamaStatus()" title="Local Inference Engine Status">
+        <span class="statusbar-dot online" id="topbar-status-dot"></span>
+        <span id="ollama-status-text">QWEN 2.5 CODER</span>
       </div>
 
-      <!-- Navigation -->
-      <nav class="sidebar-nav">
-        <div class="nav-section-label">:: NAVIGATION</div>
-        <button class="nav-item active" id="nav-dashboard" onclick="showPage('dashboard')" title="Dashboard">
-          <span class="nav-icon">◈</span> <span class="nav-text">Dashboard</span>
-        </button>
-        <button class="nav-item" id="nav-chat" onclick="showPage('chat')" title="Comms Interface">
-          <span class="nav-icon">◉</span> <span class="nav-text">Comms Interface</span>
-        </button>
-        <button class="nav-item" id="nav-ide" onclick="showPage('ide')" title="CLANKER CODE">
-          <span class="nav-icon">⌨</span> <span class="nav-text">CLANKER CODE</span>
-        </button>
-        <button class="nav-item" id="nav-automation" onclick="showPage('automation')" title="AutoClank">
-          <span class="nav-icon">⚡</span> <span class="nav-text">AutoClank</span>
-        </button>
-        <button class="nav-item" id="nav-tasks" onclick="showPage('tasks')" title="Task Registry">
-          <span class="nav-icon">◫</span> <span class="nav-text">Task Registry</span>
-        </button>
-        <button class="nav-item" id="nav-memory" onclick="showPage('memory')" title="Memory Bank">
-          <span class="nav-icon">◬</span> <span class="nav-text">Memory Bank</span>
-        </button>
-        <button class="nav-item" id="nav-settings" onclick="showPage('settings')" title="System Config">
-          <span class="nav-icon">◧</span> <span class="nav-text">System Config</span>
-        </button>
-      </nav>
+      <!-- Model Selector -->
+      <select class="cursor-select" id="model-selector" onchange="selectModel(this.value)" style="width:140px;height:26px" title="Active Ollama Model">
+        <option value="">LOADING...</option>
+      </select>
 
-      <!-- Conversation List -->
-      <div class="sidebar-convs">
-        <div class="sidebar-convs-label">
-          <span>:: SESSIONS</span>
-          <span id="conv-count" style="color:var(--cyan)">0</span>
-        </div>
-        <div class="conversation-list" id="conversation-list">
-          <div class="empty-state">NO SESSIONS FOUND</div>
-        </div>
-      </div>
-
-      <!-- New Chat -->
-      <button class="new-chat-btn" onclick="newConversation()">
-        <span style="font-size:12px;letter-spacing:0">+</span>
-        INITIATE NEW SESSION
+      <!-- Host / Run Project Button -->
+      <button class="topbar-btn primary" id="ide-host-btn" onclick="hostActiveWorkspace()" title="Host Project on Localhost">
+        <span>▶</span>
+        <span id="ide-host-btn-label">HOST</span>
       </button>
 
-    </aside><!-- /sidebar -->
+      <!-- Panel Layout Toggle Controls -->
+      <div style="display:flex;align-items:center;gap:2px;border-left:1px solid var(--border);padding-left:6px;margin-left:2px">
+        <button class="topbar-icon-btn active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle Primary Sidebar (Ctrl+B)">
+          📁
+        </button>
+        <button class="topbar-icon-btn" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal Panel (Ctrl+`)">
+          ⌨
+        </button>
+        <button class="topbar-icon-btn active" id="toggle-assistant-btn" onclick="toggleIdePanel('assistant')" title="Toggle AI Panel (Ctrl+L)">
+          🤖
+        </button>
+      </div>
+    </div>
+  </header>
 
-    <!-- RESIZER: Left Sidebar <-> Main Content -->
-    <div class="ide-resizer ide-resizer-x sidebar-resizer" id="resizer-sidebar" title="Drag to resize Navigation Column"></div>
+  <!-- ═══════════════════════════════════════════════════
+       2. MAIN WORKSPACE BODY
+  ═══════════════════════════════════════════════════ -->
+  <div class="cursor-workspace-shell">
 
-    <!-- ═══════════════════════════════════════════════════
-         MAIN CONTENT
-    ═══════════════════════════════════════════════════ -->
-    <main class="main-content">
+    <!-- A. LEFT ACTIVITY RAIL (ICON BAR) -->
+    <nav class="activity-rail" aria-label="Activity Bar">
+      <div class="rail-group">
+        <button class="rail-item active" id="rail-btn-explorer" onclick="switchActivityTab('explorer')" title="Explorer (Ctrl+Shift+E)">
+          <span class="rail-icon">📁</span>
+        </button>
+        <button class="rail-item" id="rail-btn-search" onclick="switchActivityTab('search')" title="Search Across Project (Ctrl+Shift+F)">
+          <span class="rail-icon">🔍</span>
+        </button>
+        <button class="rail-item" id="rail-btn-git" onclick="switchActivityTab('git')" title="Source Control / Git (Ctrl+Shift+G)">
+          <span class="rail-icon">🌿</span>
+        </button>
+        <button class="rail-item" id="rail-btn-brain" onclick="switchActivityTab('brain')" title="Obsidian Brain & Persistent Memory">
+          <span class="rail-icon">🧠</span>
+        </button>
+        <button class="rail-item" id="rail-btn-tasks" onclick="switchActivityTab('tasks')" title="Directives & AutoClank Tasks">
+          <span class="rail-icon">⚡</span>
+        </button>
+      </div>
 
-      <!-- Top Bar -->
-      <div class="topbar">
-        <div class="topbar-left">
-          <button class="mobile-toggle-btn" id="mobile-toggle-btn" onclick="toggleMobileSidebar()" aria-label="Toggle navigation">☰</button>
-          <div class="topbar-label" id="topbar-title">SYSTEM DASHBOARD</div>
-          <span class="topbar-sep">//</span>
-          <div class="topbar-sub" id="topbar-sub">CLANKER v1.0 — LOCAL INFERENCE</div>
+      <div class="rail-group">
+        <button class="rail-item" id="rail-btn-setup" onclick="openLocalAiSetupWizard()" title="Setup Local AI & Acceleration Hardware">
+          <span class="rail-icon">🛠️</span>
+        </button>
+        <button class="rail-item" id="rail-btn-settings" onclick="switchActivityTab('settings')" title="Workspace & Model Settings">
+          <span class="rail-icon">⚙️</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- B. PRIMARY COLLAPSIBLE SIDEBAR -->
+    <aside class="cursor-sidebar" id="ide-explorer-panel">
+      <!-- 1. EXPLORER VIEW (DEFAULT) -->
+      <div class="sidebar-view active" id="sidebar-view-explorer">
+        <div class="sidebar-header">
+          <span class="sidebar-title">EXPLORER</span>
+          <div class="sidebar-header-actions">
+            <button class="topbar-icon-btn" onclick="openNewFilePrompt()" title="New File">＋</button>
+            <button class="topbar-icon-btn" onclick="refreshFileTree()" title="Refresh Explorer">🔄</button>
+            <button class="topbar-icon-btn" onclick="toggleIdePanel('explorer')" title="Collapse Sidebar (Ctrl+B)">◀</button>
+          </div>
         </div>
-        <div class="topbar-right">
-          <!-- Ollama status -->
-          <div class="status-pill" id="ollama-status">
-            <div class="status-dot"></div>
-            <span id="ollama-status-text">CHECKING...</span>
+
+        <!-- Project / Workspace Selector Deck -->
+        <div class="workspace-selector-bar">
+          <div class="workspace-dropdown-row">
+            <select class="cursor-select" id="ide-workspace-select" onchange="switchWorkspace(this.value)" title="Active Project Workspace">
+              <option value="">LOADING WORKSPACES...</option>
+            </select>
+          </div>
+          <div class="workspace-actions-row">
+            <button class="sidebar-action-btn" onclick="openNewWorkspacePrompt()" title="Open Folder">📂 Open</button>
+            <button class="sidebar-action-btn" onclick="openNewProjectModal()" title="New Project Template">🚀 Template</button>
+            <button class="sidebar-action-btn" onclick="openCloneRepoModal()" title="Clone Repository">📥 Clone</button>
+          </div>
+        </div>
+
+        <!-- Explorer Sections: Files & Open Editors -->
+        <div class="explorer-sections">
+          <!-- Filter Search Box -->
+          <div class="explorer-search-box">
+            <input type="text" class="explorer-search-input" id="ide-tree-search" placeholder="Filter files (e.g. .py, app)..." oninput="filterFileTree(this.value)" />
           </div>
 
-          <!-- Model selector -->
-          <select class="model-selector" id="model-selector" onchange="selectModel(this.value)">
-            <option value="">LOADING...</option>
-          </select>
+          <!-- Open Editors Sub-list -->
+          <div class="explorer-section-header" onclick="toggleExplorerSection('open-editors')">
+            <span>OPEN EDITORS</span>
+            <span id="ide-tabs-count" style="font-size:10px;color:var(--text-muted)">0</span>
+          </div>
+          <div id="ide-open-editors-sublist" style="padding:2px 0"></div>
 
-          <!-- Local AI Setup Button -->
-          <button class="btn btn-secondary active-cyan" id="btn-open-setup-wizard" onclick="openLocalAiSetupWizard()" title="Scan PC and Setup Local AI Models" style="font-size:11px;padding:4px 10px;height:28px;display:flex;align-items:center;gap:6px">
-            <span style="color:var(--cyan)">⚡</span> LOCAL AI SETUP
-          </button>
+          <!-- Project Files Tree -->
+          <div class="explorer-section-header" style="margin-top:4px">
+            <span id="sidebar-project-label">WORKSPACE FILES</span>
+            <span id="ide-files-count" style="font-size:10px;color:var(--text-muted)">0 items</span>
+          </div>
+          <div class="file-tree-container" id="ide-file-tree">
+            <div class="empty-state" style="padding:16px 12px;color:var(--text-muted);font-size:12px">Select a workspace to view files</div>
+          </div>
 
-          <!-- Chat-specific actions -->
-          <div id="chat-actions" class="hidden">
-            <button class="icon-btn" id="btn-pin-chat" title="Pin session to always stay on top" onclick="togglePinCurrentConversation()">
-              <span class="btn-icon">📌</span><span class="btn-text"> PIN</span>
-            </button>
-            <button class="icon-btn" id="btn-rename-chat" title="Rename session" onclick="renameConversation()">
-              <span class="btn-icon">✏</span><span class="btn-text"> REN</span>
-            </button>
-            <button class="icon-btn" id="btn-clear-chat" title="Clear messages" onclick="clearConversation()">
-              <span class="btn-icon">🗑</span><span class="btn-text"> CLR</span>
+          <!-- Recent Sessions / Chats Sub-list -->
+          <div class="explorer-section-header" style="margin-top:8px">
+            <span>RECENT SESSIONS</span>
+            <span id="conv-count" style="font-size:10px;color:var(--text-muted)">0</span>
+          </div>
+          <div class="conversation-list-container" id="conversation-list">
+            <div class="empty-state" style="padding:12px;color:var(--text-muted);font-size:11px">NO SESSIONS FOUND</div>
+          </div>
+
+          <!-- New Chat Button fixed to bottom of explorer -->
+          <div class="new-chat-row">
+            <button class="new-chat-btn-wide" onclick="startNewIdeProjectChat()">
+              <span>+</span>
+              <span>NEW CHAT SESSION</span>
             </button>
           </div>
         </div>
       </div>
 
-      <!-- ─── DASHBOARD ─────────────────────────────── -->
-      <div class="page active" id="page-dashboard">
-        <div class="dashboard-scroll">
-
-          <!-- Header -->
-          <div class="dashboard-header">
-            <div class="hud-greeting" id="greeting-text">GOOD EVENING</div>
-            <div class="hud-date" id="greeting-date">LOADING DATE/TIME...</div>
-            <div class="hud-subtitle">CLANKER OPERATIONAL // ALL SYSTEMS NOMINAL</div>
-            <!-- Waveform decoration -->
-            <div class="waveform" id="waveform"></div>
-          </div>
-
-          <!-- Grid -->
-          <div class="dashboard-grid">
-
-            <!-- Today's Tasks -->
-            <div class="hud-card">
-              <div class="card-header">
-                <div class="card-title">◫ TODAY'S DIRECTIVES</div>
-                <span class="card-badge badge-cyan" id="today-count">0</span>
-              </div>
-              <div class="card-body" style="padding:0">
-                <div id="today-task-list"><div class="empty-state">NO ACTIVE DIRECTIVES</div></div>
-              </div>
-            </div>
-
-            <!-- Overdue -->
-            <div class="hud-card">
-              <div class="card-header">
-                <div class="card-title" style="color:var(--red);text-shadow:var(--glow-red)">⚠ OVERDUE / CRITICAL</div>
-                <span class="card-badge badge-red" id="overdue-count">0</span>
-              </div>
-              <div class="card-body" style="padding:0">
-                <div id="overdue-task-list"><div class="empty-state">SYSTEMS CLEAR</div></div>
-              </div>
-            </div>
-
-            <!-- Active Projects -->
-            <div class="hud-card">
-              <div class="card-header">
-                <div class="card-title">◈ ACTIVE PROJECTS</div>
-                <span class="card-badge badge-green" id="projects-count">0</span>
-              </div>
-              <div class="card-body" style="padding:0">
-                <div id="dashboard-projects"><div class="empty-state">NO PROJECTS LOADED</div></div>
-              </div>
-            </div>
-
-            <!-- Quick Actions -->
-            <div class="hud-card">
-              <div class="card-header">
-                <div class="card-title">⚡ RAPID DEPLOYMENT</div>
-              </div>
-              <div class="card-body">
-                <button class="quick-start-btn" onclick="newConversation(); showPage('chat')">
-                  <span class="qsb-icon">◉</span> INITIATE COMMS SESSION
-                </button>
-                <button class="quick-start-btn" onclick="openAddTaskModal()">
-                  <span class="qsb-icon">◫</span> LOG NEW DIRECTIVE
-                </button>
-                <button class="quick-start-btn" onclick="openAddProjectModal()">
-                  <span class="qsb-icon">◈</span> REGISTER PROJECT
-                </button>
-              </div>
-            </div>
-
-            <!-- Recent Sessions -->
-            <div class="hud-card full-width">
-              <div class="card-header">
-                <div class="card-title">◉ RECENT SESSIONS</div>
-              </div>
-              <div class="card-body" style="padding:0">
-                <div id="recent-conversations-list"><div class="empty-state">NO SESSIONS — BEGIN A COMMS SESSION TO START</div></div>
-              </div>
-            </div>
-
-          </div><!-- /grid -->
-        </div><!-- /scroll -->
-      </div><!-- /dashboard -->
-
-      <!-- ─── CHAT ───────────────────────────────────── -->
-      <div class="page" id="page-chat">
-        <div class="chat-view">
-
-          <div class="messages-container" id="messages-container">
-            <div class="welcome-screen" id="welcome-screen">
-              <div class="welcome-hex">
-                <span class="welcome-hex-icon">⚡</span>
-              </div>
-              <div class="welcome-divider"></div>
-              <div class="welcome-title">CLANKER ONLINE</div>
-              <div class="welcome-subtitle">
-                ADVANCED LOCAL AI INTERFACE READY<br>
-                SEND A TRANSMISSION TO BEGIN
-              </div>
-              <div class="welcome-divider"></div>
-            </div>
-          </div>
-
-          <div class="chat-input-area">
-            <!-- Secondary Controls Toolbar (Voice toggle & Auto-send chips) -->
-            <div class="chat-controls-bar">
-              <div class="chat-controls-left">
-                <button class="control-chip-btn active" id="voice-toggle-btn" title="Toggle Audio Responses (TTS)" onclick="toggleVoiceReply()">
-                  <span class="chip-icon">🔊</span><span class="chip-label">VOICE: ON</span>
-                </button>
-                <select class="control-chip-select" id="voice-selector" title="Switch AI Voice" onchange="changeVoice(this.value)">
-                  <option value="en-US-AvaNeural" selected>AVA (FEMALE)</option>
-                  <option value="en-US-JennyNeural">JENNY (FEMALE)</option>
-                  <option value="en-US-AriaNeural">ARIA (FEMALE)</option>
-                  <option value="en-GB-SoniaNeural">SONIA (BRITISH)</option>
-                </select>
-                <button class="control-chip-btn active" id="auto-send-btn" title="Voice Pipeline: Automatically submit spoken prompt" onclick="toggleVoiceAutoSend()">
-                  <span class="chip-icon">⚡</span><span class="chip-label">AUTO-SEND: ON</span>
-                </button>
-                <button class="control-chip-btn" id="deliberation-btn" title="Toggle Dual-LLM Deliberation (Two Qwen instances discuss & stress-test work to finalize response)" onclick="toggleDeliberationMode()">
-                  <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
-                </button>
-              </div>
-              <div class="chat-controls-right">
-                <span class="voice-status-pill" id="voice-status-pill">ONLINE</span>
-              </div>
-            </div>
-
-            <!-- Primary Message Input Row -->
-            <div class="input-wrapper">
-              <span class="input-prefix">&gt;_</span>
-              <textarea
-                class="chat-textarea"
-                id="chat-input"
-                placeholder="TRANSMIT MESSAGE TO CLANKER..."
-                rows="1"
-                onkeydown="handleInputKeydown(event)"
-                oninput="autoResizeTextarea(this)"
-              ></textarea>
-              <div class="input-actions-group">
-                <button class="mic-btn" id="mic-btn" title="Push-to-Talk / Speech Input" onclick="toggleSpeechRecognition()">
-                  <span class="mic-icon">🎙️</span><span class="mic-text">REC</span>
-                </button>
-                <button class="send-btn" id="send-btn" onclick="sendMessage()">
-                  <span class="send-text">SEND</span><span class="send-icon">▶</span>
-                </button>
-              </div>
-            </div>
-            <div class="input-hint" id="voice-status-hint">[ SPACEBAR ] HOLD TO TALK &nbsp;·&nbsp; [ ENTER ] TRANSMIT &nbsp;·&nbsp; [ MIC ] CLICK FOR VOICE INPUT &nbsp;·&nbsp; [ ⚡ AUTO-SEND ] ACTIVE</div>
-          </div>
-
+      <!-- 2. SEARCH VIEW -->
+      <div class="sidebar-view" id="sidebar-view-search">
+        <div class="sidebar-header">
+          <span class="sidebar-title">SEARCH IN PROJECT</span>
+          <button class="topbar-icon-btn" onclick="executeGlobalSearch()" title="Search">🔍</button>
         </div>
-      </div><!-- /chat -->
-
-      <!-- ─── CLANKER CODE ────────────────────────── -->
-      <div class="page" id="page-ide">
-        <div class="ide-container">
-
-          <!-- IDE Sub-Toolbar -->
-          <div class="ide-toolbar">
-            <!-- Left: Workspace & Navigation Deck -->
-            <div class="ide-toolbar-left">
-              <span class="ide-brand-icon">⚡</span>
-              <span class="ide-brand-tag">CLANKER CODE //</span>
-              <div class="ide-workspace-select-wrapper">
-                <select class="ide-select" id="ide-workspace-select" onchange="switchWorkspace(this.value)" title="Select Active Project Workspace">
-                  <option value="">LOADING WORKSPACES...</option>
-                </select>
-              </div>
-              <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openNewProjectModal()" title="Create New Project from Universal Templates">
-                <span class="ide-btn-icon">🚀</span>
-                <span class="ide-btn-label">NEW PROJECT</span>
-              </button>
-              <button class="ide-tool-btn ide-btn-compact" onclick="openCloneRepoModal()" title="Clone Remote Git Repository">
-                <span class="ide-btn-icon">📥</span>
-                <span class="ide-btn-label">CLONE</span>
-              </button>
-              <button class="ide-tool-btn ide-btn-compact active-accent" onclick="openCreateRepoModal()" title="Create New Repository on GitHub">
-                <span class="ide-btn-icon">🐙</span>
-                <span class="ide-btn-label">NEW REPO</span>
-              </button>
-              <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
-              <button class="ide-tool-btn ide-btn-compact active-green" id="ide-host-btn" onclick="hostActiveWorkspace()" title="Host Project Locally on Localhost" style="font-weight:700;border-color:var(--green);color:var(--green)">
-                <span class="ide-btn-icon">⚡</span>
-                <span class="ide-btn-label" id="ide-host-btn-label">HOST PROJECT</span>
-              </button>
-              <div class="ide-tech-pill ide-trust-pill" id="ide-trust-badge" onclick="openProjectTrustModal()" title="Project Trust & Security Permission Policy">🛡️ TRUSTED</div>
-              <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openLocalAiSetupWizard()" title="Setup Local AI Models">
-                <span class="ide-btn-icon">⚡</span>
-                <span class="ide-btn-label">AI SETUP</span>
-              </button>
-              <button class="ide-tool-btn ide-btn-compact" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN</button>
-              <button class="ide-tool-btn ide-btn-compact" onclick="openQuickOpenModal()" title="Quick Open File (Ctrl+P)">⚡ QUICK OPEN</button>
-              <button class="ide-tool-btn ide-btn-icon-only" onclick="refreshFileTree()" title="Refresh Explorer">🔄</button>
-            </div>
-
-            <!-- Center: Core Editor Actions (SAVE, NEW FILE, CHECKPOINTS, RUN, TEST, PALETTE, GIT) -->
-            <div class="ide-toolbar-center">
-              <div class="ide-action-group">
-                <button class="ide-tool-btn ide-save-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">
-                  <span class="ide-btn-icon">💾</span>
-                  <span class="ide-btn-label">SAVE</span>
-                  <kbd class="ide-btn-kbd">Ctrl+S</kbd>
-                </button>
-                <button class="ide-tool-btn ide-newfile-btn" id="ide-new-file-btn" onclick="openNewFilePrompt()" title="Create New File">
-                  <span class="ide-btn-icon">＋</span>
-                  <span class="ide-btn-label">NEW FILE</span>
-                </button>
-                <button class="ide-tool-btn" id="ide-palette-btn" onclick="openCommandPaletteModal()" title="Command Palette (Ctrl+Shift+P / F1)">
-                  <span class="ide-btn-icon">⚡</span>
-                  <span class="ide-btn-label">PALETTE</span>
-                </button>
-                <button class="ide-tool-btn" id="ide-run-btn" onclick="runDetectedProjectCommand()" title="Run Project Start/Build Command">
-                  <span class="ide-btn-icon">▶</span>
-                  <span class="ide-btn-label">RUN</span>
-                </button>
-                <button class="ide-tool-btn" id="ide-test-btn" onclick="runDetectedProjectTests()" title="Run Project Test Suite">
-                  <span class="ide-btn-icon">🧪</span>
-                  <span class="ide-btn-label">TEST</span>
-                </button>
-                <button class="ide-tool-btn ide-checkpoint-btn" id="ide-checkpoints-btn" onclick="openCheckpointsDrawerTab()" title="Checkpoints & Rollbacks">
-                  <span class="ide-btn-icon">🛡️</span>
-                  <span class="ide-btn-label">CHECKPOINTS</span>
-                </button>
-              </div>
-
-              <div class="ide-git-pill" id="ide-git-status-pill" title="Click to view Git changes, commit & push" onclick="openGitDrawerTab()">
-                <span class="ide-git-dot"></span>
-                <span id="ide-git-branch-text">GIT: CHECKING...</span>
-              </div>
-            </div>
-
-            <!-- Right: Panel View Toggles -->
-            <div class="ide-toolbar-right">
-              <button class="ide-tool-btn ide-panel-toggle active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle File Tree Explorer">
-                <span class="ide-btn-icon">📁</span>
-                <span class="ide-btn-label">EXPLORER</span>
-              </button>
-              <button class="ide-tool-btn ide-panel-toggle" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal / Console">
-                <span class="ide-btn-icon">⌨</span>
-                <span class="ide-btn-label">TERMINAL</span>
-              </button>
-              <button class="ide-tool-btn ide-panel-toggle active-cyan active" id="toggle-assistant-btn" onclick="toggleIdePanel('assistant')" title="Toggle AI Coding Assistant">
-                <span class="ide-btn-icon">🤖</span>
-                <span class="ide-btn-label">ASSISTANT</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Mobile View Segmented Controller (Phones <= 768px) -->
-          <nav class="ide-mobile-view-nav" id="ide-mobile-view-nav" aria-label="IDE Mobile Views">
-            <button class="ide-mobile-nav-btn" id="ide-mbtn-files" data-view="files" onclick="setIdeMobileView('files')">
-              <span class="m-icon">📁</span>
-              <span class="m-label">FILES</span>
-            </button>
-            <button class="ide-mobile-nav-btn active" id="ide-mbtn-editor" data-view="editor" onclick="setIdeMobileView('editor')">
-              <span class="m-icon">📝</span>
-              <span class="m-label">CODE</span>
-              <span class="ide-m-dirty-dot" id="ide-m-dirty-dot" style="display:none">●</span>
-            </button>
-            <button class="ide-mobile-nav-btn" id="ide-mbtn-assistant" data-view="assistant" onclick="setIdeMobileView('assistant')">
-              <span class="m-icon">🤖</span>
-              <span class="m-label">ASSISTANT</span>
-            </button>
-            <button class="ide-mobile-nav-btn" id="ide-mbtn-terminal" data-view="terminal" onclick="setIdeMobileView('terminal')">
-              <span class="m-icon">⌨</span>
-              <span class="m-label">TERMINAL</span>
-            </button>
-          </nav>
-
-          <!-- IDE Main 3-Column Workspace Grid -->
-          <div class="ide-workspace-body" id="ide-workspace-body">
-
-            <!-- Collapsed Explorer Gutter Tab (Visible when Explorer is minimized) -->
-            <button class="ide-panel-gutter-btn ide-gutter-left" id="ide-explorer-expand-tab" onclick="toggleIdePanel('explorer')" title="Expand Project Explorer (Files)" style="display:none">
-              <span class="gutter-arrow">▶</span>
-              <span class="gutter-text">EXPLORER</span>
-            </button>
-
-            <!-- LEFT PANEL: Project Explorer -->
-            <aside class="ide-panel ide-explorer-panel" id="ide-explorer-panel">
-              <div class="ide-panel-header">
-                <span class="ide-panel-title">◈ PROJECT EXPLORER</span>
-                <div class="ide-panel-header-actions">
-                  <span class="ide-item-count" id="ide-files-count">0 items</span>
-                  <button class="ide-mini-icon-btn" onclick="toggleIdePanel('explorer')" title="Minimize Project Explorer">◀</button>
-                </div>
-              </div>
-              <div class="ide-explorer-search">
-                <input type="text" class="ide-search-input" id="ide-tree-search" placeholder="Filter files (e.g. .py, app)..." oninput="filterFileTree(this.value)" />
-              </div>
-              <div class="ide-tree-container" id="ide-file-tree">
-                <div class="empty-state">SELECT A WORKSPACE TO BEGIN</div>
-              </div>
-            </aside>
-
-            <!-- RESIZER: Explorer <-> Editor -->
-            <div class="ide-resizer ide-resizer-x" id="resizer-explorer" title="Drag to resize Project Explorer"></div>
-
-            <!-- CENTER PANEL: Code Editor Area -->
-            <section class="ide-editor-panel" id="ide-editor-panel">
-              <!-- Multi-file Tabs Bar -->
-              <div class="ide-tabs-bar" id="ide-tabs-bar">
-                <div class="ide-no-tabs-notice" id="ide-no-tabs-notice">NO FILE OPEN — SELECT A FILE FROM EXPLORER</div>
-              </div>
-
-              <!-- Editor Viewport Container -->
-              <div class="ide-editor-viewport" id="ide-editor-viewport">
-                <div id="monaco-editor-container" class="monaco-container"></div>
-                <!-- Fallback Editor if Monaco is loading or offline -->
-                <textarea id="fallback-editor-textarea" class="fallback-editor hidden" spellcheck="false" placeholder="// Select a file from the explorer on the left..."></textarea>
-              </div>
-
-              <!-- Editor Status Bar -->
-              <div class="ide-status-bar">
-                <div class="ide-status-left">
-                  <span id="ide-status-filepath">READY</span>
-                </div>
-                <div class="ide-status-right">
-                  <span class="ide-status-clickable" id="ide-status-wrap" onclick="toggleWordWrap()" title="Toggle Word Wrap (Alt+Z)">WRAP: OFF</span>
-                  <span class="ide-status-sep">//</span>
-                  <span class="ide-status-clickable" id="ide-status-tabsize" onclick="toggleTabSize()" title="Toggle Tab Size (2 vs 4 spaces)">SPACES: 4</span>
-                  <span class="ide-status-sep">//</span>
-                  <span class="ide-status-clickable" onclick="decreaseFontSize()" title="Decrease Font Size (Ctrl+-)">A-</span>
-                  <span id="ide-status-fontsize">13px</span>
-                  <span class="ide-status-clickable" onclick="increaseFontSize()" title="Increase Font Size (Ctrl+=)">A+</span>
-                  <span class="ide-status-sep">//</span>
-                  <span id="ide-status-cursor">Ln 1, Col 1</span>
-                  <span class="ide-status-sep">//</span>
-                  <span id="ide-status-lang">PLAINTEXT</span>
-                  <span class="ide-status-sep">//</span>
-                  <span>UTF-8</span>
-                </div>
-              </div>
-            </section>
-
-            <!-- RESIZER: Editor <-> Assistant -->
-            <div class="ide-resizer ide-resizer-x" id="resizer-assistant" title="Drag to resize AI Assistant"></div>
-
-            <!-- RIGHT PANEL: Clanker Coding Assistant -->
-            <aside class="ide-panel ide-assistant-panel" id="ide-assistant-panel">
-              <div class="ide-panel-header">
-                <div class="ide-assistant-title-row">
-                  <div style="display:flex;align-items:center;gap:6px">
-                    <span class="ide-panel-title">⚡ CLANKER CODE</span>
-                    <span class="ide-agent-badge" id="ide-agent-state" style="display:none">IDLE</span>
-                  </div>
-                  <div class="ide-assistant-header-right">
-                    <select class="ide-assistant-model-select" id="ide-assistant-model" title="Select Coding Model" onchange="selectIdeCodingModel(this.value)">
-                      <option value="">LOADING MODELS...</option>
-                    </select>
-                    <button class="ide-mini-btn" id="ide-abort-btn" style="display:none;color:var(--crimson);border-color:var(--crimson)" onclick="abortIdeTask()" title="Abort AI Generation">■ STOP</button>
-                    <button class="ide-mini-btn" onclick="startNewIdeProjectChat()" title="Start New Chat Session for This Project">+ NEW</button>
-                    <button class="ide-mini-icon-btn" onclick="toggleIdePanel('assistant')" title="Minimize AI Assistant">▶</button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Context Reference Chip -->
-              <div class="ide-assistant-context-banner">
-                <span class="context-label">TARGET:</span>
-                <span class="context-pill" id="ide-active-file-pill" title="Click to insert reference in prompt" onclick="insertFileRefToPrompt()">NO ACTIVE FILE</span>
-              </div>
-
-              <!-- Quick Action Command Chips -->
-              <div class="ide-quick-chips">
-                <button class="ide-chip-btn active-cyan" onclick="openCreateRepoModal()" title="Create New Repository on GitHub">🐙 + NEW REPO</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Explain this code and its architecture thoroughly.')">⚡ EXPLAIN</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Find bugs, potential edge case failures, or logic issues in this code.')">🐞 FIND BUGS</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Refactor this code for cleaner readability, performance, and best practices.')">♻ REFACTOR</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Write comprehensive unit tests with edge cases for this file.')">🧪 TESTS</button>
-                <button class="ide-chip-btn" onclick="promptCopilotCommit()">📝 COMMIT</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Push all committed changes to the remote repository using git_push.')">⬆ PUSH</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Run the project test suite using run_workspace_command and report results.')">▶ RUN TESTS</button>
-              </div>
-
-              <!-- Chat Message History -->
-              <div class="ide-chat-stream" id="ide-chat-stream">
-                <div class="ide-chat-welcome">
-                  <div class="ide-chat-welcome-icon">⚡</div>
-                  <div class="ide-chat-welcome-title">CLANKER CODE READY</div>
-                  <div class="ide-chat-welcome-sub">Ask questions about your project, propose refactors, run tests, or request full feature implementations using your local models.</div>
-                </div>
-              </div>
-
-              <!-- Chat Input Box -->
-              <div class="ide-chat-input-box">
-                <div class="ide-chat-options-row">
-                  <button class="control-chip-btn active-cyan" id="ide-create-repo-chip-btn" title="Create New Repository on GitHub" onclick="openCreateRepoModal()">
-                    <span class="chip-icon">🐙</span><span class="chip-label">+ CREATE REPO</span>
-                  </button>
-                  <button class="control-chip-btn" id="ide-edit-last-btn" title="Recall & edit last prompt (option to undo changes)" onclick="editLastIdeUserMessage()">
-                    <span class="chip-icon">✏️</span><span class="chip-label">EDIT LAST MSG</span>
-                  </button>
-                  <button class="control-chip-btn" id="ide-deliberation-btn" title="Toggle Dual-Mind Deliberation for Coding" onclick="toggleIdeDeliberation()">
-                    <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
-                  </button>
-                  <span class="ide-input-hint">[ENTER] TRANSMIT &nbsp;·&nbsp; [↑] EDIT LAST &nbsp;·&nbsp; [SHIFT+ENTER] NEWLINE</span>
-                </div>
-
-                <!-- Active Edit Mode Banner -->
-                <div class="ide-active-edit-banner" id="ide-active-edit-banner" style="display:none">
-                  <div class="edit-banner-left">
-                    <span class="edit-banner-badge">✏️ EDITING LAST MESSAGE</span>
-                    <label class="edit-banner-toggle" title="When checked, workspace files are restored to the snapshot before this prompt">
-                      <input type="checkbox" id="ide-edit-revert-checkbox" checked />
-                      <span>Undo code changes made by previous run</span>
-                    </label>
-                  </div>
-                  <button class="edit-banner-cancel-btn" onclick="cancelIdeEditMode()" title="Cancel editing (ESC)">✕ CANCEL</button>
-                </div>
-
-                <div class="ide-textarea-wrapper">
-                  <textarea class="ide-chat-textarea" id="ide-chat-input" placeholder="Ask Clanker to code, refactor, or debug..." rows="2" onkeydown="handleIdeInputKey(event)"></textarea>
-                  <button class="ide-send-btn" id="ide-send-btn" onclick="sendIdeMessage()" title="Send Prompt">▶</button>
-                </div>
-              </div>
-            </aside>
-
-            <!-- Collapsed Assistant Gutter Tab (Visible when Assistant is minimized) -->
-            <button class="ide-panel-gutter-btn ide-gutter-right" id="ide-assistant-expand-tab" onclick="toggleIdePanel('assistant')" title="Expand AI Assistant" style="display:none">
-              <span class="gutter-arrow">◀</span>
-              <span class="gutter-text">ASSISTANT</span>
-            </button>
-
-          </div><!-- /ide-workspace-body -->
-
-          <!-- RESIZER: Workspace Body <-> Bottom Drawer -->
-          <div class="ide-resizer ide-resizer-y" id="resizer-drawer" title="Drag to resize Terminal Drawer"></div>
-
-          <!-- BOTTOM PANEL: Terminal / Output Console Drawer -->
-          <div class="ide-bottom-drawer" id="ide-bottom-drawer">
-            <div class="ide-drawer-header">
-              <div class="ide-drawer-tabs">
-                <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">⌨ TERMINAL</button>
-                <button class="ide-drawer-tab" id="drawer-tab-search" onclick="switchDrawerTab('search')">🔍 SEARCH</button>
-                <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT</button>
-                <button class="ide-drawer-tab" id="drawer-tab-commits" onclick="switchDrawerTab('commits')">COMMITS</button>
-                <button class="ide-drawer-tab" id="drawer-tab-checkpoints" onclick="switchDrawerTab('checkpoints')">CHECKPOINTS</button>
-                <button class="ide-drawer-tab" id="drawer-tab-diagnostics" onclick="switchDrawerTab('diagnostics')">DIAGNOSTICS</button>
-              </div>
-              <div class="ide-drawer-actions">
-                <button class="ide-drawer-tool-btn" id="btn-toggle-drawer-max" onclick="toggleDrawerMaximize()" title="Expand / Maximize Terminal All The Way Down">🗖 MAX</button>
-                <button class="ide-drawer-tool-btn" onclick="clearDrawerOutput()" title="Clear Output / Screen">CLEAR</button>
-                <button class="ide-drawer-tool-btn" onclick="toggleIdePanel('terminal')" title="Minimize Drawer">▼ CLOSE</button>
-              </div>
-            </div>
-            <div class="ide-drawer-body">
-              <div class="ide-drawer-view active" id="drawer-view-output">
-                <!-- Native Interactive Terminal (xterm.js + ConPTY) Toolbar -->
-                <div class="ide-terminal-top-bar">
-                  <div class="ide-terminal-tabs-strip" id="ide-terminal-tabs-strip">
-                    <!-- Dynamic sessions: [PowerShell 1 ✕], [CMD 2 ✕] -->
-                  </div>
-                  <div class="ide-term-cwd-pill" id="ide-term-cwd-pill" title="Terminal working directory (matches selected repository)">
-                    <span class="ide-term-cwd-icon">📁</span>
-                    <span id="ide-term-cwd-text">Loading...</span>
-                  </div>
-                  <div class="ide-terminal-top-actions">
-                    <select class="ide-select-mini" id="ide-term-shell-select" title="Shell for new terminal">
-                      <option value="powershell">PowerShell</option>
-                      <option value="cmd">Command Prompt</option>
-                      <option value="pwsh">PowerShell 7</option>
-                      <option value="wsl">WSL (Linux)</option>
-                    </select>
-                    <button class="ide-mini-btn" onclick="createNewInteractiveTerminalTab()" title="Open New Terminal Session">＋ NEW</button>
-                    <button class="ide-mini-btn" onclick="clearCurrentTerminal()" title="Clear Terminal Screen">🧹 CLEAR</button>
-                    <button class="ide-mini-btn danger" onclick="killCurrentTerminalSession()" title="Kill Terminal Process">✕ KILL</button>
-                    <button class="ide-mini-btn" id="btn-toggle-agent-log" onclick="toggleAgentLogView()" title="Toggle Agent One-Shot Command Log">📜 LOG</button>
-                  </div>
-                </div>
-
-                <!-- Real Interactive xterm.js Viewport -->
-                <div class="ide-xterm-wrapper" id="ide-xterm-wrapper">
-                  <div class="ide-xterm-host" id="ide-xterm-host"></div>
-                </div>
-
-                <!-- Legacy Agent Command Log (collapsible) -->
-                <div class="ide-agent-cmd-log" id="ide-agent-cmd-log" style="display:none">
-                  <div class="ide-command-runner-row">
-                    <span class="prompt-prefix">&gt;</span>
-                    <input type="text" class="ide-cmd-input" id="ide-terminal-cmd-input" placeholder="Execute project command (e.g. git status, npm test, pytest)..." onkeydown="handleIdeTerminalCommand(event)" />
-                    <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
-                  </div>
-                  <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Agent Execution Log initialized.</pre>
-                </div>
-              </div>
-
-              <div class="ide-drawer-view" id="drawer-view-search">
-                <div class="ide-command-runner-row">
-                  <span class="prompt-prefix">🔍</span>
-                  <input type="text" class="ide-cmd-input" id="ide-global-search-input" placeholder="Search code across project (Enter to search)..." onkeydown="handleGlobalSearchKey(event)" />
-                  <input type="text" class="ide-search-ext-input" id="ide-global-search-ext" placeholder="Ext (.py, .js)" style="width:110px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);padding:4px 8px;font-family:var(--font-mono);font-size:12px;border-radius:2px" />
-                  <button class="ide-cmd-exec-btn" onclick="executeGlobalSearch()">FIND</button>
-                </div>
-                <div class="ide-search-results-list" id="ide-search-results" style="overflow-y:auto;flex:1;padding:8px">
-                  <div class="empty-state">ENTER A QUERY TO SEARCH ACROSS ALL PROJECT FILES</div>
-                </div>
-              </div>
-              <div class="ide-drawer-view" id="drawer-view-git">
-                <div class="ide-git-pane">
-                  <div class="ide-git-controls-bar">
-                    <div class="ide-git-controls-left">
-                      <span class="ide-git-label">BRANCH:</span>
-                      <span class="ide-git-branch-badge" id="ide-git-branch-badge">CHECKING...</span>
-                    </div>
-                    <div class="ide-git-controls-right">
-                      <button class="ide-mini-btn" onclick="refreshGitStatus()" title="Refresh Git Status">🔄 REFRESH</button>
-                      <button class="ide-mini-btn" onclick="triggerGitPull()" title="Pull from Remote">⬇ PULL</button>
-                      <button class="ide-mini-btn" onclick="triggerGitPush()" title="Push to Remote">⬆ PUSH</button>
-                      <button class="ide-mini-btn" style="color:var(--cyan);border-color:var(--cyan)" onclick="promptCopilotCommit()" title="Let Clanker write message and commit">⚡ COPILOT COMMIT</button>
-                    </div>
-                  </div>
-
-                  <div class="ide-git-commit-form">
-                    <input type="text" class="ide-git-commit-input" id="ide-git-commit-msg" placeholder="Commit message (Enter to commit)..." onkeydown="handleGitCommitKey(event)" />
-                    <button class="ide-cmd-exec-btn" onclick="submitGitCommit()">✓ COMMIT</button>
-                  </div>
-
-                  <div class="ide-git-diff-viewer" id="ide-git-diff-viewer" style="display:none">
-                    <div class="ide-git-diff-header">
-                      <div class="ide-git-diff-header-left">
-                        <span id="ide-git-diff-title">GIT DIFF</span>
-                        <button class="ide-mini-btn" id="btn-toggle-diff-inline" onclick="toggleDiffInlineMode()" title="Toggle Inline / Side-by-Side">↔ INLINE</button>
-                        <button class="ide-mini-btn danger" id="btn-revert-diff-file" onclick="revertActiveDiffFile()" title="Revert uncommitted changes in this file">↺ REVERT CHANGE</button>
-                      </div>
-                      <button class="ide-mini-btn" onclick="closeGitDiff()">× CLOSE DIFF</button>
-                    </div>
-                    <div class="ide-monaco-diff-box" id="ide-monaco-diff-box" style="height:320px;width:100%;background:var(--void)"></div>
-                    <pre class="ide-diff-content" id="ide-diff-content" style="display:none"></pre>
-                  </div>
-
-                  <div class="ide-git-summary-container" id="ide-git-summary-container">
-                    <div class="empty-state">NO GIT CHANGES DETECTED</div>
-                  </div>
-                </div>
-              </div>
-              <div class="ide-drawer-view" id="drawer-view-commits">
-                <div class="ide-git-controls-bar">
-                  <span class="ide-git-label">RECENT COMMITS (LAST 15):</span>
-                  <button class="ide-mini-btn" onclick="refreshGitLog()">🔄 REFRESH</button>
-                </div>
-                <div class="ide-commit-list" id="ide-commit-list" style="overflow-y:auto;flex:1">
-                  <div class="empty-state">SELECT WORKSPACE TO VIEW COMMITS</div>
-                </div>
-              </div>
-              <div class="ide-drawer-view" id="drawer-view-checkpoints">
-                <div class="ide-git-controls-bar">
-                  <span class="ide-git-label">TASK ROLLBACK CHECKPOINTS:</span>
-                  <div class="ide-git-controls-right">
-                    <button class="ide-mini-btn" onclick="createManualCheckpoint()">+ NEW SNAPSHOT</button>
-                    <button class="ide-mini-btn" onclick="refreshCheckpoints()">🔄 REFRESH</button>
-                  </div>
-                </div>
-                <div class="ide-commit-list" id="ide-checkpoints-list" style="overflow-y:auto;flex:1">
-                  <div class="empty-state">NO CHECKPOINTS SAVED YET</div>
-                </div>
-              </div>
-              <div class="ide-drawer-view" id="drawer-view-diagnostics">
-                <div class="ide-git-controls-bar">
-                  <span class="ide-git-label">SYSTEM & WORKSPACE HEALTH:</span>
-                  <button class="ide-mini-btn" onclick="loadDiagnostics()">🔄 REFRESH HEALTH</button>
-                </div>
-                <div id="ide-diagnostics-container" style="flex:1;overflow-y:auto">
-                  <pre class="ide-diagnostics-log" id="ide-diagnostics-log">Loading system diagnostics...</pre>
-                </div>
-              </div>
-            </div>
-          </div>
-
-        </div><!-- /ide-container -->
-      </div><!-- /ide -->
-
-      <!-- ─── TASKS ──────────────────────────────────── -->
-      <div class="page" id="page-tasks">
-        <div class="tasks-toolbar">
-          <span style="font-family:var(--font-mono);font-size:9px;color:var(--text-muted);letter-spacing:2px;margin-right:8px">FILTER:</span>
-          <button class="filter-btn active" id="filter-all"     onclick="filterTasks('all')">ALL</button>
-          <button class="filter-btn"         id="filter-pending" onclick="filterTasks('pending')">PENDING</button>
-          <button class="filter-btn"         id="filter-today"   onclick="filterTasks('today')">TODAY</button>
-          <button class="filter-btn"         id="filter-overdue" onclick="filterTasks('overdue')">OVERDUE</button>
-          <button class="filter-btn"         id="filter-done"    onclick="filterTasks('done')">COMPLETED</button>
-          <div style="flex:1"></div>
-          <button class="btn btn-primary" onclick="openAddTaskModal()">+ LOG DIRECTIVE</button>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:8px">
+          <input type="text" class="form-input" id="ide-global-search-input" placeholder="Search code (Enter to search)..." onkeydown="handleGlobalSearchKey(event)" />
+          <input type="text" class="form-input" id="ide-global-search-ext" placeholder="File filter (e.g. .py, .js, .html)" />
+          <button class="btn btn-primary" onclick="executeGlobalSearch()" style="height:26px">FIND</button>
         </div>
-        <div class="tasks-scroll">
-          <div id="task-list-container"><div class="empty-state">LOADING TASK REGISTRY...</div></div>
+        <div class="ide-search-results-list" id="ide-search-results" style="overflow-y:auto;flex:1;padding:8px">
+          <div class="empty-state" style="padding:16px;color:var(--text-muted)">Enter query to search across project</div>
         </div>
-      </div><!-- /tasks -->
+      </div>
 
-      <!-- ─── MEMORY ─────────────────────────────────── -->
-      <div class="page" id="page-memory">
-        <div class="tasks-toolbar" style="justify-content:flex-end">
-          <button class="btn btn-primary" onclick="openAddMemoryModal()">+ ENCODE MEMORY</button>
+      <!-- 3. SOURCE CONTROL / GIT VIEW -->
+      <div class="sidebar-view" id="sidebar-view-git">
+        <div class="sidebar-header">
+          <span class="sidebar-title">SOURCE CONTROL</span>
+          <div class="sidebar-header-actions">
+            <button class="topbar-icon-btn" onclick="refreshGitStatus()" title="Refresh Git">🔄</button>
+            <button class="topbar-icon-btn" onclick="triggerGitPull()" title="Pull">⬇</button>
+            <button class="topbar-icon-btn" onclick="triggerGitPush()" title="Push">⬆</button>
+          </div>
         </div>
-        <div class="memory-scroll">
-          <div id="memory-list-container"><div class="empty-state">MEMORY BANK EMPTY — ASK CLANKER TO REMEMBER SOMETHING</div></div>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:10px;flex:1;overflow-y:auto">
+          <div style="display:flex;align-items:center;justify-content:space-between;background:var(--bg-input);padding:6px 10px;border-radius:var(--radius-sm);border:1px solid var(--border)">
+            <span style="font-size:11px;color:var(--text-muted)">BRANCH:</span>
+            <span class="context-chip" id="ide-git-branch-badge">CHECKING...</span>
+          </div>
+
+          <button class="btn btn-secondary" onclick="promptCopilotCommit()" style="height:28px;color:var(--blue)">
+            ⚡ COPILOT COMMIT & PUSH
+          </button>
+
+          <div class="explorer-section-header" style="padding:0">CHANGES</div>
+          <div id="ide-git-changes-container" style="flex:1">
+            <div class="empty-state" style="padding:12px;color:var(--text-muted)">No changes detected. Working tree clean.</div>
+          </div>
         </div>
-      </div><!-- /memory -->
+      </div>
 
-      <!-- ─── SETTINGS ───────────────────────────────── -->
-      <div class="page" id="page-settings">
-        <div class="settings-scroll">
-
-          <!-- Ollama Config -->
-          <div class="settings-section">
-            <div class="settings-section-title">OLLAMA ENGINE CONFIGURATION</div>
-            <div class="settings-card">
-              <div class="form-group">
-                <label class="form-label">API HOST ENDPOINT</label>
-                <input type="text" class="form-input" id="setting-host" placeholder="http://localhost:11434" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">ACTIVE MODEL</label>
-                <input type="text" class="form-input" id="setting-model" placeholder="qwen3:8b" />
-              </div>
-              <div class="form-group">
-                <label class="form-label">REQUEST TIMEOUT (SECONDS)</label>
-                <input type="number" class="form-input" id="setting-timeout" placeholder="120" />
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn btn-primary" onclick="saveOllamaSettings()">SAVE CONFIG</button>
-                <button class="btn btn-secondary" onclick="testOllamaConnection()">▶ TEST CONNECTION</button>
-                <button class="btn btn-secondary active-cyan" onclick="openLocalAiSetupWizard(); closeModal('modal-settings')">⚡ LOCAL AI SETUP WIZARD</button>
-              </div>
-              <div id="connection-test-result" style="margin-top:10px;font-family:var(--font-mono);font-size:10px;letter-spacing:1px"></div>
+      <!-- 4. OBSIDIAN BRAIN VIEW (CLANKER BRAIN INTEGRATION) -->
+      <div class="sidebar-view" id="sidebar-view-brain">
+        <div class="sidebar-header">
+          <span class="sidebar-title">OBSIDIAN BRAIN</span>
+          <div class="sidebar-header-actions">
+            <button class="topbar-icon-btn" onclick="refreshVaultFromUi()" title="Refresh Vault Index">🔄</button>
+            <button class="topbar-icon-btn" onclick="openSaveMemoryModal()" title="Save New Memory Note">＋</button>
+          </div>
+        </div>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:10px;flex:1;overflow-y:auto">
+          <!-- Vault Status Card -->
+          <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;display:flex;flex-direction:column;gap:4px">
+            <div style="display:flex;align-items:center;justify-content:space-between">
+              <span style="font-weight:600;font-size:12px">Clanker Brain</span>
+              <span class="statusbar-dot online"></span>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis" id="vault-path-label">E:\vault\Clanker Brain</div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:4px;font-size:11px">
+              <span style="color:var(--blue)" id="vault-notes-count-label">49 notes</span>
+              <span style="color:var(--green)">• Core Read-Only Policy Active</span>
             </div>
           </div>
 
-          <!-- System Prompt -->
-          <div class="settings-section">
-            <div class="settings-section-title">ASSISTANT PERSONALITY MATRIX</div>
-            <div class="settings-card">
-              <div class="form-group">
-                <label class="form-label">SYSTEM DIRECTIVE</label>
-                <textarea class="form-textarea" id="setting-system-prompt" rows="12"></textarea>
-              </div>
-              <button class="btn btn-primary" onclick="saveSystemPrompt()">ENCODE DIRECTIVE</button>
-            </div>
-          </div>
-
-          <!-- Approved Folders -->
-          <div class="settings-section">
-            <div class="settings-section-title">APPROVED FILESYSTEM ZONES</div>
-            <div class="settings-card">
-              <div id="folders-list" style="margin-bottom:16px"><div class="empty-state">NO ZONES CONFIGURED</div></div>
-              <div style="display:flex;gap:8px">
-                <input type="text" class="form-input" id="new-folder-path" placeholder="C:\Users\You\Projects" />
-                <button class="btn btn-primary" onclick="addFolder()" style="white-space:nowrap">+ ADD ZONE</button>
-              </div>
-            </div>
-          </div>
+          <!-- Vault Search Input -->
+          <input type="text" class="form-input" id="vault-search-input" placeholder="Search Brain notes (e.g. rules, memory)..." oninput="debounceVaultSearch(this.value)" />
 
           <!-- Quick Actions -->
-          <div class="settings-section">
-            <div class="settings-section-title">RAPID ACCESS PROTOCOLS</div>
-            <div class="settings-card">
-              <div id="actions-list" style="margin-bottom:16px"><div class="empty-state">NO PROTOCOLS CONFIGURED</div></div>
-              <div class="form-group">
-                <label class="form-label">PROTOCOL NAME</label>
-                <input type="text" class="form-input" id="new-action-name" placeholder="Open Projects Folder" />
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-secondary" onclick="openCoreRulesNote()" style="flex:1;font-size:11px">📜 Core Rules</button>
+            <button class="btn btn-primary" onclick="openSaveMemoryModal()" style="flex:1;font-size:11px">💾 Save Memory</button>
+          </div>
+
+          <!-- Ranked Notes List -->
+          <div class="explorer-section-header" style="padding:0">RANKED BRAIN NOTES</div>
+          <div id="vault-notes-list" style="display:flex;flex-direction:column;gap:6px;flex:1">
+            <div class="empty-state" style="padding:12px;color:var(--text-muted)">Loading vault notes...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. DIRECTIVES & TASKS VIEW -->
+      <div class="sidebar-view" id="sidebar-view-tasks">
+        <div class="sidebar-header">
+          <span class="sidebar-title">TASK REGISTRY</span>
+          <button class="topbar-icon-btn" onclick="openAddTaskModal()" title="Add Task">＋</button>
+        </div>
+        <div style="padding:10px;display:flex;flex-direction:column;gap:10px;flex:1;overflow-y:auto">
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-primary" onclick="openAddTaskModal()" style="flex:1">＋ Log Directive</button>
+            <button class="btn btn-secondary" onclick="openAutoClankStudio()" style="flex:1">⚡ AutoClank</button>
+          </div>
+          <div class="explorer-section-header" style="padding:0">ACTIVE DIRECTIVES</div>
+          <div id="today-task-list" style="display:flex;flex-direction:column;gap:6px">
+            <div class="empty-state" style="padding:12px;color:var(--text-muted)">No active directives</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6. SETTINGS VIEW -->
+      <div class="sidebar-view" id="sidebar-view-settings">
+        <div class="sidebar-header">
+          <span class="sidebar-title">SETTINGS</span>
+          <button class="topbar-icon-btn" onclick="openLocalAiSetupWizard()" title="Setup Wizard">⚡</button>
+        </div>
+        <div style="padding:12px;display:flex;flex-direction:column;gap:14px;flex:1;overflow-y:auto">
+          <div class="form-group">
+            <label class="form-label">Active Coding Model</label>
+            <select class="form-select" id="settings-model-select" onchange="selectModel(this.value)">
+              <option value="">Loading models...</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Deliberation Mode (Dual-Mind)</label>
+            <button class="btn btn-secondary" id="deliberation-btn" onclick="toggleDeliberationMode()">
+              DUAL-MIND: OFF
+            </button>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Audio Responses (TTS)</label>
+            <button class="btn btn-secondary" id="voice-toggle-btn" onclick="toggleVoiceReply()">
+              VOICE: OFF
+            </button>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Local Hardware Acceleration</label>
+            <button class="btn btn-primary" onclick="openLocalAiSetupWizard()">
+              🛠️ Open Local AI Setup Wizard
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RESIZER: Explorer <-> Editor -->
+    <div class="cursor-resizer cursor-resizer-x" id="resizer-explorer" title="Resize Explorer Sidebar"></div>
+
+    <!-- C. CENTER EDITOR WORKSPACE -->
+    <main class="cursor-editor-workspace" id="ide-editor-panel">
+      <!-- Tab Bar -->
+      <div class="editor-tabs-bar" id="ide-tabs-bar">
+        <div class="tabs-track" id="tabs-track">
+          <!-- Dynamic file tabs -->
+        </div>
+        <div class="tabs-actions">
+          <button class="topbar-icon-btn" id="ide-save-btn" onclick="saveActiveFile()" title="Save Active File (Ctrl+S)">
+            💾
+          </button>
+          <button class="topbar-icon-btn" id="ide-palette-btn" onclick="openCommandPaletteModal()" title="Command Palette (Ctrl+Shift+P)">
+            ⚡
+          </button>
+          <button class="topbar-icon-btn" id="ide-run-btn" onclick="runDetectedProjectCommand()" title="Run Project Start">
+            ▶
+          </button>
+          <button class="topbar-icon-btn" id="ide-test-btn" onclick="runDetectedProjectTests()" title="Run Tests">
+            🧪
+          </button>
+        </div>
+      </div>
+
+      <!-- Editor Viewport -->
+      <div class="editor-viewport-container" id="ide-editor-viewport">
+        <!-- Monaco Host Container -->
+        <div id="monaco-editor-container" class="monaco-host"></div>
+        <!-- Fallback Textarea -->
+        <textarea id="fallback-editor-textarea" class="fallback-editor hidden" spellcheck="false"></textarea>
+
+        <!-- Welcome / Empty State (Cursor Style) -->
+        <div class="editor-empty-state" id="ide-empty-welcome">
+          <div class="empty-logo">⚡</div>
+          <div class="empty-title">Clanker Coding Workspace</div>
+          <div style="font-size:12px;color:var(--text-secondary)" id="empty-workspace-label">No file is currently open</div>
+          <div class="empty-shortcuts">
+            <span>Quick Open File</span> <kbd>Ctrl+P</kbd>
+            <span>Save Active File</span> <kbd>Ctrl+S</kbd>
+            <span>Toggle AI Assistant</span> <kbd>Ctrl+L</kbd>
+            <span>Toggle Terminal</span> <kbd>Ctrl+`</kbd>
+            <span>Command Palette</span> <kbd>Ctrl+Shift+P</kbd>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button class="btn btn-secondary" onclick="openQuickOpenModal()">Quick Open</button>
+            <button class="btn btn-primary" onclick="startNewIdeProjectChat()">Ask Assistant</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- RESIZER: Editor <-> Terminal Drawer -->
+      <div class="cursor-resizer cursor-resizer-y" id="resizer-drawer" title="Resize Terminal Drawer"></div>
+
+      <!-- D. BOTTOM TERMINAL & OUTPUT DRAWER -->
+      <div class="cursor-bottom-panel" id="ide-bottom-drawer">
+        <div class="bottom-panel-header">
+          <div class="bottom-panel-tabs">
+            <button class="bottom-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">⌨ TERMINAL</button>
+            <button class="bottom-tab" id="drawer-tab-diagnostics" onclick="switchDrawerTab('diagnostics')">⚠ PROBLEMS</button>
+            <button class="bottom-tab" id="drawer-tab-search" onclick="switchDrawerTab('search')">🔍 SEARCH</button>
+            <button class="bottom-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT</button>
+            <button class="bottom-tab" id="drawer-tab-checkpoints" onclick="switchDrawerTab('checkpoints')">CHECKPOINTS</button>
+          </div>
+          <div class="bottom-panel-actions">
+            <button class="topbar-icon-btn" onclick="createNewInteractiveTerminalTab()" title="New Terminal Tab">＋</button>
+            <button class="topbar-icon-btn" onclick="clearCurrentTerminal()" title="Clear Terminal Screen">🧹</button>
+            <button class="topbar-icon-btn" id="btn-toggle-drawer-max" onclick="toggleDrawerMaximize()" title="Maximize Panel">🗖</button>
+            <button class="topbar-icon-btn" onclick="toggleIdePanel('terminal')" title="Close Drawer">✕</button>
+          </div>
+        </div>
+
+        <div class="bottom-panel-body">
+          <!-- 1. Interactive ConPTY xterm.js Terminal -->
+          <div class="bottom-view active" id="drawer-view-output">
+            <div style="height:26px;background:var(--bg-card);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;padding:0 8px">
+              <div class="ide-terminal-tabs-strip" id="ide-terminal-tabs-strip" style="display:flex;gap:4px"></div>
+              <div style="display:flex;align-items:center;gap:6px">
+                <select class="cursor-select" id="ide-term-shell-select" style="height:20px;font-size:11px;padding:0 4px">
+                  <option value="powershell">PowerShell</option>
+                  <option value="cmd">Command Prompt</option>
+                  <option value="pwsh">PowerShell 7</option>
+                  <option value="wsl">WSL</option>
+                </select>
+                <button class="sidebar-action-btn" onclick="killCurrentTerminalSession()" style="height:20px;padding:0 6px;color:var(--red)">✕ Kill</button>
               </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-                <div class="form-group">
-                  <label class="form-label">TYPE</label>
-                  <select class="form-select" id="new-action-type">
-                    <option value="folder">FOLDER</option>
-                    <option value="url">URL</option>
-                    <option value="app">APPLICATION</option>
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label class="form-label">TARGET</label>
-                  <input type="text" class="form-input" id="new-action-target" placeholder="C:\Projects or https://..." />
-                </div>
-              </div>
-              <button class="btn btn-primary" onclick="addAction()">REGISTER PROTOCOL</button>
+            </div>
+            <div class="xterm-viewport-host" id="ide-xterm-wrapper">
+              <div id="ide-xterm-host" style="width:100%;height:100%"></div>
+            </div>
+            <!-- Collapsible Agent Command Log -->
+            <div class="ide-agent-cmd-log" id="ide-agent-cmd-log" style="display:none">
+              <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Agent Execution Log</pre>
             </div>
           </div>
 
-          <!-- Projects -->
-          <div class="settings-section">
-            <div class="settings-section-title">PROJECT REGISTRY</div>
-            <div class="settings-card">
-              <div id="settings-projects-list" style="margin-bottom:16px"><div class="empty-state">NO PROJECTS REGISTERED</div></div>
-              <button class="btn btn-primary" onclick="openAddProjectModal()">+ REGISTER PROJECT</button>
+          <!-- 2. Problems & Diagnostics -->
+          <div class="bottom-view" id="drawer-view-diagnostics">
+            <div style="padding:10px;overflow-y:auto;flex:1" id="diagnostics-list-container">
+              <div class="empty-state" style="color:var(--text-muted)">No problems detected in workspace.</div>
             </div>
           </div>
 
+          <!-- 3. Global Search -->
+          <div class="bottom-view" id="drawer-view-search">
+            <div style="padding:10px;overflow-y:auto;flex:1" id="drawer-search-results">
+              <div class="empty-state" style="color:var(--text-muted)">Run search from explorer to view results here.</div>
+            </div>
+          </div>
+
+          <!-- 4. Git Log & Commits -->
+          <div class="bottom-view" id="drawer-view-git">
+            <div style="padding:10px;overflow-y:auto;flex:1" id="drawer-git-log-container">
+              <div class="empty-state" style="color:var(--text-muted)">Loading git status...</div>
+            </div>
+          </div>
+
+          <!-- 5. Checkpoints & Rollbacks -->
+          <div class="bottom-view" id="drawer-view-checkpoints">
+            <div style="padding:10px;overflow-y:auto;flex:1" id="checkpoints-drawer-list">
+              <div class="empty-state" style="color:var(--text-muted)">Loading project checkpoints...</div>
+            </div>
+          </div>
         </div>
-      </div><!-- /settings -->
-
-      <!-- ─── AUTOMATION WORKSPACE (n8n-inspired) ─────────────────── -->
-      <div class="page" id="page-automation">
-        <div class="automation-workspace-container">
-
-          <!-- ─── VIEW 1: AUTOMATION DASHBOARD / LANDING ───────────────── -->
-          <div id="automation-dashboard-view">
-            <!-- Dashboard Top Header -->
-            <div class="autoclank-topbar">
-              <div class="autoclank-header-left">
-                <div class="autoclank-hex-icon">
-                  <span>⚡</span>
-                </div>
-                <div class="autoclank-title-group">
-                  <div class="autoclank-main-title">AUTOCLANK</div>
-                  <div class="autoclank-sub-title">LOCAL DAG ORCHESTRATION // AUTONOMOUS AI AGENT ENGINE</div>
-                </div>
-              </div>
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-                <div class="automation-view-switcher">
-                  <button class="automation-view-tab active" id="tab-auto-dash" onclick="switchToDashboardView()">
-                    <span>◈</span> DASHBOARD
-                  </button>
-                  <button class="automation-view-tab" id="tab-auto-studio" onclick="switchToStudioView()">
-                    <span>⚡</span> CANVAS
-                  </button>
-                </div>
-                <div class="status-pill connected" style="padding:4px 10px;font-size:10px">
-                  <div class="status-dot"></div>
-                  <span>RUNTIME ONLINE (PORT 7842)</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- Telemetry Metrics Bar -->
-            <div class="automation-telemetry-grid">
-              <div class="auto-stat-card">
-                <div class="auto-stat-label"><span>TOTAL WORKFLOWS</span><span>⚡</span></div>
-                <div class="auto-stat-value" id="stat-total-workflows">0</div>
-                <div class="auto-stat-sub">Configured automations</div>
-              </div>
-              <div class="auto-stat-card">
-                <div class="auto-stat-label"><span>ACTIVE JOBS</span><span>🟢</span></div>
-                <div class="auto-stat-value" id="stat-active-workflows" style="color:var(--green)">0</div>
-                <div class="auto-stat-sub">Scheduled & Webhook listeners</div>
-              </div>
-              <div class="auto-stat-card">
-                <div class="auto-stat-label"><span>TOTAL EXECUTIONS</span><span>📈</span></div>
-                <div class="auto-stat-value" id="stat-total-runs">0</div>
-                <div class="auto-stat-sub">Persisted run records</div>
-              </div>
-              <div class="auto-stat-card">
-                <div class="auto-stat-label"><span>SUCCESS RATE</span><span>🎯</span></div>
-                <div class="auto-stat-value" id="stat-success-rate" style="color:var(--cyan)">100%</div>
-                <div class="auto-stat-sub">Execution reliability</div>
-              </div>
-            </div>
-
-            <!-- Dashboard Action & Filter Bar -->
-            <div class="automation-dash-actions">
-              <div class="automation-search-box">
-                <span style="color:var(--cyan)">:: SEARCH</span>
-                <input type="text" id="dashboard-search-input" placeholder="FILTER AUTOCLANK WORKFLOWS..." oninput="filterDashboardWorkflows(this.value)" />
-              </div>
-              <div class="automation-buttons-group">
-                <button class="btn btn-primary" onclick="openNewWorkflowModal()" style="display:flex;align-items:center;gap:6px">
-                  <span>+</span> NEW WORKFLOW
-                </button>
-                <button class="btn btn-secondary active-cyan" onclick="openAIWorkflowModal()" style="display:flex;align-items:center;gap:6px">
-                  <span>✨</span> DESCRIBE WITH AI
-                </button>
-                <button class="btn btn-secondary" onclick="openTemplatesGalleryModal()" style="display:flex;align-items:center;gap:6px">
-                  <span>📦</span> TEMPLATES
-                </button>
-                <button class="btn btn-secondary" onclick="triggerWorkflowJsonImport()" style="display:flex;align-items:center;gap:6px">
-                  <span>⇩</span> IMPORT JSON
-                </button>
-              </div>
-            </div>
-
-            <!-- Workflows Cards Grid -->
-            <div>
-              <div style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:1px;margin-bottom:12px">
-                SAVED WORKFLOWS //
-              </div>
-              <div class="automation-cards-grid" id="dashboard-workflows-grid">
-                <!-- Dynamically populated -->
-              </div>
-            </div>
-
-            <!-- Recent System Executions -->
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-                <div style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:1px">
-                  RECENT RUNS & TELEMETRY //
-                </div>
-                <button class="btn btn-ghost" onclick="loadDashboardRecentRuns()" style="font-size:10px;padding:3px 8px">
-                  🔄 REFRESH RUNS
-                </button>
-              </div>
-              <div class="automation-runs-table-wrap">
-                <table class="auto-runs-table">
-                  <thead>
-                    <tr>
-                      <th>RUN ID</th>
-                      <th>WORKFLOW</th>
-                      <th>TRIGGER</th>
-                      <th>STATUS</th>
-                      <th>STARTED AT</th>
-                      <th>DURATION</th>
-                      <th>ACTIONS</th>
-                    </tr>
-                  </thead>
-                  <tbody id="dashboard-recent-runs-tbody">
-                    <!-- Populated dynamically -->
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-          </div><!-- /automation-dashboard-view -->
-
-
-          <!-- ─── VIEW 2: VISUAL WORKFLOW EDITOR (CANVAS & INSPECTOR) ──── -->
-          <div id="automation-studio-view" style="display:none;height:100%;flex-direction:column">
-
-            <!-- Automation Top Toolbar -->
-            <div class="automation-toolbar">
-              <div class="automation-toolbar-left">
-                <button class="btn btn-ghost" onclick="switchToDashboardView()" title="Back to Workflows Dashboard">
-                  <span>⬅</span> Dashboard
-                </button>
-                <div class="automation-btn-separator"></div>
-                <div class="automation-wf-select-wrap">
-                  <span style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);font-weight:700">WORKFLOW:</span>
-                  <select id="automation-workflow-select" class="form-select automation-select" onchange="onWorkflowSelected(this.value)">
-                    <option value="">LOADING WORKFLOWS...</option>
-                  </select>
-                </div>
-                <button class="btn btn-secondary" onclick="openNewWorkflowModal()" title="Create New Workflow">
-                  <span>+</span> New
-                </button>
-                <button class="btn btn-ghost" onclick="duplicateCurrentWorkflow()" title="Duplicate Workflow">
-                  <span>📋</span> Duplicate
-                </button>
-                <button class="btn btn-ghost" onclick="renameCurrentWorkflowPrompt()" title="Rename Workflow">
-                  <span>✏</span> Rename
-                </button>
-                <button class="btn btn-ghost" onclick="deleteCurrentWorkflowPrompt()" title="Delete Workflow" style="color:var(--red)">
-                  <span>🗑</span> Delete
-                </button>
-                <button class="btn btn-primary" id="btn-save-workflow" onclick="saveActiveWorkflow()" title="Save Workflow (Ctrl+S)">
-                  <span>💾</span> Save
-                </button>
-                <span id="workflow-unsaved-badge" class="badge-unsaved" style="display:none">● UNSAVED</span>
-              </div>
-
-              <div class="automation-toolbar-center">
-                <div style="display:flex;align-items:center;gap:10px">
-                  <label class="switch-toggle" title="Toggle Live Schedule / Webhook Listener">
-                    <input type="checkbox" id="studio-workflow-active-toggle" onchange="toggleActiveWorkflowActivation(this.checked)" />
-                    <span class="switch-slider"></span>
-                  </label>
-                  <span style="font-family:var(--font-mono);font-size:11px;font-weight:700" id="studio-active-label">INACTIVE</span>
-                  <div class="workflow-status-badge" id="workflow-run-status-pill">
-                    <div class="pulse-dot-sm" id="workflow-status-dot"></div>
-                    <span id="workflow-status-text">READY</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="automation-toolbar-right">
-                <button class="btn btn-primary btn-run-workflow" id="btn-run-workflow" onclick="triggerWorkflowRun()">
-                  <span>▶</span> RUN WORKFLOW
-                </button>
-                <button class="btn btn-danger" id="btn-stop-workflow" onclick="stopActiveWorkflowRun()" style="display:none">
-                  <span>⏹</span> STOP
-                </button>
-
-                <div class="automation-btn-separator"></div>
-
-                <button class="icon-btn" onclick="zoomCanvas(0.1)" title="Zoom In"><span>🔍+</span></button>
-                <button class="icon-btn" onclick="zoomCanvas(-0.1)" title="Zoom Out"><span>🔍-</span></button>
-                <button class="icon-btn" onclick="resetCanvasView()" title="Reset Canvas View"><span>⟲</span></button>
-                <button class="icon-btn" onclick="autoArrangeWorkflowNodes()" title="Auto-Arrange Nodes"><span>📐</span></button>
-
-                <div class="automation-btn-separator"></div>
-
-                <button class="btn btn-ghost" onclick="exportWorkflowJson()" title="Export Workflow as JSON">
-                  <span>⇪</span> Export
-                </button>
-                <button class="btn btn-ghost" onclick="triggerWorkflowJsonImport()" title="Import Workflow JSON">
-                  <span>⇩</span> Import
-                </button>
-                <input type="file" id="automation-import-file-input" style="display:none" accept=".json" onchange="handleWorkflowFileImport(event)" />
-              </div>
-            </div>
-
-            <!-- Human Approval Gate Alert Banner -->
-            <div id="automation-approval-banner" class="automation-approval-banner" style="display:none">
-              <div class="approval-banner-info">
-                <div class="approval-banner-icon">⚠️</div>
-                <div>
-                  <div style="font-weight:800;letter-spacing:0.5px">ACTION REQUIRES HUMAN APPROVAL</div>
-                  <div class="approval-banner-text" id="approval-banner-prompt-text">Review pending automated action before proceeding.</div>
-                </div>
-              </div>
-              <div class="approval-banner-actions">
-                <button class="btn btn-primary" onclick="submitHumanApprovalDecision(true)" style="background:var(--green);border-color:var(--green);color:#000;font-weight:700">
-                  ✔ APPROVE & RESUME
-                </button>
-                <button class="btn btn-danger" onclick="submitHumanApprovalDecision(false)">
-                  ✖ REJECT & CANCEL
-                </button>
-              </div>
-            </div>
-
-            <!-- Main 3-Column Studio -->
-            <div class="automation-studio">
-
-              <!-- Left: Searchable Node Palette -->
-              <div class="automation-palette" id="automation-palette">
-                <div class="palette-header">
-                  <span class="palette-title">NODE PALETTE</span>
-                  <span class="palette-badge" id="palette-count-badge">25+ NODES</span>
-                </div>
-                <div class="palette-search">
-                  <input type="text" id="palette-search-input" placeholder="Search blocks..." oninput="filterPaletteNodes(this.value)" />
-                </div>
-                <div class="palette-body" id="palette-nodes-list">
-
-                  <!-- Group: Triggers -->
-                  <div class="palette-group">
-                    <div class="palette-group-label">TRIGGERS</div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'manual_trigger')" onclick="addNodeToCanvas('manual_trigger')">
-                      <div class="pnode-icon trigger-icon">⚡</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Manual Trigger</div>
-                        <div class="pnode-desc">Starts run on manual execution click</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'schedule_trigger')" onclick="addNodeToCanvas('schedule_trigger')">
-                      <div class="pnode-icon trigger-icon">⏱️</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Schedule Trigger</div>
-                        <div class="pnode-desc">Cron or interval timer (APScheduler)</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'webhook_trigger')" onclick="addNodeToCanvas('webhook_trigger')">
-                      <div class="pnode-icon trigger-icon">🌐</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Webhook Trigger</div>
-                        <div class="pnode-desc">Listen for incoming HTTP webhook requests</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'file_watch_trigger')" onclick="addNodeToCanvas('file_watch_trigger')">
-                      <div class="pnode-icon trigger-icon">📁</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">File Watch Trigger</div>
-                        <div class="pnode-desc">Monitors workspace file for changes</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Group: Flow Control -->
-                  <div class="palette-group">
-                    <div class="palette-group-label">FLOW CONTROL</div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'condition')" onclick="addNodeToCanvas('condition')">
-                      <div class="pnode-icon cond-icon">🔀</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Condition / If</div>
-                        <div class="pnode-desc">True / False branch decision router</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'switch')" onclick="addNodeToCanvas('switch')">
-                      <div class="pnode-icon cond-icon">🎛️</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Switch Router</div>
-                        <div class="pnode-desc">Multi-port rule based branch router</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'merge')" onclick="addNodeToCanvas('merge')">
-                      <div class="pnode-icon cond-icon">🔗</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Merge</div>
-                        <div class="pnode-desc">Combine data from multiple upstream paths</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'loop')" onclick="addNodeToCanvas('loop')">
-                      <div class="pnode-icon cond-icon">🔁</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Loop / Batch Items</div>
-                        <div class="pnode-desc">Iterates items array with bounded limit</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'delay')" onclick="addNodeToCanvas('delay')">
-                      <div class="pnode-icon delay-icon">⏳</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Wait / Delay</div>
-                        <div class="pnode-desc">Configurable execution pause (seconds)</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'human_approval')" onclick="addNodeToCanvas('human_approval')">
-                      <div class="pnode-icon trigger-icon" style="background:rgba(255,170,0,0.15);color:#ffaa00">🛡️</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Human Approval Gate</div>
-                        <div class="pnode-desc">Pauses execution for review before high-impact ops</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'stop_and_error')" onclick="addNodeToCanvas('stop_and_error')">
-                      <div class="pnode-icon" style="color:var(--red)">🛑</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Stop & Error</div>
-                        <div class="pnode-desc">Halt workflow with custom error message</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Group: Data & Transformations -->
-                  <div class="palette-group">
-                    <div class="palette-group-label">DATA & TRANSFORMS</div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'data_input')" onclick="addNodeToCanvas('data_input')">
-                      <div class="pnode-icon data-icon">📝</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Data Input</div>
-                        <div class="pnode-desc">Text or structured JSON payload</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'set_variables')" onclick="addNodeToCanvas('set_variables')">
-                      <div class="pnode-icon vars-icon">🔧</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Set Variables</div>
-                        <div class="pnode-desc">Map variables with {{$input}} templates</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'text_transform')" onclick="addNodeToCanvas('text_transform')">
-                      <div class="pnode-icon transform-icon">🔄</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Text Transform</div>
-                        <div class="pnode-desc">Regex, CSV parse, slice, uppercase, JSON</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'filter_items')" onclick="addNodeToCanvas('filter_items')">
-                      <div class="pnode-icon data-icon">🔍</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Filter Items</div>
-                        <div class="pnode-desc">Keep matching elements in an array</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'aggregate')" onclick="addNodeToCanvas('aggregate')">
-                      <div class="pnode-icon data-icon">📊</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Aggregate</div>
-                        <div class="pnode-desc">Count, sum, average, or join array items</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'crypto_hash')" onclick="addNodeToCanvas('crypto_hash')">
-                      <div class="pnode-icon vars-icon">🔒</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Crypto & UUID</div>
-                        <div class="pnode-desc">Generate SHA256, MD5, or UUID4</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Group: Network & Integrations -->
-                  <div class="palette-group">
-                    <div class="palette-group-label">NETWORK & CONNECTORS</div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'http_request')" onclick="addNodeToCanvas('http_request')">
-                      <div class="pnode-icon http-icon">🌐</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">HTTP Request</div>
-                        <div class="pnode-desc">GET, POST, headers, SSRF-guarded API call</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'webhook_response')" onclick="addNodeToCanvas('webhook_response')">
-                      <div class="pnode-icon http-icon">↩️</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Webhook Response</div>
-                        <div class="pnode-desc">Return custom HTTP status and response payload</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'rss_feed_read')" onclick="addNodeToCanvas('rss_feed_read')">
-                      <div class="pnode-icon http-icon">📰</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">RSS Feed Reader</div>
-                        <div class="pnode-desc">Fetch & parse RSS/Atom XML feeds</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'discord_webhook')" onclick="addNodeToCanvas('discord_webhook')">
-                      <div class="pnode-icon http-icon" style="background:rgba(88,101,242,0.15);color:#5865F2">💬</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Discord Webhook</div>
-                        <div class="pnode-desc">Post messages to Discord channels</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'slack_webhook')" onclick="addNodeToCanvas('slack_webhook')">
-                      <div class="pnode-icon http-icon" style="background:rgba(224,30,90,0.15);color:#e01e5a">📱</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Slack Webhook</div>
-                        <div class="pnode-desc">Send alert payloads to Slack incoming webhooks</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'github_action')" onclick="addNodeToCanvas('github_action')">
-                      <div class="pnode-icon http-icon">🐙</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">GitHub Connector</div>
-                        <div class="pnode-desc">Query repository info, commits, or issues</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'email_smtp')" onclick="addNodeToCanvas('email_smtp')">
-                      <div class="pnode-icon http-icon">✉️</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Email Outbox</div>
-                        <div class="pnode-desc">Format and queue emails to local outbox</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Group: Filesystem & System -->
-                  <div class="palette-group">
-                    <div class="palette-group-label">FILESYSTEM & SYSTEM</div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'file_op')" onclick="addNodeToCanvas('file_op')">
-                      <div class="pnode-icon file-icon">📁</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">File Read / Write</div>
-                        <div class="pnode-desc">Protected workspace file access</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'list_directory')" onclick="addNodeToCanvas('list_directory')">
-                      <div class="pnode-icon file-icon">📂</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">List Directory</div>
-                        <div class="pnode-desc">Scan files & subfolders with sizes and dates</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'run_command')" onclick="addNodeToCanvas('run_command')">
-                      <div class="pnode-icon file-icon">💻</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Run Command</div>
-                        <div class="pnode-desc">Executes workspace CLI command with exit code</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Group: Local AI -->
-                  <div class="palette-group">
-                    <div class="palette-group-label">LOCAL AI (OLLAMA)</div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'local_ai_prompt')" onclick="addNodeToCanvas('local_ai_prompt')">
-                      <div class="pnode-icon ai-icon">🧠</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Local AI Prompt</div>
-                        <div class="pnode-desc">Ollama inference with template variables</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'local_ai_summarize')" onclick="addNodeToCanvas('local_ai_summarize')">
-                      <div class="pnode-icon ai-icon">📑</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">AI Summarize</div>
-                        <div class="pnode-desc">Condense long text into concise bullets</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'local_ai_classify')" onclick="addNodeToCanvas('local_ai_classify')">
-                      <div class="pnode-icon ai-icon">🏷️</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">AI Classifier</div>
-                        <div class="pnode-desc">Intelligent categorical classification</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'local_ai_extract_json')" onclick="addNodeToCanvas('local_ai_extract_json')">
-                      <div class="pnode-icon ai-icon">📋</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">AI JSON Extractor</div>
-                        <div class="pnode-desc">Extracts structured entity schema from text</div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Group: Utilities -->
-                  <div class="palette-group">
-                    <div class="palette-group-label">UTILITIES</div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'date_time')" onclick="addNodeToCanvas('date_time')">
-                      <div class="pnode-icon delay-icon">📅</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Date & Time</div>
-                        <div class="pnode-desc">Current timestamp, formatting, and arithmetic</div>
-                      </div>
-                    </div>
-                    <div class="palette-node-item" draggable="true" ondragstart="onPaletteDragStart(event, 'output_preview')" onclick="addNodeToCanvas('output_preview')">
-                      <div class="pnode-icon preview-icon">👁️</div>
-                      <div class="pnode-info">
-                        <div class="pnode-name">Output / Preview</div>
-                        <div class="pnode-desc">Inspect formatted workflow result</div>
-                      </div>
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-
-              <!-- Center: Visual Canvas -->
-              <div class="automation-canvas-viewport" id="automation-canvas-viewport" ondragover="onCanvasDragOver(event)" ondrop="onCanvasDrop(event)">
-                <div class="automation-canvas-pan-wrap" id="automation-canvas-pan-wrap">
-                  <!-- SVG Connections Layer -->
-                  <svg class="automation-svg-layer" id="automation-svg-connections">
-                    <defs>
-                      <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--cyan)" />
-                      </marker>
-                      <marker id="arrowhead-true" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--green)" />
-                      </marker>
-                      <marker id="arrowhead-false" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--red)" />
-                      </marker>
-                    </defs>
-                  </svg>
-
-                  <!-- Nodes Container Layer -->
-                  <div class="automation-nodes-layer" id="automation-nodes-layer">
-                    <!-- Rendered dynamically -->
-                  </div>
-                </div>
-
-                <!-- Canvas Watermark / Hint -->
-                <div class="canvas-watermark" id="canvas-empty-hint" style="display:none">
-                  <div style="font-size:32px;margin-bottom:8px">⚡</div>
-                  <div style="font-size:15px;font-weight:700;color:var(--text-bright)">WORKFLOW CANVAS READY</div>
-                  <div style="font-size:12px;color:var(--text-muted);margin-top:4px;max-width:320px">
-                    Drag blocks from the palette or click below to build your first automation.
-                  </div>
-                  <button class="btn btn-secondary" onclick="loadStarterWorkflowTemplate()" style="margin-top:12px">
-                    + LOAD STARTER WORKFLOW
-                  </button>
-                </div>
-              </div>
-
-              <!-- Right: Inspector Panel -->
-              <div class="automation-inspector" id="automation-inspector">
-                <div class="inspector-tabs">
-                  <button class="inspector-tab active" id="tab-btn-config" onclick="switchInspectorTab('config')">CONFIG</button>
-                  <button class="inspector-tab" id="tab-btn-debug" onclick="switchInspectorTab('debug')">OUTPUT</button>
-                  <button class="inspector-tab" id="tab-btn-history" onclick="switchInspectorTab('history')">RUNS</button>
-                </div>
-
-                <div class="inspector-content">
-                  <!-- Panel 1: Node Config Form -->
-                  <div class="inspector-panel active" id="inspector-panel-config">
-                    <div id="inspector-no-selection" class="empty-state">
-                      SELECT A NODE ON THE CANVAS TO CONFIGURE
-                    </div>
-                    <div id="inspector-node-config-form" style="display:none">
-                      <!-- Dynamic Config Form -->
-                    </div>
-                  </div>
-
-                  <!-- Panel 2: Output / Debug Info -->
-                  <div class="inspector-panel" id="inspector-panel-debug">
-                    <div id="inspector-debug-empty" class="empty-state">
-                      NO EXECUTION DATA YET<br><small style="color:var(--text-muted)">Run workflow to inspect live payloads</small>
-                    </div>
-                    <div id="inspector-debug-content" style="display:none">
-                      <!-- Dynamic Debug Viewer -->
-                    </div>
-                  </div>
-
-                  <!-- Panel 3: Run History -->
-                  <div class="inspector-panel" id="inspector-panel-history">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-                      <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan)">EXECUTION LOGS</span>
-                      <button class="btn btn-ghost" onclick="loadWorkflowRunsHistory()" style="font-size:10px;padding:2px 6px">REFRESH</button>
-                    </div>
-                    <div id="inspector-runs-list">
-                      <!-- Past runs list -->
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-            </div><!-- /automation-studio -->
-
-          </div><!-- /automation-studio-view -->
-
-        </div>
-      </div><!-- /automation -->
-
+      </div>
     </main>
-  </div>
-</div>
 
-<!-- ═══════════════════════════════════════════════════════════
-     MODALS
-═══════════════════════════════════════════════════════════ -->
+    <!-- RESIZER: Editor <-> AI Assistant Panel -->
+    <div class="cursor-resizer cursor-resizer-x" id="resizer-assistant" title="Resize AI Assistant"></div>
 
-<!-- Add Task Modal -->
-<div class="modal-overlay" id="modal-add-task">
-  <div class="modal">
-    <div class="modal-header">
-      <div class="modal-title">◫ LOG NEW DIRECTIVE</div>
-      <button class="modal-close" onclick="closeModal('modal-add-task')">×</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-group">
-        <label class="form-label">DIRECTIVE TITLE *</label>
-        <input type="text" class="form-input" id="task-title-input" placeholder="Enter task title" />
-      </div>
-      <div class="form-group">
-        <label class="form-label">DESCRIPTION</label>
-        <textarea class="form-textarea" id="task-desc-input" placeholder="Optional operational details" rows="3"></textarea>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <div class="form-group">
-          <label class="form-label">PRIORITY LEVEL</label>
-          <select class="form-select" id="task-priority-input">
-            <option value="medium">MEDIUM</option>
-            <option value="high">HIGH — CRITICAL</option>
-            <option value="low">LOW</option>
+    <!-- E. RIGHT AI CHAT PANEL (CURSOR AI COMPOSER & ASSISTANT) -->
+    <aside class="cursor-ai-panel" id="ide-assistant-panel">
+      <!-- AI Header -->
+      <div class="ai-panel-header">
+        <div class="ai-panel-title-group">
+          <span class="ai-badge">CLANKER AI</span>
+          <select class="cursor-select" id="ide-assistant-model" onchange="selectIdeCodingModel(this.value)" style="height:22px;font-size:11px;width:140px" title="Select Coding Model">
+            <option value="">LOADING...</option>
           </select>
         </div>
-        <div class="form-group">
-          <label class="form-label">DEADLINE</label>
-          <input type="datetime-local" class="form-input" id="task-due-input" />
+        <div class="ai-panel-actions">
+          <button class="topbar-btn" id="ide-abort-btn" style="display:none;color:var(--red);border-color:var(--red)" onclick="abortIdeTask()" title="Abort AI Generation">■ Stop</button>
+          <button class="topbar-btn" onclick="startNewIdeProjectChat()" title="Start New Conversation">+ New</button>
+          <button class="topbar-icon-btn" onclick="toggleIdePanel('assistant')" title="Collapse AI Panel (Ctrl+L)">▶</button>
         </div>
       </div>
-      <div class="form-group">
-        <label class="form-label">ASSOCIATED PROJECT</label>
-        <select class="form-select" id="task-project-input">
-          <option value="">NONE</option>
-        </select>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modal-add-task')">ABORT</button>
-      <button class="btn btn-primary" onclick="createTask()">▶ CONFIRM & LOG</button>
-    </div>
-  </div>
-</div>
 
-<!-- Add Memory Modal -->
-<div class="modal-overlay" id="modal-add-memory">
-  <div class="modal">
-    <div class="modal-header">
-      <div class="modal-title">◬ ENCODE MEMORY</div>
-      <button class="modal-close" onclick="closeModal('modal-add-memory')">×</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-group">
-        <label class="form-label">DATA TO ENCODE *</label>
-        <textarea class="form-textarea" id="memory-content-input" placeholder="Information to store in long-term memory bank..." rows="4"></textarea>
+      <!-- Active File Context Pill -->
+      <div class="ai-context-banner">
+        <span style="color:var(--text-muted)">TARGET CONTEXT:</span>
+        <span class="context-chip" id="ide-active-file-pill" onclick="insertFileRefToPrompt()" title="Click to attach to prompt">NO ACTIVE FILE</span>
       </div>
-      <div class="form-group">
-        <label class="form-label">CLASSIFICATION TAGS (comma-separated)</label>
-        <input type="text" class="form-input" id="memory-tags-input" placeholder="preference, workflow, project" />
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modal-add-memory')">ABORT</button>
-      <button class="btn btn-primary" onclick="createMemory()">▶ ENCODE TO MEMORY</button>
-    </div>
-  </div>
-</div>
 
-<!-- Add Project Modal -->
-<div class="modal-overlay" id="modal-add-project">
-  <div class="modal">
-    <div class="modal-header">
-      <div class="modal-title">◈ REGISTER NEW PROJECT</div>
-      <button class="modal-close" onclick="closeModal('modal-add-project')">×</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-group">
-        <label class="form-label">PROJECT DESIGNATION *</label>
-        <input type="text" class="form-input" id="proj-name-input" placeholder="e.g. Lore of Ambition" />
-      </div>
-      <div class="form-group">
-        <label class="form-label">DESCRIPTION</label>
-        <textarea class="form-textarea" id="proj-desc-input" placeholder="Project briefing..." rows="2"></textarea>
-      </div>
-      <div class="form-group">
-        <label class="form-label">LOCAL DIRECTORY PATH (OPTIONAL)</label>
-        <input type="text" class="form-input" id="proj-folder-input" placeholder="C:\Projects\MyProject" />
-      </div>
-      <div class="form-group">
-        <label class="form-label">OPERATIONAL NOTES</label>
-        <textarea class="form-textarea" id="proj-notes-input" placeholder="Additional notes..." rows="2"></textarea>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modal-add-project')">ABORT</button>
-      <button class="btn btn-primary" onclick="createProject()">▶ REGISTER PROJECT</button>
-    </div>
-  </div>
-</div>
-
-<!-- Rename Session Modal -->
-<div class="modal-overlay" id="modal-rename-conv">
-  <div class="modal" style="width:380px">
-    <div class="modal-header">
-      <div class="modal-title">◉ RELABEL SESSION</div>
-      <button class="modal-close" onclick="closeModal('modal-rename-conv')">×</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-group">
-        <label class="form-label">SESSION DESIGNATION</label>
-        <input type="text" class="form-input" id="rename-conv-input" />
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modal-rename-conv')">ABORT</button>
-      <button class="btn btn-primary" onclick="confirmRenameConversation()">▶ CONFIRM</button>
-    </div>
-  </div>
-</div>
-
-<!-- Quick File Open Modal (Ctrl+P) -->
-<div class="modal-overlay" id="modal-quick-open">
-  <div class="modal" style="width:550px;max-height:80vh">
-    <div class="modal-header">
-      <div class="modal-title">⚡ QUICK OPEN FILE</div>
-      <button class="modal-close" onclick="closeModal('modal-quick-open')">×</button>
-    </div>
-    <div class="modal-body" style="padding-bottom:8px">
-      <div class="form-group" style="margin-bottom:8px">
-        <input type="text" class="form-input" id="quick-open-input" placeholder="Type filename to open (e.g. app.py, config.py)..." oninput="filterQuickOpenFiles(this.value)" onkeydown="handleQuickOpenKey(event)" autofocus />
-      </div>
-      <div class="quick-open-results" id="quick-open-results" style="max-height:350px;overflow-y:auto;font-family:var(--font-mono);font-size:12px"></div>
-    </div>
-    <div class="modal-footer" style="justify-content:space-between">
-      <span style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono)">[↑/↓] NAVIGATE &nbsp;·&nbsp; [ENTER] OPEN &nbsp;·&nbsp; [ESC] DISMISS</span>
-      <button class="btn btn-ghost" onclick="closeModal('modal-quick-open')">CLOSE</button>
-    </div>
-  </div>
-</div>
-
-<!-- Command Palette Modal (Ctrl+Shift+P / F1) -->
-<div class="modal-overlay" id="modal-command-palette">
-  <div class="modal" style="width:580px;max-height:80vh">
-    <div class="modal-header">
-      <div class="modal-title">⚡ COMMAND PALETTE</div>
-      <button class="modal-close" onclick="closeModal('modal-command-palette')">×</button>
-    </div>
-    <div class="modal-body" style="padding-bottom:8px">
-      <div class="form-group" style="margin-bottom:8px">
-        <input type="text" class="form-input" id="command-palette-input" placeholder="Type a command (e.g. Save, Git, Terminal, Tests, Wrap)..." oninput="filterCommandPalette(this.value)" onkeydown="handleCommandPaletteKey(event)" autofocus />
-      </div>
-      <div class="quick-open-results" id="command-palette-results" style="max-height:380px;overflow-y:auto;font-family:var(--font-mono);font-size:12px"></div>
-    </div>
-    <div class="modal-footer" style="justify-content:space-between">
-      <span style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono)">[↑/↓] NAVIGATE &nbsp;·&nbsp; [ENTER] EXECUTE &nbsp;·&nbsp; [ESC] DISMISS</span>
-      <button class="btn btn-ghost" onclick="closeModal('modal-command-palette')">CLOSE</button>
-    </div>
-  </div>
-</div>
-
-<!-- Project Info & Instructions Modal -->
-<div class="modal-overlay" id="modal-project-info">
-  <div class="modal" style="width:650px;max-height:85vh">
-    <div class="modal-header">
-      <div class="modal-title">◈ PROJECT ARCHITECTURE & INSTRUCTIONS</div>
-      <button class="modal-close" onclick="closeModal('modal-project-info')">×</button>
-    </div>
-    <div class="modal-body" id="project-info-body" style="max-height:480px;overflow-y:auto">
-      <div class="empty-state">SCANNING WORKSPACE ARCHITECTURE...</div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modal-project-info')">CLOSE</button>
-    </div>
-  </div>
-<!-- Project Trust & Security Policy Modal -->
-<div class="modal-overlay" id="modal-project-trust" style="display:none">
-  <div class="modal" style="width:540px;max-width:92vw">
-    <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
-        <span>🛡️</span> PROJECT TRUST & SECURITY POLICY
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-project-trust')">×</button>
-    </div>
-    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
-      <div style="background:var(--deep);border:1px solid var(--border);padding:10px;border-radius:2px">
-        <div style="color:var(--text-bright);font-weight:700;margin-bottom:4px" id="trust-modal-workspace-name">WORKSPACE: ...</div>
-        <div style="color:var(--text-muted);font-size:11px;word-break:break-all" id="trust-modal-workspace-path">...</div>
-      </div>
-      <div style="line-height:1.4;color:var(--text-primary)">
-        Configure the agent permission mode for this project. Autonomous development allows Clanker to execute routine build, test, and package manager commands directly in the integrated terminal without repeated approval prompts.
-      </div>
-      <div style="display:flex;flex-direction:column;gap:8px">
-        <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
-          <input type="radio" name="trust-perm-mode" value="TRUSTED" checked style="margin-top:2px" />
-          <div>
-            <div style="color:var(--green);font-weight:700">TRUSTED WORKSPACE (Recommended)</div>
-            <div style="color:var(--text-muted);font-size:11px;line-height:1.3;margin-top:2px">Autonomous routine commands (npm, pip, git, build, test, dev servers). System-destructive operations remain strictly blocked by centralized policy.</div>
+      <!-- Message History Stream -->
+      <div class="ai-chat-stream" id="ide-chat-stream">
+        <div class="editor-empty-state" style="position:static;padding:32px 16px;text-align:center">
+          <div style="font-size:24px">⚡</div>
+          <div style="font-weight:600;color:var(--text-primary)">Clanker Code Partner</div>
+          <div style="font-size:12px;color:var(--text-muted);max-width:280px">
+            Ask questions about this codebase, propose refactors, edit files, or execute autonomous terminal workflows using local Ollama models.
           </div>
-        </label>
-        <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
-          <input type="radio" name="trust-perm-mode" value="ASK_FIRST" style="margin-top:2px" />
-          <div>
-            <div style="color:var(--cyan);font-weight:700">ASK FIRST</div>
-            <div style="color:var(--text-muted);font-size:11px;line-height:1.3;margin-top:2px">Requires user confirmation before running any modifying or server command.</div>
+        </div>
+      </div>
+
+      <!-- Bottom AI Composer (Cursor Style) -->
+      <div class="ai-composer-container">
+        <!-- Mode Switcher Chips (Ask / Edit / Agent) -->
+        <div class="composer-modes-row">
+          <div class="composer-modes-left">
+            <button class="composer-mode-chip active" id="chip-mode-agent" onclick="setComposerMode('agent')" title="Autonomous coding with tools, terminal, and file edits">Agent</button>
+            <button class="composer-mode-chip" id="chip-mode-edit" onclick="setComposerMode('edit')" title="Surgical file editing with diff review">Edit</button>
+            <button class="composer-mode-chip" id="chip-mode-ask" onclick="setComposerMode('ask')" title="General question answering and code explanation">Ask</button>
           </div>
-        </label>
-        <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
-          <input type="radio" name="trust-perm-mode" value="RESTRICTED" style="margin-top:2px" />
-          <div>
-            <div style="color:var(--red);font-weight:700">RESTRICTED MODE</div>
-            <div style="color:var(--text-muted);font-size:11px;line-height:1.3;margin-top:2px">Read-only project access. Terminal execution of commands that modify files, run servers, or install packages is blocked.</div>
-          </div>
-        </label>
-      </div>
-    </div>
-    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
-      <button class="btn btn-ghost" onclick="closeModal('modal-project-trust')">CANCEL</button>
-      <button class="btn btn-primary" onclick="applyProjectTrustSelection()">APPLY PERMISSIONS</button>
-    </div>
-  </div>
-</div>
-
-<!-- GitHub Create Repository Modal -->
-<div class="modal-overlay" id="modal-create-repo">
-  <div class="modal" style="width:540px;max-width:92vw">
-    <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
-        <span>🐙</span> CREATE REPOSITORY ON GITHUB
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-create-repo')">×</button>
-    </div>
-    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
-      <div style="background:var(--deep);border:1px solid var(--border);padding:10px;border-radius:2px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <span style="color:var(--text-bright);font-weight:700">GITHUB ACCOUNT:</span>
-          <span style="color:var(--green);font-weight:700" id="create-repo-github-user">ashmit751 (Authenticated)</span>
-        </div>
-        <div style="color:var(--text-muted);font-size:11px">Local Git workspace root: C:\Users\win10\Documents\GitHub\</div>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <label for="create-repo-name-input" style="color:var(--text-bright);font-weight:700">REPOSITORY NAME <span style="color:var(--cyan)">*</span></label>
-        <input type="text" id="create-repo-name-input" class="ide-input" placeholder="e.g. clanker-test-repo" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateRepoPreviewPath()" onkeydown="if(event.key==='Enter') submitCreateGitHubRepo()" />
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <label for="create-repo-desc-input" style="color:var(--text-muted);font-weight:700">DESCRIPTION (Optional)</label>
-        <input type="text" id="create-repo-desc-input" class="ide-input" placeholder="Repository created by Clanker AI Assistant" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:12px;border-radius:2px" />
-      </div>
-
-      <div style="display:flex;gap:16px;align-items:center;padding:8px 10px;background:var(--card);border:1px solid var(--border);border-radius:2px">
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text-primary)">
-          <input type="radio" name="create-repo-visibility" value="public" checked />
-          <span>🌐 Public Repository</span>
-        </label>
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--text-primary)">
-          <input type="radio" name="create-repo-visibility" value="private" />
-          <span>🔒 Private Repository</span>
-        </label>
-      </div>
-
-      <div style="background:var(--deep);border:1px dashed var(--border);padding:10px;border-radius:2px">
-        <div style="color:var(--text-muted);font-size:11px;margin-bottom:2px">LOCAL WORKSPACE DIRECTORY:</div>
-        <div style="color:var(--cyan);font-weight:700;word-break:break-all" id="create-repo-path-preview">C:\Users\win10\Documents\GitHub\&lt;repo-name&gt;</div>
-      </div>
-
-      <div id="create-repo-status" style="display:none;padding:8px;border-radius:2px;font-size:11px"></div>
-    </div>
-    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
-      <button class="btn btn-ghost" onclick="closeModal('modal-create-repo')">CANCEL</button>
-      <button class="btn btn-primary" id="btn-submit-create-repo" onclick="submitCreateGitHubRepo()">⚡ CREATE ON GITHUB</button>
-    </div>
-  </div>
-</div>
-
-<!-- Modal: Edit Message & Undo Workspace Changes Confirmation -->
-<div class="modal-overlay" id="modal-edit-confirm" style="display:none">
-  <div class="modal" style="max-width:560px;width:92vw;border:1px solid rgba(0,240,255,0.3)">
-    <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px;font-size:13.5px">
-        <span>✏️</span> EDIT PROMPT & RESEND
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-edit-confirm')">×</button>
-    </div>
-    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:12px">
-      <div style="color:var(--text-secondary);line-height:1.4">
-        Edit your prompt below. You can choose whether to undo code changes made by the previous run before resending:
-      </div>
-      <textarea id="edit-confirm-textarea" style="width:100%;box-sizing:border-box;min-height:90px;max-height:220px;resize:vertical;font-family:var(--font-mono);font-size:12px;background:var(--surface);border:1px solid var(--border);color:var(--text-primary);padding:8px;border-radius:3px;outline:none" placeholder="Edit prompt..."></textarea>
-      <div style="background:rgba(255,170,0,0.06);border:1px solid rgba(255,170,0,0.25);border-radius:3px;padding:10px;font-size:11px;color:var(--orange);line-height:1.4" id="edit-confirm-checkpoint-hint">
-        💡 <strong>Revert Files & Resend:</strong> Restores workspace files on disk to the exact checkpoint captured before this prompt, undoing code modifications made afterwards.
-      </div>
-    </div>
-    <div class="modal-footer" style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;flex-wrap:wrap;gap:8px">
-      <button class="btn btn-ghost" onclick="confirmEditInInput()" title="Close dialog and edit directly in the main chat input">📥 EDIT IN INPUT</button>
-      <div style="display:flex;gap:8px">
-        <button class="btn btn-ghost" onclick="closeModal('modal-edit-confirm')">CANCEL</button>
-        <button class="btn btn-secondary" onclick="confirmExecuteEditAndSend(false)" title="Keep current project files, re-send edited prompt">✏️ RESEND (KEEP FILES)</button>
-        <button class="btn btn-primary" id="edit-confirm-revert-btn" onclick="confirmExecuteEditAndSend(true)" style="background:var(--cyan);color:#000;font-weight:700" title="Revert files on disk to checkpoint and re-send edited prompt">↩️ REVERT FILES & RESEND</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- Universal New Project Scaffolding Modal -->
-<div class="modal-overlay" id="modal-new-project" style="display:none">
-  <div class="modal" style="width:680px;max-width:94vw">
-    <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px;font-size:14px">
-        <span>🚀</span> CREATE NEW PROJECT // UNIVERSAL WORKSPACE
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-new-project')">×</button>
-    </div>
-    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-        <div style="display:flex;flex-direction:column;gap:6px">
-          <label style="color:var(--text-bright);font-weight:700">PROJECT NAME <span style="color:var(--cyan)">*</span></label>
-          <input type="text" id="new-proj-name-input" class="ide-input" placeholder="e.g. my-awesome-app" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateNewProjectPathPreview()" />
-        </div>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          <label style="color:var(--text-bright);font-weight:700">DESTINATION DIRECTORY</label>
-          <input type="text" id="new-proj-location-input" class="ide-input" value="C:\Users\win10\Documents\GitHub\" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateNewProjectPathPreview()" />
-        </div>
-      </div>
-
-      <div style="color:var(--text-bright);font-weight:700;display:flex;align-items:center;justify-content:space-between">
-        <span>SELECT PROJECT TEMPLATE:</span>
-        <span style="color:var(--text-muted);font-size:11px" id="template-prereq-summary">Checking prerequisites...</span>
-      </div>
-
-      <!-- Template Cards Grid -->
-      <div id="new-proj-templates-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:10px;max-height:300px;overflow-y:auto;padding-right:4px">
-        <div class="empty-state">LOADING PROJECT TEMPLATES...</div>
-      </div>
-
-      <div style="background:var(--deep);border:1px dashed var(--border);padding:10px;border-radius:2px">
-        <div style="color:var(--text-muted);font-size:11px;margin-bottom:2px">PROJECT TARGET DIRECTORY:</div>
-        <div style="color:var(--cyan);font-weight:700;word-break:break-all" id="new-proj-target-preview">C:\Users\win10\Documents\GitHub\&lt;name&gt;</div>
-      </div>
-
-      <div id="new-proj-status" style="display:none;padding:8px;border-radius:2px;font-size:11px"></div>
-    </div>
-    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
-      <button class="btn btn-ghost" onclick="closeModal('modal-new-project')">CANCEL</button>
-      <button class="btn btn-primary" id="btn-submit-create-project" onclick="submitCreateUniversalProject()">🚀 CREATE & OPEN PROJECT</button>
-    </div>
-  </div>
-</div>
-
-<!-- Git Clone Repository Modal -->
-<div class="modal-overlay" id="modal-clone-repo" style="display:none">
-  <div class="modal" style="width:540px;max-width:92vw">
-    <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px;font-size:14px">
-        <span>📥</span> CLONE GIT REPOSITORY
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-clone-repo')">×</button>
-    </div>
-    <div class="modal-body" style="font-family:var(--font-mono);font-size:12px;display:flex;flex-direction:column;gap:14px">
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <label style="color:var(--text-bright);font-weight:700">GIT REPOSITORY URL <span style="color:var(--cyan)">*</span></label>
-        <input type="text" id="clone-repo-url-input" class="ide-input" placeholder="https://github.com/owner/repository.git" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateCloneRepoPathPreview()" onkeydown="if(event.key==='Enter') submitCloneGitRepository()" />
-      </div>
-      <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px">
-        <div style="display:flex;flex-direction:column;gap:6px">
-          <label style="color:var(--text-bright);font-weight:700">DESTINATION DIRECTORY</label>
-          <input type="text" id="clone-repo-dest-input" class="ide-input" value="C:\Users\win10\Documents\GitHub\" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateCloneRepoPathPreview()" />
-        </div>
-        <div style="display:flex;flex-direction:column;gap:6px">
-          <label style="color:var(--text-bright);font-weight:700">NAME (OPTIONAL)</label>
-          <input type="text" id="clone-repo-name-input" class="ide-input" placeholder="auto" style="width:100%;padding:8px 10px;background:var(--card);border:1px solid var(--border);color:var(--text-primary);font-family:var(--font-mono);font-size:13px;border-radius:2px" oninput="updateCloneRepoPathPreview()" />
-        </div>
-      </div>
-
-      <div style="background:var(--deep);border:1px dashed var(--border);padding:10px;border-radius:2px">
-        <div style="color:var(--text-muted);font-size:11px;margin-bottom:2px">CLONE TARGET DESTINATION:</div>
-        <div style="color:var(--cyan);font-weight:700;word-break:break-all" id="clone-repo-preview-path">C:\Users\win10\Documents\GitHub\&lt;repo&gt;</div>
-      </div>
-
-      <div id="clone-repo-status" style="display:none;padding:8px;border-radius:2px;font-size:11px"></div>
-    </div>
-    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
-      <button class="btn btn-ghost" onclick="closeModal('modal-clone-repo')">CANCEL</button>
-      <button class="btn btn-primary" id="btn-submit-clone-repo" onclick="submitCloneGitRepository()">📥 CLONE REPOSITORY</button>
-    </div>
-  </div>
-</div>
-
-<!-- Create New Workflow Modal -->
-<div class="modal-overlay" id="modal-new-workflow">
-  <div class="modal" style="width:440px">
-    <div class="modal-header">
-      <div class="modal-title">⚡ INITIATE AUTOCLANK WORKFLOW</div>
-      <button class="modal-close" onclick="closeModal('modal-new-workflow')">×</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-group">
-        <label class="form-label">AUTOCLANK WORKFLOW NAME *</label>
-        <input type="text" class="form-input" id="new-wf-name-input" placeholder="e.g. AI News Aggregator & Classifier" onkeydown="if(event.key==='Enter') confirmCreateNewWorkflow()" />
-      </div>
-      <div class="form-group">
-        <label class="form-label">DIRECTIVE DESCRIPTION (OPTIONAL)</label>
-        <textarea class="form-textarea" id="new-wf-desc-input" placeholder="Describe the workflow purpose..." rows="2"></textarea>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-secondary" onclick="closeModal('modal-new-workflow')">CANCEL</button>
-      <button class="btn btn-primary" onclick="confirmCreateNewWorkflow()">⚡ INITIALIZE DIRECTIVE</button>
-    </div>
-  </div>
-</div>
-
-<!-- Describe Workflow with AI Modal -->
-<div class="modal-overlay" id="modal-ai-workflow-generate">
-  <div class="modal" style="width:580px;max-width:92vw">
-    <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
-        <span>✨</span> GENERATE AUTOCLANK WORKFLOW WITH AI
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-ai-workflow-generate')">×</button>
-    </div>
-    <div class="modal-body" style="display:flex;flex-direction:column;gap:12px">
-      <div style="font-size:12px;color:var(--text-muted);line-height:1.4">
-        Describe the automation directive in natural language. Clanker's local Ollama AI model will construct the DAG topology, configure node parameters, and generate an executable AutoClank workflow.
-      </div>
-      <div class="form-group">
-        <label class="form-label">AUTOCLANK DIRECTIVE GOAL *</label>
-        <textarea class="form-textarea" id="ai-wf-prompt-input" rows="4" placeholder="e.g. Every morning at 9 AM, fetch the latest tech news RSS feed, summarize the top articles using Ollama, and write the summary to daily_briefing.md" style="font-family:var(--font-mono);font-size:12px"></textarea>
-      </div>
-      <div class="form-group">
-        <label class="form-label">OLLAMA MODEL</label>
-        <select class="form-select" id="ai-wf-model-select">
-          <option value="">Default System Model (Ollama)</option>
-        </select>
-      </div>
-      <div id="ai-wf-gen-status" style="display:none;padding:10px;border-radius:4px;font-family:var(--font-mono);font-size:11.5px"></div>
-    </div>
-    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px">
-      <button class="btn btn-secondary" onclick="closeModal('modal-ai-workflow-generate')">CANCEL</button>
-      <button class="btn btn-primary" id="btn-submit-ai-workflow" onclick="submitAIWorkflowGeneration()">
-        ⚡ COMPILE WORKFLOW
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Templates Gallery Modal -->
-<div class="modal-overlay" id="modal-workflow-templates">
-  <div class="modal" style="width:780px;max-width:95vw;max-height:85vh">
-    <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
-        <span>📦</span> AUTOCLANK TEMPLATES GALLERY
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-workflow-templates')">×</button>
-    </div>
-    <div class="modal-body" style="padding-bottom:12px">
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px">
-        Pre-validated AutoClank DAG templates ready for immediate local deployment. Click any card to install directly into your workspace.
-      </div>
-      <div class="templates-gallery-grid" id="templates-gallery-grid">
-        <div class="empty-state">LOADING TEMPLATES...</div>
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-ghost" onclick="closeModal('modal-workflow-templates')">CLOSE</button>
-    </div>
-  </div>
-</div>
-
-<!-- Local AI Model Setup Wizard Modal -->
-<div class="modal-overlay" id="modal-local-ai-setup">
-  <div class="modal setup-wizard-modal">
-    <div class="modal-header" style="padding:14px 18px;border-bottom:1px solid var(--border)">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:10px;font-size:14px;letter-spacing:1px">
-        <span>⚡</span> CLANKER // LOCAL AI HARDWARE SCAN & MODEL SETUP
-      </div>
-      <button class="modal-close" onclick="closeModal('modal-local-ai-setup')">×</button>
-    </div>
-
-    <!-- Wizard Stepper Indicator -->
-    <div class="wizard-stepper">
-      <div class="wizard-step-item active" id="wizard-step-tab-1" onclick="switchWizardStep(1)">
-        <div class="wizard-step-num">1</div>
-        <span>SCAN & CHOOSE MODEL</span>
-      </div>
-      <div class="wizard-step-connector" id="wizard-conn-1"></div>
-      <div class="wizard-step-item" id="wizard-step-tab-2" onclick="switchWizardStep(2)">
-        <div class="wizard-step-num">2</div>
-        <span>STORAGE & INSTALL</span>
-      </div>
-      <div class="wizard-step-connector" id="wizard-conn-2"></div>
-      <div class="wizard-step-item" id="wizard-step-tab-3" onclick="switchWizardStep(3)">
-        <div class="wizard-step-num">3</div>
-        <span>CONNECT & TEST</span>
-      </div>
-    </div>
-
-    <!-- Wizard Body Content -->
-    <div class="wizard-body-content">
-      
-      <!-- STEP 1: SCAN HARDWARE & CHOOSE MODEL -->
-      <div id="setup-step-view-1">
-        <!-- Hardware Telemetry Header -->
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);letter-spacing:1px">
-            DETECTED HARDWARE PROFILE //
-          </div>
-          <button class="btn btn-secondary" onclick="scanHardwareAndLoadRecommendations(true)" style="font-size:10.5px;padding:3px 8px;display:flex;align-items:center;gap:5px">
-            <span>🔄</span> RESCAN HARDWARE
+          <button class="topbar-btn" id="ide-deliberation-btn" onclick="toggleIdeDeliberation()" title="Dual-Mind deliberation between two local instances" style="height:22px;font-size:10px">
+            DUAL-MIND: OFF
           </button>
         </div>
 
-        <div class="hw-telemetry-grid" id="setup-hw-grid">
-          <div class="hw-card">
-            <div class="hw-card-label"><span>GPU & VRAM</span><span>🎮</span></div>
-            <div class="hw-card-value" id="setup-hw-gpu">DETECTING...</div>
-            <div class="hw-card-sub" id="setup-hw-vram">Scanning VRAM...</div>
+        <!-- Active Edit Mode Revert Banner -->
+        <div class="ide-active-edit-banner" id="ide-active-edit-banner" style="display:none;background:var(--bg-elevated);padding:6px 10px;border-radius:var(--radius-xs);border:1px solid var(--border)">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <span style="font-size:11px;color:var(--yellow);font-weight:600">✏️ EDITING LAST PROMPT</span>
+            <button class="topbar-icon-btn" onclick="cancelIdeEditMode()" style="font-size:11px">✕</button>
           </div>
-          <div class="hw-card">
-            <div class="hw-card-label"><span>SYSTEM RAM</span><span>🧠</span></div>
-            <div class="hw-card-value" id="setup-hw-ram">DETECTING...</div>
-            <div class="hw-card-sub" id="setup-hw-ram-avail">Scanning RAM...</div>
-          </div>
-          <div class="hw-card">
-            <div class="hw-card-label"><span>PROCESSOR</span><span>⚡</span></div>
-            <div class="hw-card-value" id="setup-hw-cpu">DETECTING...</div>
-            <div class="hw-card-sub" id="setup-hw-cpu-cores">Scanning cores...</div>
-          </div>
-          <div class="hw-card">
-            <div class="hw-card-label"><span>OLLAMA ENGINE</span><span>🦙</span></div>
-            <div class="hw-card-value" id="setup-hw-ollama">DETECTING...</div>
-            <div class="hw-card-sub" id="setup-hw-models-count">Checking models...</div>
-          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);margin-top:4px">
+            <input type="checkbox" id="ide-edit-revert-checkbox" checked />
+            <span>Undo code changes made by previous run</span>
+          </label>
         </div>
 
-        <!-- Recommendation Banner -->
-        <div style="margin-top:16px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center">
-          <div>
-            <div style="font-size:13px;font-weight:700;color:var(--text-bright)">RECOMMENDED OLLAMA MODELS</div>
-            <div style="font-size:11px;color:var(--text-muted)">Resource-aware recommendations tailored to your detected GPU VRAM and System RAM.</div>
-          </div>
-          <div style="font-family:var(--font-mono);font-size:10px;color:var(--cyan)" id="setup-rec-status">
-            EVALUATING...
-          </div>
-        </div>
-
-        <!-- Model Cards Grid -->
-        <div class="model-cards-grid" id="setup-model-cards-grid">
-          <div style="grid-column:1/-1;text-align:center;padding:30px;color:var(--text-muted);font-family:var(--font-mono)">
-            SCANNING SYSTEM & GENERATING RECOMMENDATIONS...
-          </div>
-        </div>
-
-        <!-- Custom / Other Model Input Bar -->
-        <div style="margin-top:14px;background:rgba(255,255,255,0.02);border:1px dashed rgba(0,240,255,0.25);padding:10px 14px;border-radius:3px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
-          <div>
-            <div style="font-size:12px;font-weight:700;color:var(--text-bright)">DOWNLOAD ANOTHER MODEL FROM OLLAMA REGISTRY</div>
-            <div style="font-size:10.5px;color:var(--text-muted)">Need a specific model? Enter any Ollama model name and tag:</div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex:1;max-width:380px">
-            <input type="text" id="setup-custom-model-input" class="input" placeholder="e.g. llama3.2:1b or mistral:7b" style="flex:1;font-family:var(--font-mono);font-size:11.5px;padding:6px 10px;background:rgba(0,0,0,0.5);border:1px solid var(--border);border-radius:2px;color:var(--text-bright)" onkeydown="if(event.key==='Enter') selectCustomWizardModel()" />
-            <button class="btn btn-secondary" onclick="selectCustomWizardModel()" style="font-size:11px;padding:6px 12px;white-space:nowrap">
-              SELECT MODEL ▶
+        <!-- Composer Input Box -->
+        <div class="composer-input-box">
+          <textarea
+            class="composer-textarea"
+            id="ide-chat-input"
+            placeholder="Ask Clanker to build, refactor, or test code..."
+            rows="2"
+            onkeydown="handleIdeInputKey(event)"
+          ></textarea>
+          <div class="composer-footer">
+            <span class="composer-hint">Enter ↵ to send • Shift+Enter for newline</span>
+            <button class="composer-submit-btn" id="ide-send-btn" onclick="sendIdeMessage()" title="Send Prompt (Enter)">
+              ↑
             </button>
           </div>
         </div>
       </div>
+    </aside>
 
-      <!-- STEP 2: CHOOSE LOCATION & DOWNLOAD -->
-      <div id="setup-step-view-2" style="display:none">
-        <div style="background:var(--deep);border:1px solid var(--border);padding:12px;border-radius:3px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-          <div>
-            <div style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);letter-spacing:1px">SELECTED MODEL:</div>
-            <div style="font-size:16px;font-weight:700;color:var(--text-bright)" id="step2-model-title">No Model Selected</div>
-            <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted)" id="step2-model-tag">tag: none</div>
-          </div>
-          <div style="display:flex;gap:12px;font-family:var(--font-mono);font-size:11px">
-            <div><span style="color:var(--text-muted)">DOWNLOAD:</span> <strong id="step2-model-size" style="color:var(--text-bright)">-</strong></div>
-            <div><span style="color:var(--text-muted)">EST. VRAM:</span> <strong id="step2-model-vram" style="color:var(--cyan)">-</strong></div>
-          </div>
-        </div>
+  </div><!-- /cursor-workspace-shell -->
 
-        <div style="margin-top:14px">
-          <div style="font-size:13.5px;font-weight:700;color:var(--text-bright);margin-bottom:4px">CHOOSE MODEL STORAGE LOCATION</div>
-          <div style="font-size:11px;color:var(--text-muted);margin-bottom:12px">
-            Select the drive and folder where Ollama will store model weights (<code style="color:var(--cyan)">OLLAMA_MODELS</code>).
-          </div>
-          <div class="drive-picker-grid" id="setup-drives-grid">
-            <!-- Drive Cards -->
-          </div>
-
-          <!-- Configured Storage Path Box -->
-          <div class="storage-location-box" style="margin-top:14px;background:rgba(13,18,29,0.85);border:1px solid rgba(0,240,255,0.25);padding:14px;border-radius:4px;display:flex;flex-direction:column;gap:10px">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:1px">
-                MODEL STORAGE LOCATION
-              </span>
-              <span id="storage-dir-verified-badge" style="font-family:var(--font-mono);font-size:10px;color:var(--green)">
-                ✓ Active Location
-              </span>
-            </div>
-
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-              <input type="text" id="setup-storage-dir-input" class="input" style="flex:1;min-width:240px;font-family:var(--font-mono);font-size:12px;background:rgba(0,0,0,0.5);border:1px solid var(--border);color:var(--text-bright);padding:8px 12px;border-radius:3px" placeholder="e.g. E:\OllamaModels" oninput="debounceValidateStoragePath()" />
-              <button class="btn btn-secondary" id="btn-browse-storage-dir" onclick="browseStorageFolder()" style="font-size:11px;padding:8px 14px;white-space:nowrap;display:flex;align-items:center;gap:6px">
-                <span>📁</span> Browse...
-              </button>
-              <button class="btn btn-ghost" id="btn-recommend-storage-dir" onclick="useRecommendedStorageLocation()" style="font-size:11px;padding:8px 12px;white-space:nowrap;display:flex;align-items:center;gap:6px" title="Restore recommended location with most free space">
-                <span>↺</span> Use Recommended Location
-              </button>
-            </div>
-
-            <!-- Storage Telemetry Line -->
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-family:var(--font-mono);font-size:11px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.06)">
-              <div>
-                <span style="color:var(--text-muted)">AVAILABLE DISK SPACE: </span>
-                <strong id="storage-available-space-text" style="color:var(--text-bright)">-</strong>
-              </div>
-              <div>
-                <span style="color:var(--text-muted)">ESTIMATED DOWNLOAD: </span>
-                <strong id="storage-required-space-text" style="color:var(--cyan)">-</strong>
-              </div>
-              <div id="storage-validation-status-badge" style="color:var(--green);font-weight:700">
-                ✓ Sufficient space available
-              </div>
-            </div>
-
-            <!-- Warning box if insufficient space or error -->
-            <div id="storage-path-warning-box" style="display:none;padding:8px 10px;background:rgba(255,170,0,0.1);border:1px solid #ffaa00;border-radius:2px;font-family:var(--font-mono);font-size:10.5px;color:#ffaa00">
-              ⚠ Warning: Space or path issue detected.
-            </div>
-
-            <div style="font-size:10.5px;color:var(--text-muted);line-height:1.4">
-              <strong>Configuration:</strong> Setting a new location persists <code style="color:var(--cyan)">OLLAMA_MODELS</code> in Windows and restarts Ollama to apply it. Existing models in previous folders are preserved and safe.
-            </div>
-          </div>
-        </div>
-
-        <!-- Download Action & Live Monitor Area -->
-        <div style="margin-top:14px" id="setup-download-area">
-          <div class="download-monitor-box" id="setup-download-monitor" style="display:none">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span style="font-family:var(--font-mono);font-size:12px;color:var(--cyan);font-weight:700" id="dl-status-text">
-                PREPARING DOWNLOAD...
-              </span>
-              <span style="font-family:var(--font-mono);font-size:12px;color:var(--text-bright);font-weight:700" id="dl-percent-text">
-                0.0%
-              </span>
-            </div>
-
-            <div class="download-progress-bar-wrap">
-              <div class="download-progress-bar-fill" id="dl-progress-bar" style="width:0%"></div>
-            </div>
-
-            <div style="display:flex;justify-content:space-between;align-items:center;font-family:var(--font-mono);font-size:11px;color:var(--text-muted)">
-              <div>
-                <span>TRANSFERRED: </span>
-                <strong style="color:var(--text-bright)" id="dl-bytes-text">0.00 GB / 0.00 GB</strong>
-              </div>
-              <div>
-                <span>SPEED: </span>
-                <strong style="color:var(--green)" id="dl-speed-text">0.0 MB/s</strong>
-              </div>
-            </div>
-
-            <div style="display:flex;justify-content:flex-end;margin-top:6px">
-              <button class="btn btn-ghost" onclick="cancelModelDownload()" style="font-size:11px;color:var(--red);border-color:var(--red)">
-                ABORT DOWNLOAD
-              </button>
-            </div>
-          </div>
-
-          <div id="setup-install-ready-box" style="display:flex;flex-direction:column;gap:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.08);padding:14px;border-radius:3px">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-              <div>
-                <div style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);font-weight:700;letter-spacing:1px">INSTALLATION DESTINATION CONFIRMATION:</div>
-                <div id="setup-install-notice" style="font-size:12px;color:var(--text-bright);margin-top:2px">
-                  Click Install Model to begin download and verification.
-                </div>
-              </div>
-              <button class="btn btn-primary" id="btn-start-model-download" onclick="startModelDownload()" style="font-size:12px;padding:8px 18px;font-weight:700">
-                ⬇ INSTALL MODEL
-              </button>
-            </div>
-          </div>
-        </div>
+  <!-- ═══════════════════════════════════════════════════
+       3. THIN BOTTOM STATUS BAR
+  ═══════════════════════════════════════════════════ -->
+  <footer class="cursor-statusbar">
+    <div class="statusbar-left">
+      <div class="statusbar-item clickable" onclick="openNewWorkspacePrompt()" title="Active Project Workspace">
+        <span>📂</span>
+        <span id="ide-status-workspace-name">clanker-agent-sandbox</span>
       </div>
-
-      <!-- STEP 3: CONNECT & VERIFY -->
-      <div id="setup-step-view-3" style="display:none">
-        <div style="text-align:center;margin-bottom:12px">
-          <div style="font-size:15px;font-weight:700;color:var(--text-bright)">MODEL VERIFICATION & ACTIVATION</div>
-          <div style="font-size:11.5px;color:var(--text-muted)">Connecting Clanker to the model, verifying inference, and confirming GPU acceleration.</div>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:8px" id="setup-verification-stepper">
-          <div class="verification-step-row" id="verify-step-1">
-            <span class="step-icon">⚪</span>
-            <span class="step-text">Confirming model installation in local Ollama repository...</span>
-          </div>
-          <div class="verification-step-row" id="verify-step-2">
-            <span class="step-icon">⚪</span>
-            <span class="step-text">Configuring active model and persisting configuration...</span>
-          </div>
-          <div class="verification-step-row" id="verify-step-3">
-            <span class="step-icon">⚪</span>
-            <span class="step-text">Sending real test prompt to model and reading response...</span>
-          </div>
-          <div class="verification-step-row" id="verify-step-4">
-            <span class="step-icon">⚪</span>
-            <span class="step-text">Checking GPU compute acceleration and active device layers...</span>
-          </div>
-        </div>
-
-        <!-- Success Hero Card -->
-        <div id="setup-success-hero" style="display:none;margin-top:14px;background:linear-gradient(135deg, rgba(0, 240, 255, 0.08), rgba(0, 255, 136, 0.08));border:1px solid var(--green);padding:20px;border-radius:4px;text-align:center">
-          <div style="font-size:32px;margin-bottom:6px">🎉</div>
-          <div style="font-size:18px;font-weight:700;color:var(--green);letter-spacing:1px">YOUR LOCAL AI IS READY!</div>
-          <div style="font-size:12.5px;color:var(--text-bright);margin-top:4px" id="setup-success-model-name">
-            Model Active: qwen3:8b
-          </div>
-          <div style="display:flex;justify-content:center;gap:18px;margin-top:12px;font-family:var(--font-mono);font-size:11px">
-            <div><span style="color:var(--text-muted)">STATUS:</span> <strong style="color:var(--green)">ONLINE</strong></div>
-            <div><span style="color:var(--text-muted)">ACCELERATION:</span> <strong id="setup-success-accel" style="color:var(--cyan)">NVIDIA CUDA (GPU)</strong></div>
-            <div><span style="color:var(--text-muted)">INFERENCE LATENCY:</span> <strong id="setup-success-latency" style="color:var(--text-bright)">-</strong></div>
-          </div>
-          <div style="margin-top:12px;padding:8px 12px;background:rgba(0,0,0,0.3);border-radius:2px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted);text-align:left">
-            <span style="color:var(--cyan)">Test Response:</span> <span id="setup-success-test-response">"..."</span>
-          </div>
-          <div style="display:flex;justify-content:center;gap:12px;margin-top:16px">
-            <button class="btn btn-primary" onclick="finishWizardAndStartChatting()">
-              💬 START CHATTING
-            </button>
-            <button class="btn btn-secondary" onclick="finishWizardAndOpenIde()">
-              💻 OPEN IN IDE
-            </button>
-          </div>
-        </div>
+      <div class="statusbar-item clickable" onclick="switchActivityTab('git')" title="Git Branch">
+        <span>🌿</span>
+        <span id="ide-status-git-branch">main</span>
       </div>
-
+      <div class="statusbar-item clickable" onclick="switchDrawerTab('diagnostics')" title="Project Diagnostics">
+        <span>⚠</span>
+        <span id="ide-status-diagnostics-count">0 problems</span>
+      </div>
     </div>
 
-    <!-- Wizard Footer Controls -->
-    <div class="modal-footer" style="padding:12px 18px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">
-      <button class="btn btn-ghost" id="btn-wizard-back" onclick="wizardGoBack()" style="display:none">
-        ◀ BACK
-      </button>
-      <div style="flex:1"></div>
-      <div style="display:flex;gap:10px">
-        <button class="btn btn-ghost" onclick="closeModal('modal-local-ai-setup')">
-          CLOSE
-        </button>
-        <button class="btn btn-primary" id="btn-wizard-next" onclick="wizardGoNext()">
-          CONTINUE TO STORAGE ▶
-        </button>
+    <div class="statusbar-right">
+      <span class="statusbar-item" id="ide-status-cursor">Ln 1, Col 1</span>
+      <span class="statusbar-item clickable" id="ide-status-tabsize" onclick="toggleTabSize()">Spaces: 4</span>
+      <span class="statusbar-item clickable" id="ide-status-wrap" onclick="toggleWordWrap()">Wrap: Off</span>
+      <span class="statusbar-item" id="ide-status-lang">Plaintext</span>
+      <span class="statusbar-item clickable" onclick="switchActivityTab('brain')" title="Obsidian Brain Vault Status" id="ide-status-vault">
+        🧠 Brain: Online (49 notes)
+      </span>
+      <div class="statusbar-item clickable" onclick="openLocalAiSetupWizard()" title="Local AI Acceleration Status">
+        <span class="statusbar-dot online"></span>
+        <span id="ide-status-model-pill">qwen2.5-coder:7b</span>
       </div>
+    </div>
+  </footer>
+
+</div><!-- /#app -->
+
+<!-- ═══════════════════════════════════════════════════
+     4. MODAL DIALOGUES (CLEAN MINIMAL OVERLAYS)
+═══════════════════════════════════════════════════ -->
+
+<!-- Quick Open Modal (Ctrl+P) -->
+<div class="cursor-modal-backdrop" id="modal-quick-open">
+  <div class="cursor-modal" style="max-width:540px">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">⚡ Quick Open File</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-quick-open')">✕</button>
+    </div>
+    <div class="cursor-modal-body">
+      <input type="text" class="form-input" id="quick-open-search" placeholder="Type filename to jump..." oninput="filterQuickOpen(this.value)" />
+      <div class="quick-open-results" id="quick-open-results" style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
     </div>
   </div>
 </div>
 
-<!-- File Explorer Context Menu -->
-<div class="ide-context-menu" id="ide-tree-context-menu" style="display:none">
-  <div class="ide-context-item" onclick="contextActionNewFile()">📄 New File Inside</div>
-  <div class="ide-context-item" onclick="contextActionNewFolder()">📁 New Folder Inside</div>
-  <div class="ide-context-item" onclick="contextActionRename()">✏ Rename</div>
-  <div class="ide-context-item" onclick="contextActionCopyPath()">📋 Copy Relative Path</div>
-  <div class="ide-context-separator"></div>
-  <div class="ide-context-item danger" onclick="contextActionDelete()">🗑 Delete</div>
+<!-- Command Palette Modal (Ctrl+Shift+P) -->
+<div class="cursor-modal-backdrop" id="modal-command-palette">
+  <div class="cursor-modal" style="max-width:540px">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">⚡ Command Palette</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-command-palette')">✕</button>
+    </div>
+    <div class="cursor-modal-body">
+      <input type="text" class="form-input" id="command-palette-search" placeholder="Type command..." oninput="filterCommandPalette(this.value)" />
+      <div class="command-palette-results" id="command-palette-results" style="max-height:320px;overflow-y:auto;display:flex;flex-direction:column;gap:4px"></div>
+    </div>
+  </div>
 </div>
 
-<!-- Toast container -->
+<!-- New Project Modal -->
+<div class="cursor-modal-backdrop" id="modal-new-project">
+  <div class="cursor-modal">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">🚀 Create New Project</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-new-project')">✕</button>
+    </div>
+    <div class="cursor-modal-body">
+      <div class="form-group">
+        <label class="form-label">Project Name / Folder</label>
+        <input type="text" class="form-input" id="new-proj-name" placeholder="my-awesome-app" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Project Architecture Template</label>
+        <select class="form-select" id="new-proj-template">
+          <option value="vite-react-ts">React + TypeScript (Vite Single-Page App)</option>
+          <option value="fastapi-backend">FastAPI Python Microservice (REST API + SQLite)</option>
+          <option value="nextjs-fullstack">Next.js Modern Web Application</option>
+          <option value="vanilla-web">Vanilla HTML5 / CSS3 / Modern JS App</option>
+          <option value="python-cli">Python CLI / Autonomous Script</option>
+        </select>
+      </div>
+    </div>
+    <div class="cursor-modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-new-project')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitCreateProjectFromTemplate()">Create Project</button>
+    </div>
+  </div>
+</div>
+
+<!-- Clone Repo Modal -->
+<div class="cursor-modal-backdrop" id="modal-clone-repo">
+  <div class="cursor-modal">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">📥 Clone Remote Git Repository</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-clone-repo')">✕</button>
+    </div>
+    <div class="cursor-modal-body">
+      <div class="form-group">
+        <label class="form-label">Repository Git URL</label>
+        <input type="text" class="form-input" id="clone-repo-url" placeholder="https://github.com/username/repository.git" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Target Folder Name (optional)</label>
+        <input type="text" class="form-input" id="clone-repo-folder" placeholder="Leave blank to use repo name" />
+      </div>
+    </div>
+    <div class="cursor-modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-clone-repo')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitCloneRepo()">Clone Repository</button>
+    </div>
+  </div>
+</div>
+
+<!-- Create GitHub Repo Modal -->
+<div class="cursor-modal-backdrop" id="modal-create-repo">
+  <div class="cursor-modal">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">🐙 Create New Repository on GitHub</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-create-repo')">✕</button>
+    </div>
+    <div class="cursor-modal-body">
+      <div class="form-group">
+        <label class="form-label">Repository Name</label>
+        <input type="text" class="form-input" id="gh-repo-name" placeholder="my-repo" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Description</label>
+        <input type="text" class="form-input" id="gh-repo-desc" placeholder="Autonomous project built with Clanker" />
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)">
+        <input type="checkbox" id="gh-repo-private" />
+        <span>Make repository private</span>
+      </label>
+    </div>
+    <div class="cursor-modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-create-repo')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitCreateGitHubRepo()">Create on GitHub</button>
+    </div>
+  </div>
+</div>
+
+<!-- Save Obsidian Memory Modal -->
+<div class="cursor-modal-backdrop" id="modal-save-memory">
+  <div class="cursor-modal">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">🧠 Save Durable Memory to Obsidian Brain</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-save-memory')">✕</button>
+    </div>
+    <div class="cursor-modal-body">
+      <div class="form-group">
+        <label class="form-label">Note Title</label>
+        <input type="text" class="form-input" id="memory-note-title" placeholder="Project Architecture Decision" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Target Vault Folder</label>
+        <select class="form-select" id="memory-note-folder">
+          <option value="03 - Memory">03 - Memory (Durable facts & knowledge)</option>
+          <option value="04 - Projects">04 - Projects (Project logs)</option>
+          <option value="06 - Sessions">06 - Sessions (Session milestones)</option>
+          <option value="07 - Decisions">07 - Decisions (Technical decisions)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Tags (comma-separated)</label>
+        <input type="text" class="form-input" id="memory-note-tags" placeholder="architecture, decision, fastapi" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Content (Markdown)</label>
+        <textarea class="form-textarea" id="memory-note-content" rows="6" placeholder="Document verified facts, architectural patterns, or persistent rules..."></textarea>
+      </div>
+    </div>
+    <div class="cursor-modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-save-memory')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitSaveVaultMemory()">Save to Brain</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add Task Modal -->
+<div class="cursor-modal-backdrop" id="modal-add-task">
+  <div class="cursor-modal">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">⚡ Log New Directive</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-add-task')">✕</button>
+    </div>
+    <div class="cursor-modal-body">
+      <div class="form-group">
+        <label class="form-label">Directive Title</label>
+        <input type="text" class="form-input" id="task-title-input" placeholder="Refactor auth middleware..." />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Priority</label>
+        <select class="form-select" id="task-priority-input">
+          <option value="high">High</option>
+          <option value="medium" selected>Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </div>
+    </div>
+    <div class="cursor-modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-add-task')">Cancel</button>
+      <button class="btn btn-primary" onclick="submitAddTask()">Save Directive</button>
+    </div>
+  </div>
+</div>
+
+<!-- Local AI Setup Wizard Modal -->
+<div class="cursor-modal-backdrop" id="modal-local-ai-setup">
+  <div class="cursor-modal" style="max-width:680px">
+    <div class="cursor-modal-header">
+      <span class="cursor-modal-title">🛠️ Local AI Hardware & Model Wizard</span>
+      <button class="topbar-icon-btn" onclick="closeModal('modal-local-ai-setup')">✕</button>
+    </div>
+    <div class="cursor-modal-body" id="wizard-content">
+      <div id="step-1-hardware" class="wizard-step active">
+        <div style="font-weight:600;font-size:13px;margin-bottom:8px">Hardware Scan & Detection</div>
+        <div id="hw-scan-results" style="background:var(--bg-input);padding:10px;border-radius:var(--radius-sm);border:1px solid var(--border)">
+          Scanning GPU & System RAM...
+        </div>
+      </div>
+    </div>
+    <div class="cursor-modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('modal-local-ai-setup')">Close</button>
+      <button class="btn btn-primary" id="btn-wizard-next" onclick="wizardGoNext()">Continue ▶</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Container -->
 <div class="toast-container" id="toast-container"></div>
 
-<!-- Monaco Editor Loader -->
+<!-- Monaco Editor Loader & Core Scripts -->
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
-<script src="/assets/app.js?v=4.9"></script>
-<script src="/assets/automation.js?v=1.0"></script>
+<script src="/assets/app.js?v=5.0"></script>
+<script src="/assets/automation.js?v=2.0"></script>
 </body>
 </html>
