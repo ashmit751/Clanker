@@ -2465,6 +2465,7 @@ function createMonacoInstance() {
 
 async function loadIdeWorkspaces() {
   try {
+    let chosenWs = null;
     const [list, recentList] = await Promise.all([
       API.get("/api/workspace/workspaces").catch(() => []),
       API.get("/api/workspace/recent-projects").catch(() => [])
@@ -2610,7 +2611,11 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
   updateTerminalCwdPill(folderPath);
 
   // Sync active workspace to backend and navigate all active terminals
-  API.post("/api/workspace/active", { folder_path: folderPath, navigate_terminals: true }).catch(() => {});
+  try {
+    await API.post("/api/workspace/active", { folder_path: folderPath, navigate_terminals: true });
+  } catch (err) {
+    console.warn("Could not set active workspace on server:", err);
+  }
 
   // Navigate active client-side xterm/PTY sessions to the repository directory
   syncTerminalToActiveWorkspace(folderPath);

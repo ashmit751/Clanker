@@ -264,6 +264,29 @@ class WorkspaceService:
         if curr not in roots:
             roots.append(curr)
 
+        # Include GitHub folder projects (discovered workspaces)
+        gh_dir = Path.home() / "Documents" / "GitHub"
+        if gh_dir.exists():
+            try:
+                for item in gh_dir.iterdir():
+                    if item.is_dir():
+                        p = item.resolve()
+                        if p not in roots:
+                            roots.append(p)
+            except Exception:
+                pass
+
+        # Include recent projects
+        try:
+            from app.services.project_adapter_service import project_adapter_service
+            recents = project_adapter_service.load_recent_projects()
+            for r in recents:
+                p = Path(r.get("path", "")).resolve()
+                if p.exists() and p.is_dir() and p not in roots:
+                    roots.append(p)
+        except Exception:
+            pass
+
         if db:
             # Add folders from approved_folders
             try:
