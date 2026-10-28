@@ -295,65 +295,67 @@
 
           <!-- IDE Sub-Toolbar -->
           <div class="ide-toolbar">
-            <!-- Left: Workspace & Navigation Deck -->
+            <!-- Left: Workspace Identity, Project Selector & Unified New Dropdown -->
             <div class="ide-toolbar-left">
               <span class="ide-brand-icon">⚡</span>
-              <span class="ide-brand-tag">CLANKER CODE //</span>
+              <span class="ide-brand-tag">CLANKER CODE</span>
+              <span class="ide-toolbar-divider"></span>
+
               <div class="ide-workspace-select-wrapper">
                 <select class="ide-select" id="ide-workspace-select" onchange="switchWorkspace(this.value)" title="Select Active Project Workspace">
                   <option value="">LOADING WORKSPACES...</option>
                 </select>
               </div>
-              <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openNewProjectModal()" title="Create New Project from Universal Templates">
-                <span class="ide-btn-icon">🚀</span>
-                <span class="ide-btn-label">NEW PROJECT</span>
-              </button>
-              <button class="ide-tool-btn ide-btn-compact" onclick="openCloneRepoModal()" title="Clone Remote Git Repository">
-                <span class="ide-btn-icon">📥</span>
-                <span class="ide-btn-label">CLONE</span>
-              </button>
-              <button class="ide-tool-btn ide-btn-compact active-accent" onclick="openCreateRepoModal()" title="Create New Repository on GitHub">
-                <span class="ide-btn-icon">🐙</span>
-                <span class="ide-btn-label">NEW REPO</span>
-              </button>
+
+              <!-- Unified + New Dropdown Menu -->
+              <div class="ide-dropdown-wrapper">
+                <button class="ide-tool-btn ide-btn-compact active-cyan" id="ide-new-dropdown-btn" onclick="toggleIdeDropdown('ide-new-menu', event)" title="Create New File, Project, or Repository">
+                  <span class="ide-btn-icon">＋</span>
+                  <span class="ide-btn-label">NEW</span>
+                  <span class="ide-dropdown-arrow">▾</span>
+                </button>
+                <div class="ide-dropdown-menu" id="ide-new-menu">
+                  <button class="ide-dropdown-item" id="ide-new-file-btn" onclick="openNewFilePrompt(); toggleIdeDropdown('ide-new-menu', event)">
+                    <span class="dropdown-icon">＋</span>
+                    <span class="dropdown-text">New File</span>
+                    <kbd class="dropdown-kbd">Ctrl+N</kbd>
+                  </button>
+                  <button class="ide-dropdown-item" onclick="openNewProjectModal(); toggleIdeDropdown('ide-new-menu', event)">
+                    <span class="dropdown-icon">🚀</span>
+                    <span class="dropdown-text">New Project Blueprint...</span>
+                  </button>
+                  <button class="ide-dropdown-item" onclick="openCloneRepoModal(); toggleIdeDropdown('ide-new-menu', event)">
+                    <span class="dropdown-icon">📥</span>
+                    <span class="dropdown-text">Clone Repository...</span>
+                  </button>
+                  <button class="ide-dropdown-item" onclick="openCreateRepoModal(); toggleIdeDropdown('ide-new-menu', event)">
+                    <span class="dropdown-icon">🐙</span>
+                    <span class="dropdown-text">Create GitHub Repository...</span>
+                  </button>
+                  <div class="ide-dropdown-sep"></div>
+                  <button class="ide-dropdown-item" onclick="openNewWorkspacePrompt(); toggleIdeDropdown('ide-new-menu', event)">
+                    <span class="dropdown-icon">📂</span>
+                    <span class="dropdown-text">Open Local Folder...</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Compact Project Status & Git -->
               <div class="ide-tech-pill" id="ide-tech-badge" onclick="showProjectInfoModal()" title="View Detected Architecture & Instructions">[DETECTING...]</div>
-              <button class="ide-tool-btn ide-btn-compact active-green" id="ide-host-btn" onclick="hostActiveWorkspace()" title="Host Project Locally on Localhost" style="font-weight:700;border-color:var(--green);color:var(--green)">
-                <span class="ide-btn-icon">⚡</span>
-                <span class="ide-btn-label" id="ide-host-btn-label">HOST PROJECT</span>
-              </button>
               <div class="ide-tech-pill ide-trust-pill" id="ide-trust-badge" onclick="openProjectTrustModal()" title="Project Trust & Security Permission Policy">🛡️ TRUSTED</div>
-              <button class="ide-tool-btn ide-btn-compact active-cyan" onclick="openLocalAiSetupWizard()" title="Setup Local AI Models">
-                <span class="ide-btn-icon">⚡</span>
-                <span class="ide-btn-label">AI SETUP</span>
-              </button>
-              <button class="ide-tool-btn ide-btn-compact" onclick="openNewWorkspacePrompt()" title="Open Custom Project Folder">📂 OPEN</button>
-              <button class="ide-tool-btn ide-btn-compact" onclick="openQuickOpenModal()" title="Quick Open File (Ctrl+P)">⚡ QUICK OPEN</button>
-              <button class="ide-tool-btn ide-btn-icon-only" onclick="refreshFileTree()" title="Refresh Explorer">🔄</button>
+              <div class="ide-git-pill" id="ide-git-status-pill" title="Click to view Git changes, commit & push" onclick="openGitDrawerTab()">
+                <span class="ide-git-dot"></span>
+                <span id="ide-git-branch-text">GIT: CHECKING...</span>
+              </div>
             </div>
 
-            <!-- Center: Core Editor Actions (SAVE, NEW FILE, CHECKPOINTS, RUN, TEST, PALETTE, GIT) -->
+            <!-- Center: Core Execution Actions (SAVE, RUN, TEST & More) -->
             <div class="ide-toolbar-center">
               <div class="ide-action-group">
                 <button class="ide-tool-btn ide-save-btn active-accent" id="ide-save-btn" onclick="saveActiveFile()" title="Save Current File (Ctrl+S)">
                   <span class="ide-btn-icon">💾</span>
                   <span class="ide-btn-label">SAVE</span>
                   <kbd class="ide-btn-kbd">Ctrl+S</kbd>
-                </button>
-                <button class="ide-tool-btn" id="ide-saveas-btn" onclick="saveActiveFileAs()" title="Save As (Ctrl+Shift+S)">
-                  <span class="ide-btn-icon">💾+</span>
-                  <span class="ide-btn-label">SAVE AS</span>
-                </button>
-                <button class="ide-tool-btn" id="ide-format-btn" onclick="formatActiveFile()" title="Format Code (Shift+Alt+F)">
-                  <span class="ide-btn-icon">✨</span>
-                  <span class="ide-btn-label">FORMAT</span>
-                </button>
-                <button class="ide-tool-btn ide-newfile-btn" id="ide-new-file-btn" onclick="openNewFilePrompt()" title="Create New File">
-                  <span class="ide-btn-icon">＋</span>
-                  <span class="ide-btn-label">NEW FILE</span>
-                </button>
-                <button class="ide-tool-btn" id="ide-palette-btn" onclick="openCommandPaletteModal()" title="Command Palette (Ctrl+Shift+P / F1)">
-                  <span class="ide-btn-icon">⚡</span>
-                  <span class="ide-btn-label">PALETTE</span>
                 </button>
                 <button class="ide-tool-btn" id="ide-run-btn" onclick="runDetectedProjectCommand()" title="Run Project Start/Build Command">
                   <span class="ide-btn-icon">▶</span>
@@ -363,36 +365,96 @@
                   <span class="ide-btn-icon">🧪</span>
                   <span class="ide-btn-label">TEST</span>
                 </button>
-                <button class="ide-tool-btn ide-checkpoint-btn" id="ide-checkpoints-btn" onclick="openCheckpointsDrawerTab()" title="Checkpoints & Rollbacks">
-                  <span class="ide-btn-icon">🛡️</span>
-                  <span class="ide-btn-label">CHECKPOINTS</span>
-                </button>
-              </div>
 
-              <div class="ide-git-pill" id="ide-git-status-pill" title="Click to view Git changes, commit & push" onclick="openGitDrawerTab()">
-                <span class="ide-git-dot"></span>
-                <span id="ide-git-branch-text">GIT: CHECKING...</span>
+                <!-- More Actions Dropdown -->
+                <div class="ide-dropdown-wrapper">
+                  <button class="ide-tool-btn ide-btn-compact" id="ide-more-actions-btn" onclick="toggleIdeDropdown('ide-more-actions-menu', event)" title="More Editor & Workspace Actions">
+                    <span class="ide-btn-label">⋯</span>
+                    <span class="ide-dropdown-arrow">▾</span>
+                  </button>
+                  <div class="ide-dropdown-menu" id="ide-more-actions-menu">
+                    <button class="ide-dropdown-item" id="ide-saveas-btn" onclick="saveActiveFileAs(); toggleIdeDropdown('ide-more-actions-menu', event)">
+                      <span class="dropdown-icon">💾</span>
+                      <span class="dropdown-text">Save As...</span>
+                      <kbd class="dropdown-kbd">Ctrl+Shift+S</kbd>
+                    </button>
+                    <button class="ide-dropdown-item" id="ide-format-btn" onclick="formatActiveFile(); toggleIdeDropdown('ide-more-actions-menu', event)">
+                      <span class="dropdown-icon">✨</span>
+                      <span class="dropdown-text">Format Document</span>
+                      <kbd class="dropdown-kbd">Shift+Alt+F</kbd>
+                    </button>
+                    <div class="ide-dropdown-sep"></div>
+                    <button class="ide-dropdown-item" id="ide-palette-btn" onclick="openCommandPaletteModal(); toggleIdeDropdown('ide-more-actions-menu', event)">
+                      <span class="dropdown-icon">⚡</span>
+                      <span class="dropdown-text">Command Palette...</span>
+                      <kbd class="dropdown-kbd">Ctrl+Shift+P</kbd>
+                    </button>
+                    <button class="ide-dropdown-item" id="ide-checkpoints-btn" onclick="openCheckpointsDrawerTab(); toggleIdeDropdown('ide-more-actions-menu', event)">
+                      <span class="dropdown-icon">🛡️</span>
+                      <span class="dropdown-text">Task Checkpoints & Rollbacks</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <!-- Right: Panel View Toggles -->
+            <!-- Right: Utilities, Host Status & Panel View Toggles -->
             <div class="ide-toolbar-right">
-              <button class="ide-tool-btn ide-panel-toggle active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle File Tree Explorer">
-                <span class="ide-btn-icon">📁</span>
-                <span class="ide-btn-label">EXPLORER</span>
+              <button class="ide-tool-btn ide-btn-compact active-green" id="ide-host-btn" onclick="hostActiveWorkspace()" title="Host Project Locally on Localhost">
+                <span class="ide-btn-icon">⚡</span>
+                <span class="ide-btn-label" id="ide-host-btn-label">HOST PROJECT</span>
               </button>
-              <button class="ide-tool-btn ide-panel-toggle" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal / Console">
-                <span class="ide-btn-icon">⌨</span>
-                <span class="ide-btn-label">TERMINAL</span>
-              </button>
-              <button class="ide-tool-btn ide-panel-toggle active-cyan active" id="toggle-assistant-btn" onclick="toggleIdePanel('assistant')" title="Toggle AI Coding Assistant">
-                <span class="ide-btn-icon">🤖</span>
-                <span class="ide-btn-label">ASSISTANT</span>
-              </button>
-              <button class="ide-tool-btn ide-panel-toggle" id="toggle-references-btn" onclick="openReferenceLibraryModal()" title="Engineering Reference Library & Blueprints">
-                <span class="ide-btn-icon">📚</span>
-                <span class="ide-btn-label">REFERENCES</span>
-              </button>
+
+              <!-- Tools / Utilities Dropdown -->
+              <div class="ide-dropdown-wrapper">
+                <button class="ide-tool-btn ide-btn-compact" id="ide-tools-dropdown-btn" onclick="toggleIdeDropdown('ide-tools-menu', event)" title="Project Tools & Utilities">
+                  <span class="ide-btn-icon">⚙</span>
+                  <span class="ide-btn-label">TOOLS</span>
+                  <span class="ide-dropdown-arrow">▾</span>
+                </button>
+                <div class="ide-dropdown-menu ide-dropdown-right" id="ide-tools-menu">
+                  <button class="ide-dropdown-item" onclick="openQuickOpenModal(); toggleIdeDropdown('ide-tools-menu', event)">
+                    <span class="dropdown-icon">⚡</span>
+                    <span class="dropdown-text">Quick Open File</span>
+                    <kbd class="dropdown-kbd">Ctrl+P</kbd>
+                  </button>
+                  <button class="ide-dropdown-item" onclick="refreshFileTree(); toggleIdeDropdown('ide-tools-menu', event)">
+                    <span class="dropdown-icon">🔄</span>
+                    <span class="dropdown-text">Refresh File Tree</span>
+                  </button>
+                  <button class="ide-dropdown-item" onclick="openReferenceLibraryModal(); toggleIdeDropdown('ide-tools-menu', event)">
+                    <span class="dropdown-icon">📚</span>
+                    <span class="dropdown-text">Engineering Reference Library</span>
+                  </button>
+                  <button class="ide-dropdown-item" onclick="showProjectInfoModal(); toggleIdeDropdown('ide-tools-menu', event)">
+                    <span class="dropdown-icon">◈</span>
+                    <span class="dropdown-text">Architecture & Instructions</span>
+                  </button>
+                  <div class="ide-dropdown-sep"></div>
+                  <button class="ide-dropdown-item" onclick="openLocalAiSetupWizard(); toggleIdeDropdown('ide-tools-menu', event)">
+                    <span class="dropdown-icon">🤖</span>
+                    <span class="dropdown-text">Local AI Model Setup</span>
+                  </button>
+                </div>
+              </div>
+
+              <span class="ide-toolbar-divider"></span>
+
+              <!-- Segmented Panel Toggles -->
+              <div class="ide-segmented-group" role="group" aria-label="Toggle Panels">
+                <button class="ide-tool-btn ide-panel-toggle active" id="toggle-explorer-btn" onclick="toggleIdePanel('explorer')" title="Toggle File Tree Explorer">
+                  <span class="ide-btn-icon">📁</span>
+                  <span class="ide-btn-label">EXPLORER</span>
+                </button>
+                <button class="ide-tool-btn ide-panel-toggle" id="toggle-terminal-btn" onclick="toggleIdePanel('terminal')" title="Toggle Terminal / Console">
+                  <span class="ide-btn-icon">⌨</span>
+                  <span class="ide-btn-label">TERMINAL</span>
+                </button>
+                <button class="ide-tool-btn ide-panel-toggle active-cyan active" id="toggle-assistant-btn" onclick="toggleIdePanel('assistant')" title="Toggle AI Coding Assistant">
+                  <span class="ide-btn-icon">🤖</span>
+                  <span class="ide-btn-label">ASSISTANT</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -429,13 +491,16 @@
             <!-- LEFT PANEL: Project Explorer -->
             <aside class="ide-panel ide-explorer-panel" id="ide-explorer-panel">
               <div class="ide-panel-header">
-                <span class="ide-panel-title">◈ PROJECT EXPLORER</span>
+                <span class="ide-panel-title">◈ EXPLORER</span>
                 <div class="ide-panel-header-actions">
                   <span class="ide-item-count" id="ide-files-count">0 items</span>
+                  <button class="ide-mini-icon-btn" onclick="openNewFilePrompt()" title="New File in Workspace">＋</button>
+                  <button class="ide-mini-icon-btn" onclick="refreshFileTree()" title="Refresh File Tree">🔄</button>
                   <button class="ide-mini-icon-btn" onclick="toggleIdePanel('explorer')" title="Minimize Project Explorer">◀</button>
                 </div>
               </div>
               <div class="ide-explorer-search">
+                <span class="ide-search-icon">🔍</span>
                 <input type="text" class="ide-search-input" id="ide-tree-search" placeholder="Filter files (e.g. .py, app)..." oninput="filterFileTree(this.value)" />
               </div>
               <div class="ide-tree-container" id="ide-file-tree">
@@ -446,15 +511,33 @@
             <!-- RESIZER: Explorer <-> Editor -->
             <div class="ide-resizer ide-resizer-x" id="resizer-explorer" title="Drag to resize Project Explorer"></div>
 
-            <!-- CENTER PANEL: Code Editor Area -->
+            <!-- CENTER PANEL: Code Editor Area (Dominant Visual Focus) -->
             <section class="ide-editor-panel" id="ide-editor-panel">
               <!-- Multi-file Tabs Bar -->
               <div class="ide-tabs-bar" id="ide-tabs-bar">
-                <div class="ide-no-tabs-notice" id="ide-no-tabs-notice">NO FILE OPEN — SELECT A FILE FROM EXPLORER</div>
+                <div class="ide-no-tabs-notice" id="ide-no-tabs-notice" style="display:none">NO FILE OPEN</div>
               </div>
 
               <!-- Editor Viewport Container -->
               <div class="ide-editor-viewport" id="ide-editor-viewport">
+                <!-- Clean Cyber Minimalist Empty State when no tabs are open -->
+                <div class="ide-editor-empty-state" id="ide-editor-empty-state">
+                  <div class="ide-empty-hex">⬡</div>
+                  <div class="ide-empty-title">CLANKER CODE</div>
+                  <div class="ide-empty-sub">Workspace active · Select a file from the explorer or create a new file</div>
+                  <div class="ide-empty-actions">
+                    <button class="ide-tool-btn active-cyan" onclick="openQuickOpenModal()">
+                      <span class="ide-btn-icon">⚡</span> Quick Open (Ctrl+P)
+                    </button>
+                    <button class="ide-tool-btn" onclick="openNewFilePrompt()">
+                      <span class="ide-btn-icon">＋</span> New File
+                    </button>
+                    <button class="ide-tool-btn" onclick="openCommandPaletteModal()">
+                      <span class="ide-btn-icon">⌘</span> Command Palette (Ctrl+Shift+P)
+                    </button>
+                  </div>
+                </div>
+
                 <div id="monaco-editor-container" class="monaco-container"></div>
                 <!-- Fallback Editor if Monaco is loading or offline -->
                 <textarea id="fallback-editor-textarea" class="fallback-editor hidden" spellcheck="false" placeholder="// Select a file from the explorer on the left..."></textarea>
@@ -507,22 +590,55 @@
                 </div>
               </div>
 
-              <!-- Context Reference Chip -->
+              <!-- Context Reference Chip (Slim row) -->
               <div class="ide-assistant-context-banner">
                 <span class="context-label">TARGET:</span>
                 <span class="context-pill" id="ide-active-file-pill" title="Click to insert reference in prompt" onclick="insertFileRefToPrompt()">NO ACTIVE FILE</span>
               </div>
 
-              <!-- Quick Action Command Chips -->
+              <!-- Structured Action Bar (Actions Dropdown, Git Dropdown, Direct Pills) -->
               <div class="ide-quick-chips">
-                <button class="ide-chip-btn active-cyan" onclick="openCreateRepoModal()" title="Create New Repository on GitHub">🐙 + NEW REPO</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Explain this code and its architecture thoroughly.')">⚡ EXPLAIN</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Find bugs, potential edge case failures, or logic issues in this code.')">🐞 FIND BUGS</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Refactor this code for cleaner readability, performance, and best practices.')">♻ REFACTOR</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Write comprehensive unit tests with edge cases for this file.')">🧪 TESTS</button>
-                <button class="ide-chip-btn" onclick="promptCopilotCommit()">📝 COMMIT</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Push all committed changes to the remote repository using git_push.')">⬆ PUSH</button>
-                <button class="ide-chip-btn" onclick="sendQuickPrompt('Run the project test suite using run_workspace_command and report results.')">▶ RUN TESTS</button>
+                <div class="ide-dropdown-wrapper">
+                  <button class="ide-chip-btn active-cyan" id="btn-assistant-actions-dropdown" onclick="toggleIdeDropdown('assistant-actions-menu', event)" title="Code Analysis & Refactoring Actions">
+                    <span>⚡ ACTIONS</span>
+                    <span class="ide-dropdown-arrow">▾</span>
+                  </button>
+                  <div class="ide-dropdown-menu" id="assistant-actions-menu">
+                    <button class="ide-dropdown-item" onclick="sendQuickPrompt('Explain this code and its architecture thoroughly.'); toggleIdeDropdown('assistant-actions-menu', event)">
+                      <span class="dropdown-icon">⚡</span><span class="dropdown-text">Explain Code</span>
+                    </button>
+                    <button class="ide-dropdown-item" onclick="sendQuickPrompt('Find bugs, potential edge case failures, or logic issues in this code.'); toggleIdeDropdown('assistant-actions-menu', event)">
+                      <span class="dropdown-icon">🐞</span><span class="dropdown-text">Find Bugs & Logic Flaws</span>
+                    </button>
+                    <button class="ide-dropdown-item" onclick="sendQuickPrompt('Refactor this code for cleaner readability, performance, and best practices.'); toggleIdeDropdown('assistant-actions-menu', event)">
+                      <span class="dropdown-icon">♻</span><span class="dropdown-text">Refactor Code</span>
+                    </button>
+                    <button class="ide-dropdown-item" onclick="sendQuickPrompt('Write comprehensive unit tests with edge cases for this file.'); toggleIdeDropdown('assistant-actions-menu', event)">
+                      <span class="dropdown-icon">🧪</span><span class="dropdown-text">Write Unit Tests</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="ide-dropdown-wrapper">
+                  <button class="ide-chip-btn" id="btn-assistant-git-dropdown" onclick="toggleIdeDropdown('assistant-git-menu', event)" title="Git & Version Control Operations">
+                    <span>🐙 GIT</span>
+                    <span class="ide-dropdown-arrow">▾</span>
+                  </button>
+                  <div class="ide-dropdown-menu" id="assistant-git-menu">
+                    <button class="ide-dropdown-item" onclick="promptCopilotCommit(); toggleIdeDropdown('assistant-git-menu', event)">
+                      <span class="dropdown-icon">📝</span><span class="dropdown-text">Copilot Smart Commit</span>
+                    </button>
+                    <button class="ide-dropdown-item" onclick="sendQuickPrompt('Push all committed changes to the remote repository using git_push.'); toggleIdeDropdown('assistant-git-menu', event)">
+                      <span class="dropdown-icon">⬆</span><span class="dropdown-text">Push Changes</span>
+                    </button>
+                    <button class="ide-dropdown-item" id="ide-create-repo-chip-btn" onclick="openCreateRepoModal(); toggleIdeDropdown('assistant-git-menu', event)">
+                      <span class="dropdown-icon">🐙</span><span class="dropdown-text">Create GitHub Repo</span>
+                    </button>
+                  </div>
+                </div>
+
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Find bugs, potential edge case failures, or logic issues in this code.')" title="Find bugs in active file">🐞 BUGS</button>
+                <button class="ide-chip-btn" onclick="sendQuickPrompt('Run the project test suite using run_workspace_command and report results.')" title="Run test suite">▶ TESTS</button>
               </div>
 
               <!-- Chat Message History -->
@@ -537,16 +653,15 @@
               <!-- Chat Input Box -->
               <div class="ide-chat-input-box">
                 <div class="ide-chat-options-row">
-                  <button class="control-chip-btn active-cyan" id="ide-create-repo-chip-btn" title="Create New Repository on GitHub" onclick="openCreateRepoModal()">
-                    <span class="chip-icon">🐙</span><span class="chip-label">+ CREATE REPO</span>
-                  </button>
-                  <button class="control-chip-btn" id="ide-edit-last-btn" title="Recall & edit last prompt (option to undo changes)" onclick="editLastIdeUserMessage()">
-                    <span class="chip-icon">✏️</span><span class="chip-label">EDIT LAST MSG</span>
-                  </button>
-                  <button class="control-chip-btn" id="ide-deliberation-btn" title="Toggle Dual-Mind Deliberation for Coding" onclick="toggleIdeDeliberation()">
-                    <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
-                  </button>
-                  <span class="ide-input-hint">[ENTER] TRANSMIT &nbsp;·&nbsp; [↑] EDIT LAST &nbsp;·&nbsp; [SHIFT+ENTER] NEWLINE</span>
+                  <div style="display:flex;align-items:center;gap:6px">
+                    <button class="control-chip-btn" id="ide-deliberation-btn" title="Toggle Dual-Mind Deliberation for Coding" onclick="toggleIdeDeliberation()">
+                      <span class="chip-icon">👥</span><span class="chip-label">DUAL-MIND: OFF</span>
+                    </button>
+                    <button class="control-chip-btn" id="ide-edit-last-btn" title="Recall & edit last prompt (option to undo changes)" onclick="editLastIdeUserMessage()">
+                      <span class="chip-icon">✏️</span><span class="chip-label">EDIT LAST</span>
+                    </button>
+                  </div>
+                  <span class="ide-input-hint">[ENTER] TRANSMIT &nbsp;·&nbsp; [SHIFT+ENTER] NEWLINE</span>
                 </div>
 
                 <!-- Active Edit Mode Banner -->

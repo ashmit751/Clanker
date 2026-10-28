@@ -1100,3 +1100,4 @@ self.addEventListener('fetch', (e) => {
         }
     }
 }
+

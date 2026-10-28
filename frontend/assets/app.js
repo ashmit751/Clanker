@@ -2159,6 +2159,7 @@ async function initIde() {
   await loadIdeModels();
   updateIdeDeliberationBtn();
   updateEditorPreferencesUi();
+  renderIdeTabs();
   await loadProjectTrust(ideState.activeWorkspace);
 
   if (window.innerWidth <= 768) {
@@ -2862,11 +2863,14 @@ function renderIdeTabs() {
   const mDot = document.getElementById("ide-m-dirty-dot");
   if (mDot) mDot.style.display = anyDirty ? "inline" : "none";
 
+  const emptyStateEl = document.getElementById("ide-editor-empty-state");
   if (ideState.openTabs.length === 0) {
     if (noTabs) noTabs.style.display = "block";
+    if (emptyStateEl) emptyStateEl.classList.add("visible");
     return;
   }
   if (noTabs) noTabs.style.display = "none";
+  if (emptyStateEl) emptyStateEl.classList.remove("visible");
 
   ideState.openTabs.forEach((tab) => {
     const tabEl = document.createElement("div");
@@ -3082,12 +3086,43 @@ function toggleIdePanel(panelName) {
     const isCollapsed = drw.classList.toggle("collapsed");
     if (btnTrm) btnTrm.classList.toggle("active", !isCollapsed);
     if (resDrw) resDrw.style.display = isCollapsed ? "none" : "";
+    localStorage.setItem("clanker_ide_drawer_collapsed", isCollapsed ? "1" : "0");
   }
 
   if (ideState.monacoEditor) {
     setTimeout(() => ideState.monacoEditor.layout(), 150);
   }
 }
+
+function toggleIdeDropdown(menuId, event) {
+  if (event) {
+    event.stopPropagation();
+  }
+  const menu = document.getElementById(menuId);
+  if (!menu) return;
+  const wasOpen = menu.classList.contains("open");
+  // Close any open dropdowns
+  document.querySelectorAll(".ide-dropdown-menu.open").forEach((m) => m.classList.remove("open"));
+  document.querySelectorAll(".ide-dropdown-wrapper.open").forEach((w) => w.classList.remove("open"));
+
+  if (!wasOpen) {
+    menu.classList.add("open");
+    menu.closest(".ide-dropdown-wrapper")?.classList.add("open");
+  }
+}
+
+// Global click & Escape handlers to dismiss cyber dropdowns
+window.addEventListener("click", () => {
+  document.querySelectorAll(".ide-dropdown-menu.open").forEach((m) => m.classList.remove("open"));
+  document.querySelectorAll(".ide-dropdown-wrapper.open").forEach((w) => w.classList.remove("open"));
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    document.querySelectorAll(".ide-dropdown-menu.open").forEach((m) => m.classList.remove("open"));
+    document.querySelectorAll(".ide-dropdown-wrapper.open").forEach((w) => w.classList.remove("open"));
+  }
+});
 
 function switchDrawerTab(tabName) {
   const tabs = ["output", "search", "git", "commits", "checkpoints", "diagnostics", "references"];
@@ -6335,6 +6370,16 @@ function setupAllResizers() {
     if (drw) {
       drw.style.height = `${savedDrawerH}px`;
     }
+  }
+
+  const savedDrawerCollapsed = localStorage.getItem("clanker_ide_drawer_collapsed");
+  if (savedDrawerCollapsed === "1" && window.innerWidth > 768) {
+    const drw = document.getElementById("ide-bottom-drawer");
+    const btnTrm = document.getElementById("toggle-terminal-btn");
+    const resDrw = document.getElementById("resizer-drawer");
+    if (drw) drw.classList.add("collapsed");
+    if (btnTrm) btnTrm.classList.remove("active");
+    if (resDrw) resDrw.style.display = "none";
   }
 
   let activeResizer = null;
