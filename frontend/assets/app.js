@@ -2367,29 +2367,29 @@ function setupMonaco() {
     try {
       window.require.config({ paths: { vs: "https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs" } });
       window.require(["vs/editor/editor.main"], function () {
-        monaco.editor.defineTheme("clanker-dark", {
+        monaco.editor.defineTheme("clanker-scifi", {
           base: "vs-dark",
           inherit: true,
           rules: [
-            { token: "", foreground: "e4e4e7", background: "141414" },
-            { token: "comment", foreground: "71717a", fontStyle: "italic" },
-            { token: "keyword", foreground: "3b82f6", fontStyle: "bold" },
-            { token: "string", foreground: "10b981" },
-            { token: "number", foreground: "f59e0b" },
-            { token: "type", foreground: "06b6d4" },
-            { token: "function", foreground: "60a5fa" },
+            { token: "", foreground: "e0f4ff", background: "040f20" },
+            { token: "comment", foreground: "5a8faa", fontStyle: "italic" },
+            { token: "keyword", foreground: "00d4ff", fontStyle: "bold" },
+            { token: "string", foreground: "00ff88" },
+            { token: "number", foreground: "ffcc00" },
+            { token: "type", foreground: "00ffcc" },
+            { token: "function", foreground: "33e0ff" },
           ],
           colors: {
-            "editor.background": "#141414",
-            "editor.foreground": "#e4e4e7",
-            "editor.lineHighlightBackground": "#1c1c1f",
-            "editor.selectionBackground": "#264f78",
-            "editorCursor.foreground": "#3b82f6",
-            "editorWhitespace.foreground": "#27272a",
-            "editorLineNumber.foreground": "#52525b",
-            "editorLineNumber.activeForeground": "#f4f4f5",
-            "editorIndentGuide.background": "#222225",
-            "editorIndentGuide.activeBackground": "#3f3f46",
+            "editor.background": "#040f20",
+            "editor.foreground": "#e0f4ff",
+            "editor.lineHighlightBackground": "#071528",
+            "editor.selectionBackground": "#0a3556",
+            "editorCursor.foreground": "#00d4ff",
+            "editorWhitespace.foreground": "#163348",
+            "editorLineNumber.foreground": "#2a5570",
+            "editorLineNumber.activeForeground": "#00d4ff",
+            "editorIndentGuide.background": "#0d2540",
+            "editorIndentGuide.activeBackground": "#00a8cc",
           },
         });
         ideState.monacoLoaded = true;
@@ -2413,11 +2413,11 @@ function createMonacoInstance() {
     ideState.monacoEditor = monaco.editor.create(container, {
       value: "// Select a file from the Project Explorer to edit...",
       language: "plaintext",
-      theme: "clanker-dark",
+      theme: "clanker-scifi",
       automaticLayout: true,
-      fontSize: ideState.fontSize || 13,
+      fontSize: ideState.fontSize,
       wordWrap: ideState.wordWrap,
-      fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace",
+      fontFamily: "'Share Tech Mono', 'Courier New', monospace",
       minimap: { enabled: true, maxColumn: 80 },
       scrollBeyondLastLine: false,
       renderWhitespace: "selection",
@@ -2593,20 +2593,8 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
   const fallback = document.getElementById("fallback-editor-textarea");
   if (fallback) fallback.value = "";
 
-  const fpEl = document.getElementById("ide-status-filepath");
-  if (fpEl) fpEl.textContent = "NO FILE LOADED";
-  const pillEl = document.getElementById("ide-active-file-pill");
-  if (pillEl) pillEl.textContent = "NO ACTIVE FILE";
-
-  const projName = folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
-  const topDisplay = document.getElementById("topbar-project-display");
-  if (topDisplay) topDisplay.textContent = projName;
-  const wsStatus = document.getElementById("ide-status-workspace-name");
-  if (wsStatus) wsStatus.textContent = projName;
-  const emptyLabel = document.getElementById("empty-workspace-label");
-  if (emptyLabel) emptyLabel.textContent = `Workspace: ${projName}`;
-  const sidebarLabel = document.getElementById("sidebar-project-label");
-  if (sidebarLabel) sidebarLabel.textContent = `${projName.toUpperCase()} FILES`;
+  document.getElementById("ide-status-filepath").textContent = "NO FILE LOADED";
+  document.getElementById("ide-active-file-pill").textContent = "NO ACTIVE FILE";
 
   // ALWAYS match terminal folder path to selected workspace repository
   updateTerminalCwdPill(folderPath);
@@ -2829,12 +2817,9 @@ async function openFileInTab(filePath, targetLine = null) {
     }
   }
 
-  const fpEl = document.getElementById("ide-status-filepath");
-  if (fpEl) fpEl.textContent = tab.path;
-  const langEl = document.getElementById("ide-status-lang");
-  if (langEl) langEl.textContent = tab.language.toUpperCase();
-  const pillEl = document.getElementById("ide-active-file-pill");
-  if (pillEl) pillEl.textContent = tab.name;
+  document.getElementById("ide-status-filepath").textContent = tab.path;
+  document.getElementById("ide-status-lang").textContent = tab.language.toUpperCase();
+  document.getElementById("ide-active-file-pill").textContent = tab.name;
 
   document.querySelectorAll(".tree-node").forEach((n) => {
     n.classList.toggle("active", n.dataset.path === tab.path);
@@ -2846,12 +2831,11 @@ async function openFileInTab(filePath, targetLine = null) {
 }
 
 function renderIdeTabs() {
-  const bar = document.getElementById("tabs-track") || document.getElementById("ide-tabs-bar");
+  const bar = document.getElementById("ide-tabs-bar");
   const noTabs = document.getElementById("ide-no-tabs-notice");
-  const welcome = document.getElementById("ide-empty-welcome");
   if (!bar) return;
 
-  bar.querySelectorAll(".editor-tab, .ide-tab").forEach((t) => t.remove());
+  bar.querySelectorAll(".ide-tab").forEach((t) => t.remove());
 
   const anyDirty = ideState.openTabs.some((t) => t.isDirty);
   const mDot = document.getElementById("ide-m-dirty-dot");
@@ -2859,39 +2843,15 @@ function renderIdeTabs() {
 
   if (ideState.openTabs.length === 0) {
     if (noTabs) noTabs.style.display = "block";
-    if (welcome) welcome.style.display = "flex";
-  } else {
-    if (noTabs) noTabs.style.display = "none";
-    if (welcome) welcome.style.display = "none";
+    return;
   }
-
-  // Update open editors sublist in sidebar
-  const sublist = document.getElementById("ide-open-editors-sublist");
-  const countBadge = document.getElementById("ide-tabs-count");
-  if (countBadge) countBadge.textContent = ideState.openTabs.length;
-  if (sublist) {
-    sublist.innerHTML = "";
-    ideState.openTabs.forEach((tab) => {
-      const row = document.createElement("div");
-      row.className = `conv-item ${tab.path === ideState.activeTabPath ? "active" : ""}`;
-      row.innerHTML = `
-        <span style="display:flex;align-items:center;gap:6px;overflow:hidden">
-          <span>${getFileIcon(tab.name.slice(tab.name.lastIndexOf(".")), false)}</span>
-          <span class="conv-title">${tab.name}</span>
-        </span>
-        <span style="font-size:10px;color:var(--yellow)">${tab.isDirty ? "●" : ""}</span>
-      `;
-      row.onclick = () => openFileInTab(tab.path);
-      sublist.appendChild(row);
-    });
-  }
+  if (noTabs) noTabs.style.display = "none";
 
   ideState.openTabs.forEach((tab) => {
     const tabEl = document.createElement("div");
-    tabEl.className = `editor-tab ${tab.path === ideState.activeTabPath ? "active" : ""}`;
+    tabEl.className = `ide-tab ${tab.path === ideState.activeTabPath ? "active" : ""}`;
 
     const icon = document.createElement("span");
-    icon.className = "tab-icon";
     icon.textContent = getFileIcon(tab.name.slice(tab.name.lastIndexOf(".")), false);
     tabEl.appendChild(icon);
 
@@ -2901,13 +2861,13 @@ function renderIdeTabs() {
 
     if (tab.isDirty) {
       const dot = document.createElement("span");
-      dot.className = "tab-dirty-dot";
+      dot.className = "ide-tab-dirty";
       tabEl.appendChild(dot);
     }
 
     const closeBtn = document.createElement("span");
-    closeBtn.className = "tab-close-btn";
-    closeBtn.textContent = "✕";
+    closeBtn.className = "ide-tab-close";
+    closeBtn.textContent = "×";
     closeBtn.title = "Close tab";
     closeBtn.onclick = (e) => {
       e.stopPropagation();
