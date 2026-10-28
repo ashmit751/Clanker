@@ -156,6 +156,25 @@ def build_system_message(db: Session, user_query: str = "") -> str:
     if proj_context:
         parts.append(f"\n## Active Project Context\n{proj_context}")
 
+    # ── Layer 5: Engineering Blueprints & Reference Guidance ─────────────────
+    if user_query:
+        try:
+            from app.services.reference_library_service import reference_library_service
+            matched_bp = reference_library_service.match_blueprint_for_request(user_query)
+            if matched_bp:
+                parts.append(
+                    f"\n## Recommended Engineering Blueprint: {matched_bp['title']}\n"
+                    f"- Blueprint ID: `{matched_bp['id']}`\n"
+                    f"- Project Type: {matched_bp['project_type']}\n"
+                    f"- Description: {matched_bp['description']}\n"
+                    f"- Recommended Structure: {', '.join(matched_bp.get('structure', [])[:8])}\n"
+                    f"- Setup Commands: {', '.join(matched_bp.get('setup_commands', []))}\n"
+                    f"- Guidance: {matched_bp.get('design_guidelines', '')}\n"
+                    f"- Clanker Tip: You can import starter files using `import_project_blueprint(blueprint_id='{matched_bp['id']}')` or search reference code with `search_reference_library`."
+                )
+        except Exception as e:
+            logger.debug(f"Blueprint context match skipped: {e}")
+
     # Active projects overview
     projects = project_service.list_projects(db, status="active")
     if projects:

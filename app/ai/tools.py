@@ -137,12 +137,16 @@ class ToolRegistry:
             props = schema.get("properties", {})
             req = schema.get("required", [])
             args_list = []
-            for p_name, p_info in props.items():
-                p_type = p_info.get("type", "str")
-                if p_name in req:
-                    args_list.append(f"{p_name}: {p_type}")
-                else:
-                    args_list.append(f"{p_name}: {p_type} = opt")
+            if props:
+                for p_name, p_info in props.items():
+                    p_type = p_info.get("type", "str") if isinstance(p_info, dict) else str(p_info)
+                    if p_name in req:
+                        args_list.append(f"{p_name}: {p_type}")
+                    else:
+                        args_list.append(f"{p_name}: {p_type} = opt")
+            elif isinstance(schema, dict):
+                for p_name, p_desc in schema.items():
+                    args_list.append(f"{p_name}: {p_desc}")
             arg_str = ", ".join(args_list)
             desc = meta.get("description", "").strip()
             lines.append(f"- **{name}({arg_str})**: {desc}")
@@ -1571,6 +1575,158 @@ def cancel_scheduled_post(db: Session, draft_id: str) -> dict:
         "draft_id": post.draft_id,
         "message": f"Successfully cancelled post #{post.id} ('{post.title}').",
     }
+
+
+# ─── Reference Library & Blueprints Tools ────────────────────────────────────
+
+@registry.register(
+    "search_reference_library",
+    "Search code patterns, snippets, architectures, and libraries in Clanker's isolated engineering reference library.",
+    {
+        "query": "string (required) — keywords, component names, API patterns, or algorithms to search for",
+        "framework": "string (optional) — filter by framework (e.g. react, vite, fastapi, threejs)",
+        "language": "string (optional) — filter by language (e.g. typescript, python, javascript)",
+        "category": "string (optional) — filter by category (e.g. component, config, routing, api, test)",
+        "limit": "integer (optional, default: 5) — maximum number of snippet results",
+    },
+)
+def search_reference_library(
+    db: Session,
+    query: str,
+    framework: str = "",
+    language: str = "",
+    category: str = "",
+    limit: int = 5,
+) -> dict:
+    from app.services.reference_library_service import reference_library_service
+
+    results = reference_library_service.search_references(
+        query=query,
+        framework=framework or None,
+        language=language or None,
+        category=category or None,
+        limit=limit,
+    )
+    return {
+        "query": query,
+        "result_count": len(results),
+        "snippets": results,
+    }
+
+
+@registry.register(
+    "read_reference_file",
+    "Safely read a source file or manifest from an indexed reference repository with license and attribution notice.",
+    {
+        "repo_id": "string (required) — repository ID from reference library (e.g. react-ts-vite-reference)",
+        "rel_path": "string (required) — relative path of the file to inspect (e.g. src/App.tsx, package.json)",
+        "max_lines": "integer (optional, default: 200) — maximum lines to read",
+    },
+)
+def read_reference_file(
+    db: Session,
+    repo_id: str,
+    rel_path: str,
+    max_lines: int = 200,
+) -> dict:
+    from app.services.reference_library_service import reference_library_service
+
+    try:
+        return reference_library_service.read_reference_file(
+            repo_id=repo_id,
+            rel_path=rel_path,
+            max_lines=max_lines,
+        )
+    except Exception as e:
+        return {"error": f"Failed to read reference file '{repo_id}/{rel_path}': {e}"}
+
+
+@registry.register(
+    "list_project_blueprints",
+    "List curated engineering blueprints for common software project types (React, Next.js, FastAPI, Three.js, etc.).",
+    {
+        "category": "string (optional) — filter by project type (e.g. frontend, backend, fullstack, automation, cli, desktop, ml, mobile)",
+    },
+)
+def list_project_blueprints(
+    db: Session,
+    category: str = "",
+) -> dict:
+    from app.services.reference_library_service import reference_library_service
+
+    blueprints = reference_library_service.list_blueprints(category=category or None)
+    summary = [
+        {
+            "id": b["id"],
+            "title": b["title"],
+            "project_type": b["project_type"],
+            "description": b["description"],
+            "setup_commands": b.get("setup_commands", []),
+        }
+        for b in blueprints
+    ]
+    return {
+        "count": len(summary),
+        "blueprints": summary,
+    }
+
+
+@registry.register(
+    "get_project_blueprint",
+    "Retrieve the full specification, directory structure, dependencies, and setup commands of a curated project blueprint.",
+    {
+        "blueprint_id": "string (required) — blueprint identifier (e.g. react-ts-website, fastapi-backend, threejs-3d-website)",
+    },
+)
+def get_project_blueprint(
+    db: Session,
+    blueprint_id: str,
+) -> dict:
+    from app.services.reference_library_service import reference_library_service
+
+    bp = reference_library_service.get_blueprint(blueprint_id)
+    if not bp:
+        return {"error": f"Blueprint '{blueprint_id}' not found. Use list_project_blueprints to see available IDs."}
+    return {
+        "id": bp["id"],
+        "title": bp["title"],
+        "project_type": bp["project_type"],
+        "description": bp["description"],
+        "structure": bp.get("structure", []),
+        "prerequisites": bp.get("prerequisites", []),
+        "setup_commands": bp.get("setup_commands", []),
+        "test_commands": bp.get("test_commands", []),
+        "design_guidelines": bp.get("design_guidelines", ""),
+        "file_names": list(bp.get("files", {}).keys()),
+    }
+
+
+@registry.register(
+    "import_project_blueprint",
+    "Safely scaffold a curated blueprint into the active project workspace without overwriting existing files unless requested.",
+    {
+        "blueprint_id": "string (required) — blueprint identifier to scaffold",
+        "overwrite": "boolean (optional, default: false) — whether to overwrite conflicting files",
+    },
+)
+def import_project_blueprint(
+    db: Session,
+    blueprint_id: str,
+    overwrite: bool = False,
+) -> dict:
+    from app.services.reference_library_service import reference_library_service
+    from app.services.workspace_service import workspace_service
+
+    target_dir = workspace_service.get_active_workspace()
+    try:
+        return reference_library_service.import_blueprint(
+            blueprint_id=blueprint_id,
+            target_dir=target_dir,
+            overwrite=overwrite,
+        )
+    except Exception as e:
+        return {"error": f"Failed to import blueprint '{blueprint_id}': {e}"}
+
 
 
 
