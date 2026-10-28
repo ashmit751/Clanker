@@ -389,6 +389,10 @@
                 <span class="ide-btn-icon">🤖</span>
                 <span class="ide-btn-label">ASSISTANT</span>
               </button>
+              <button class="ide-tool-btn ide-panel-toggle" id="toggle-references-btn" onclick="openReferenceLibraryModal()" title="Engineering Reference Library & Blueprints">
+                <span class="ide-btn-icon">📚</span>
+                <span class="ide-btn-label">REFERENCES</span>
+              </button>
             </div>
           </div>
 
@@ -585,6 +589,7 @@
                 <button class="ide-drawer-tab" id="drawer-tab-commits" onclick="switchDrawerTab('commits')">COMMITS</button>
                 <button class="ide-drawer-tab" id="drawer-tab-checkpoints" onclick="switchDrawerTab('checkpoints')">CHECKPOINTS</button>
                 <button class="ide-drawer-tab" id="drawer-tab-diagnostics" onclick="switchDrawerTab('diagnostics')">DIAGNOSTICS</button>
+                <button class="ide-drawer-tab" id="drawer-tab-references" onclick="switchDrawerTab('references')">📚 REFERENCES</button>
               </div>
               <div class="ide-drawer-actions">
                 <button class="ide-drawer-tool-btn" id="btn-toggle-drawer-max" onclick="toggleDrawerMaximize()" title="Expand / Maximize Terminal All The Way Down">🗖 MAX</button>
@@ -710,6 +715,23 @@
                 </div>
                 <div id="ide-diagnostics-container" style="flex:1;overflow-y:auto">
                   <pre class="ide-diagnostics-log" id="ide-diagnostics-log">Loading system diagnostics...</pre>
+                </div>
+              </div>
+              <div class="ide-drawer-view" id="drawer-view-references">
+                <div class="ide-git-controls-bar">
+                  <span class="ide-git-label">ENGINEERING REFERENCE LIBRARY:</span>
+                  <div class="ide-git-controls-right">
+                    <button class="ide-mini-btn" onclick="openReferenceLibraryModal()">⚡ BROWSE & IMPORT</button>
+                    <button class="ide-mini-btn" onclick="loadReferenceRepos()">🔄 REFRESH REPOS</button>
+                  </div>
+                </div>
+                <div class="ide-command-runner-row" style="margin: 8px 12px;">
+                  <span class="prompt-prefix">📚</span>
+                  <input type="text" class="ide-cmd-input" id="ide-reference-drawer-search" placeholder="Search reference library snippets (e.g. threejs canvas, fastapi auth, react vite)..." onkeydown="handleReferenceSearchKey(event)" />
+                  <button class="ide-cmd-exec-btn" onclick="executeReferenceSnippetSearch()">SEARCH</button>
+                </div>
+                <div id="ide-reference-drawer-results" style="flex:1;overflow-y:auto;padding:8px 12px">
+                  <div class="empty-state">SEARCH CODE PATTERNS OR CLICK 'BROWSE & IMPORT' TO VIEW BLUEPRINTS</div>
                 </div>
               </div>
             </div>
@@ -1604,6 +1626,121 @@
       <button class="btn btn-ghost" onclick="closeModal('modal-project-info')">CLOSE</button>
     </div>
   </div>
+</div>
+
+<!-- Engineering Reference Library & Blueprints Modal -->
+<div class="modal-overlay" id="modal-reference-library">
+  <div class="modal" style="width:900px;max-width:95vw;max-height:88vh;display:flex;flex-direction:column">
+    <div class="modal-header">
+      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
+        <span>📚</span> ENGINEERING REFERENCE LIBRARY & BLUEPRINTS
+      </div>
+      <button class="modal-close" onclick="closeModal('modal-reference-library')">×</button>
+    </div>
+    
+    <!-- Sub-navigation tabs -->
+    <div class="ide-drawer-tabs" style="border-bottom:1px solid var(--border);padding:0 12px;background:var(--card)">
+      <button class="ide-drawer-tab active" id="ref-tab-blueprints" onclick="switchRefModalTab('blueprints')">⚡ BLUEPRINTS (13)</button>
+      <button class="ide-drawer-tab" id="ref-tab-repos" onclick="switchRefModalTab('repos')">📦 REFERENCE REPOSITORIES</button>
+      <button class="ide-drawer-tab" id="ref-tab-search" onclick="switchRefModalTab('search')">🔍 CODE SEARCH</button>
+    </div>
+
+    <div class="modal-body" style="flex:1;overflow-y:auto;padding:16px" id="reference-modal-body">
+      
+      <!-- Tab 1: Blueprints -->
+      <div id="ref-view-blueprints">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div>
+            <div style="font-size:13px;font-weight:600;color:var(--text-primary)">Curated Project Blueprints</div>
+            <div style="font-size:11px;color:var(--text-muted)">Import production-tested architectural foundations directly into your active workspace.</div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <select class="ide-select-mini" id="ref-blueprint-filter" onchange="filterBlueprintsCategory(this.value)">
+              <option value="">All Categories</option>
+              <option value="frontend">Frontend</option>
+              <option value="backend">Backend</option>
+              <option value="fullstack">Full-Stack</option>
+              <option value="automation">Automation</option>
+              <option value="cli">CLI Tool</option>
+              <option value="desktop">Desktop</option>
+              <option value="ml">Machine Learning</option>
+              <option value="mobile">Mobile PWA</option>
+            </select>
+          </div>
+        </div>
+        <div id="ref-blueprints-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:12px">
+          <div class="empty-state">LOADING BLUEPRINTS...</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Reference Repos -->
+      <div id="ref-view-repos" style="display:none">
+        <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:12px;margin-bottom:16px">
+          <div style="font-size:12px;font-weight:600;margin-bottom:8px;color:var(--cyan)">CLONE PUBLIC REPOSITORY BY URL</div>
+          <div style="display:flex;gap:8px">
+            <input type="text" class="form-input" id="ref-clone-url-input" placeholder="https://github.com/owner/repository.git" style="flex:1" />
+            <input type="text" class="form-input" id="ref-clone-name-input" placeholder="Custom name (optional)" style="width:180px" />
+            <button class="btn btn-secondary active-cyan" onclick="submitCloneReferenceRepo()" id="btn-ref-clone">
+              ⬇ CLONE & INDEX
+            </button>
+          </div>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:6px">
+            Cloned references are isolated in <code>data/reference_library/</code> and never modified by agent workspace tools. Licenses (SPDX) and attribution are strictly preserved.
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span style="font-size:12px;font-weight:600">INDEXED REFERENCE REPOSITORIES</span>
+          <button class="ide-mini-btn" onclick="loadReferenceRepos()">🔄 REFRESH LIST</button>
+        </div>
+        <div id="ref-repos-list" style="display:flex;flex-direction:column;gap:8px">
+          <div class="empty-state">LOADING REPOSITORIES...</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Code Search -->
+      <div id="ref-view-search" style="display:none">
+        <div style="display:flex;gap:8px;margin-bottom:12px">
+          <input type="text" class="form-input" id="ref-search-modal-input" placeholder="Search code, components, symbols (e.g. Three.js scene, FastAPI APIRouter, Tailwind button)..." style="flex:1" onkeydown="handleRefModalSearchKey(event)" />
+          <button class="btn btn-secondary active-cyan" onclick="submitRefModalSearch()">SEARCH</button>
+        </div>
+        <div id="ref-search-modal-results" style="display:flex;flex-direction:column;gap:10px">
+          <div class="empty-state">ENTER A QUERY TO SEARCH SNIPPETS ACROSS ALL INDEXED REFERENCES</div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="modal-footer" style="justify-content:space-between">
+      <div id="ref-modal-status-text" style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">Ready</div>
+      <button class="btn btn-ghost" onclick="closeModal('modal-reference-library')">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<!-- Blueprint Preview & Import Modal -->
+<div class="modal-overlay" id="modal-blueprint-preview">
+  <div class="modal" style="width:720px;max-width:92vw;max-height:85vh;display:flex;flex-direction:column">
+    <div class="modal-header">
+      <div class="modal-title" id="bp-preview-title">BLUEPRINT PREVIEW</div>
+      <button class="modal-close" onclick="closeModal('modal-blueprint-preview')">×</button>
+    </div>
+    <div class="modal-body" style="flex:1;overflow-y:auto;padding:16px" id="bp-preview-body">
+      Loading blueprint details...
+    </div>
+    <div class="modal-footer" style="justify-content:space-between">
+      <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted);cursor:pointer">
+        <input type="checkbox" id="bp-import-overwrite" /> Overwrite existing files
+      </label>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="closeModal('modal-blueprint-preview')">CANCEL</button>
+        <button class="btn btn-primary" id="btn-confirm-import-bp" onclick="confirmImportActiveBlueprint()">
+          ⚡ IMPORT TO ACTIVE WORKSPACE
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
 <!-- Project Trust & Security Policy Modal -->
 <div class="modal-overlay" id="modal-project-trust" style="display:none">
   <div class="modal" style="width:540px;max-width:92vw">

@@ -141,58 +141,75 @@ class ReferenceLibraryService:
 
     # ─── License Inspection ──────────────────────────────────────────────────
 
-    def inspect_license(self, repo_dir: Path) -> Dict[str, Any]:
-        """Inspect repository license files to identify SPDX license and attribution."""
-        license_files = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md"]
-        for fname in license_files:
-            l_path = repo_dir / fname
-            if l_path.exists() and l_path.is_file():
-                try:
-                    text = l_path.read_text(encoding="utf-8", errors="ignore")
-                    text_lower = text.lower()
+    def inspect_license(self, repo_dir_or_text: Path | str) -> Dict[str, Any]:
+        """Inspect repository license files or direct text to identify SPDX license and attribution."""
+        text = ""
+        license_file = None
+        repo_name = "Reference Repository"
 
-                    spdx = "Unknown"
-                    is_permissive = True
-                    is_copyleft = False
+        if isinstance(repo_dir_or_text, str) and ("\n" in repo_dir_or_text or len(repo_dir_or_text) > 120 or not Path(repo_dir_or_text).is_dir()):
+            text = repo_dir_or_text
+        else:
+            repo_path = Path(repo_dir_or_text)
+            repo_name = repo_path.name
+            license_files = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md"]
+            for fname in license_files:
+                l_path = repo_path / fname
+                if l_path.exists() and l_path.is_file():
+                    try:
+                        text = l_path.read_text(encoding="utf-8", errors="ignore")
+                        license_file = fname
+                        break
+                    except Exception as e:
+                        logger.warning(f"Error reading license file in {repo_path}: {e}")
 
-                    if "mit license" in text_lower or "the mit license" in text_lower:
-                        spdx = "MIT"
-                    elif "apache license" in text_lower or "version 2.0" in text_lower:
-                        spdx = "Apache-2.0"
-                    elif "bsd 3-clause" in text_lower or "bsd-3-clause" in text_lower:
-                        spdx = "BSD-3-Clause"
-                    elif "bsd 2-clause" in text_lower:
-                        spdx = "BSD-2-Clause"
-                    elif "mozilla public license" in text_lower:
-                        spdx = "MPL-2.0"
-                        is_permissive = False
-                        is_copyleft = True
-                    elif "general public license" in text_lower or "gnu gpl" in text_lower:
-                        spdx = "GPL-3.0"
-                        is_permissive = False
-                        is_copyleft = True
-                    elif "unlicense" in text_lower:
-                        spdx = "Unlicense"
+        if text:
+            text_lower = text.lower()
+            spdx = "Unknown"
+            is_permissive = True
+            is_copyleft = False
 
-                    # Extract copyright holder
-                    copyright_match = re.search(r"copyright\s*(?:\(c\))?\s*[\d\-, ]+([^\n\r]+)", text, re.IGNORECASE)
-                    attribution = copyright_match.group(0).strip() if copyright_match else f"Copyright (c) {repo_dir.name}"
+            if "mit license" in text_lower or "the mit license" in text_lower:
+                spdx = "MIT"
+            elif "apache license" in text_lower or "version 2.0" in text_lower:
+                spdx = "Apache-2.0"
+            elif "bsd 3-clause" in text_lower or "bsd-3-clause" in text_lower:
+                spdx = "BSD-3-Clause"
+            elif "bsd 2-clause" in text_lower:
+                spdx = "BSD-2-Clause"
+            elif "mozilla public license" in text_lower:
+                spdx = "MPL-2.0"
+                is_permissive = False
+                is_copyleft = True
+            elif "general public license" in text_lower or "gnu gpl" in text_lower:
+                spdx = "GPL-3.0"
+                is_permissive = False
+                is_copyleft = True
+            elif "unlicense" in text_lower:
+                spdx = "Unlicense"
 
-                    return {
-                        "license": spdx,
-                        "license_permissive": is_permissive,
-                        "is_copyleft": is_copyleft,
-                        "attribution_notice": attribution,
-                        "license_file": fname,
-                    }
-                except Exception as e:
-                    logger.warning(f"Error reading license file in {repo_dir}: {e}")
+            copyright_match = re.search(r"copyright\s*(?:\(c\))?\s*[\d\-, ]+([^\n\r]+)", text, re.IGNORECASE)
+            attribution = copyright_match.group(0).strip() if copyright_match else f"Copyright (c) {repo_name}"
+
+            return {
+                "license": spdx,
+                "spdx_id": spdx,
+                "permissive": is_permissive,
+                "license_permissive": is_permissive,
+                "copyleft": is_copyleft,
+                "is_copyleft": is_copyleft,
+                "attribution_notice": attribution,
+                "license_file": license_file,
+            }
 
         return {
             "license": "Unknown / Unspecified",
+            "spdx_id": "Unknown",
+            "permissive": False,
             "license_permissive": False,
+            "copyleft": False,
             "is_copyleft": False,
-            "attribution_notice": f"Attribution required: see original repository ({repo_dir.name})",
+            "attribution_notice": f"Attribution required: see original repository ({repo_name})",
             "license_file": None,
         }
 
@@ -536,6 +553,8 @@ class ReferenceLibraryService:
                     r["design_patterns"] = json.loads(r["design_patterns"] or "[]")
                 except Exception:
                     r["design_patterns"] = []
+                r["license_spdx"] = r.get("license", "Unknown")
+                r["license_copyleft"] = not bool(r.get("license_permissive", 1))
                 r["local_exists"] = Path(r["local_path"]).exists()
 
             return rows
@@ -565,6 +584,9 @@ class ReferenceLibraryService:
             except Exception:
                 repo["design_patterns"] = []
 
+            repo["license_spdx"] = repo.get("license", "Unknown")
+            repo["license_copyleft"] = not bool(repo.get("license_permissive", 1))
+
             # Retrieve file list
             cur.execute("""
                 SELECT file_path, category, language, summary
@@ -575,41 +597,48 @@ class ReferenceLibraryService:
             conn.close()
             return repo
 
-    def delete_repository(self, repo_id: int, delete_files: bool = True) -> Dict[str, Any]:
+    def delete_repository(self, repo_id: int | str, delete_files: bool = True) -> Dict[str, Any]:
         """Delete repository from index and optionally remove local disk files."""
         with self._lock:
             conn = self._get_connection()
             cur = conn.cursor()
-            cur.execute("SELECT name, local_path FROM reference_repos WHERE id = ?", (repo_id,))
+            if isinstance(repo_id, int) or str(repo_id).isdigit():
+                cur.execute("SELECT id, name, local_path FROM reference_repos WHERE id = ?", (int(repo_id),))
+            else:
+                cur.execute("SELECT id, name, local_path FROM reference_repos WHERE name = ?", (str(repo_id),))
             row = cur.fetchone()
             if not row:
                 conn.close()
-                raise FileNotFoundError(f"Reference repository id '{repo_id}' not found.")
+                raise FileNotFoundError(f"Reference repository '{repo_id}' not found.")
 
+            numeric_id = row["id"]
             name = row["name"]
             local_path = Path(row["local_path"])
 
-            cur.execute("DELETE FROM reference_snippets WHERE repo_id = ?", (repo_id,))
-            cur.execute("DELETE FROM reference_repos WHERE id = ?", (repo_id,))
+            cur.execute("DELETE FROM reference_snippets WHERE repo_id = ?", (numeric_id,))
+            cur.execute("DELETE FROM reference_repos WHERE id = ?", (numeric_id,))
             conn.commit()
             conn.close()
 
             if delete_files and local_path.exists():
                 shutil.rmtree(local_path, ignore_errors=True)
 
-            return {"success": True, "repo_id": repo_id, "name": name, "deleted_disk": delete_files}
+            return {"success": True, "repo_id": numeric_id, "name": name, "deleted_disk": delete_files}
 
-    def refresh_repository(self, repo_id: int) -> Dict[str, Any]:
+    def refresh_repository(self, repo_id: int | str) -> Dict[str, Any]:
         """Re-scan local files and update reference index."""
         with self._lock:
             conn = self._get_connection()
             cur = conn.cursor()
-            cur.execute("SELECT name, url, local_path FROM reference_repos WHERE id = ?", (repo_id,))
+            if isinstance(repo_id, int) or str(repo_id).isdigit():
+                cur.execute("SELECT id, name, url, local_path FROM reference_repos WHERE id = ?", (int(repo_id),))
+            else:
+                cur.execute("SELECT id, name, url, local_path FROM reference_repos WHERE name = ?", (str(repo_id),))
             row = cur.fetchone()
             conn.close()
 
             if not row:
-                raise FileNotFoundError(f"Reference repo id '{repo_id}' not found.")
+                raise FileNotFoundError(f"Reference repo '{repo_id}' not found.")
 
             local_path = Path(row["local_path"])
             if not local_path.exists():
@@ -667,20 +696,29 @@ class ReferenceLibraryService:
         scored: List[Tuple[Dict[str, Any], float]] = []
         for r in rows:
             score = 0.0
+            repo_name_lower = r["repo_name"].lower()
             path_lower = r["file_path"].lower()
             content_lower = r["content"].lower()
             symbols_lower = (r["symbols"] or "").lower()
             framework_lower = (r["framework"] or "").lower()
+            summary_lower = (r["summary"] or "").lower()
 
             # Direct term matches
             for t in terms:
-                if t in path_lower:
+                # Variations
+                base_t = t.removesuffix("js") if t.endswith("js") and len(t) > 4 else t
+
+                if t in repo_name_lower or base_t in repo_name_lower:
+                    score += 45.0
+                if t in path_lower or base_t in path_lower:
                     score += 40.0
-                if t in symbols_lower:
+                if t in symbols_lower or base_t in symbols_lower:
                     score += 35.0
-                if t in framework_lower:
+                if t in framework_lower or base_t in framework_lower:
+                    score += 30.0
+                if t in summary_lower or base_t in summary_lower:
                     score += 25.0
-                occ = content_lower.count(t)
+                occ = content_lower.count(t) or content_lower.count(base_t)
                 if occ > 0:
                     score += min(30.0, occ * 4.0)
 
@@ -688,38 +726,65 @@ class ReferenceLibraryService:
             if framework and framework.lower() in framework_lower:
                 score += 50.0
 
-            if score >= 15.0:
+            if score >= 10.0:
                 scored.append((r, score))
 
         scored.sort(key=lambda x: x[1], reverse=True)
         results = []
         for item, sc in scored[:limit]:
             item["relevance_score"] = round(sc, 1)
+            item["score"] = item["relevance_score"]
+            item["code"] = item["content"]
+            item["rel_path"] = item["file_path"]
+            item["license_spdx"] = item.get("license", "Unknown")
             results.append(item)
 
         return results
 
-    def read_reference_file(self, repo_name: str, file_path: str) -> Dict[str, Any]:
+    def read_reference_file(
+        self,
+        repo_name: str = "",
+        file_path: str = "",
+        repo_id: str = "",
+        rel_path: str = "",
+        max_lines: int = 300,
+    ) -> Dict[str, Any]:
         """
         Safely read a specific reference file with license attribution header.
+        Supports both (repo_name, file_path) and (repo_id, rel_path).
         """
-        target = self.get_reference_root() / repo_name / file_path
+        repo_key = repo_id or repo_name
+        file_key = rel_path or file_path
+        if not repo_key or not file_key:
+            raise ValueError("Repository name/id and file path must be provided.")
+
+        target = self.get_reference_root() / repo_key / file_key
         is_safe, resolved, err = self.validate_reference_path(target)
         if not is_safe:
             raise PermissionError(err)
         if not resolved.exists() or not resolved.is_file():
-            raise FileNotFoundError(f"Reference file '{file_path}' in repo '{repo_name}' not found.")
+            raise FileNotFoundError(f"Reference file '{file_key}' in repo '{repo_key}' not found.")
 
         raw_content = resolved.read_text(encoding="utf-8", errors="replace")
-        lic_info = self.inspect_license(self.get_reference_root() / repo_name)
+        lines = raw_content.splitlines()
+        if len(lines) > max_lines:
+            content = "\n".join(lines[:max_lines]) + f"\n... [{len(lines) - max_lines} lines truncated] ..."
+        else:
+            content = raw_content
+
+        lic_info = self.inspect_license(self.get_reference_root() / repo_key)
 
         return {
-            "repo_name": repo_name,
-            "file_path": file_path,
+            "success": True,
+            "repo_id": repo_key,
+            "repo_name": repo_key,
+            "file_path": file_key,
+            "rel_path": file_key,
             "license": lic_info["license"],
+            "license_spdx": lic_info.get("spdx_id", lic_info["license"]),
             "attribution": lic_info["attribution_notice"],
             "size": resolved.stat().st_size,
-            "content": raw_content,
+            "content": content,
         }
 
     # ─── Curated Blueprints ──────────────────────────────────────────────────

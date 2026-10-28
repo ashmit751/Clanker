@@ -3090,7 +3090,7 @@ function toggleIdePanel(panelName) {
 }
 
 function switchDrawerTab(tabName) {
-  const tabs = ["output", "search", "git", "commits", "checkpoints", "diagnostics"];
+  const tabs = ["output", "search", "git", "commits", "checkpoints", "diagnostics", "references"];
   tabs.forEach((t) => {
     const tabEl = document.getElementById(`drawer-tab-${t}`);
     const viewEl = document.getElementById(`drawer-view-${t}`);
@@ -3116,6 +3116,8 @@ function switchDrawerTab(tabName) {
     refreshCheckpoints();
   } else if (tabName === "diagnostics") {
     loadDiagnostics();
+  } else if (tabName === "references") {
+    setTimeout(() => document.getElementById("ide-reference-drawer-search")?.focus(), 80);
   }
 }
 
@@ -5780,6 +5782,20 @@ function getCommandPaletteList() {
       action: () => showProjectInfoModal(),
     },
     {
+      id: "reference-library",
+      title: "References: Browse Reference Library & Blueprints",
+      category: "REFERENCES",
+      shortcut: "Ctrl+Shift+R",
+      action: () => openReferenceLibraryModal("blueprints"),
+    },
+    {
+      id: "reference-search",
+      title: "References: Search Code Snippets & Patterns",
+      category: "REFERENCES",
+      shortcut: "",
+      action: () => openReferenceLibraryModal("search"),
+    },
+    {
       id: "toggle-wrap",
       title: "Editor: Toggle Word Wrap",
       category: "EDITOR",
@@ -7337,6 +7353,391 @@ function finishWizardAndOpenIde() {
   closeModal("modal-local-ai-setup");
   showPage("ide");
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ENGINEERING REFERENCE LIBRARY & BLUEPRINTS
+// ═════════════════════════════════════════════════════════════════════════════
+
+let currentActiveBlueprintId = null;
+let cachedBlueprintsList = [];
+
+function openReferenceLibraryModal(defaultTab = "blueprints") {
+  openModal("modal-reference-library");
+  switchRefModalTab(defaultTab);
+  loadReferenceBlueprints();
+  loadReferenceRepos();
+}
+
+function switchRefModalTab(tab) {
+  const tabs = ["blueprints", "repos", "search"];
+  tabs.forEach((t) => {
+    const btn = document.getElementById(`ref-tab-${t}`);
+    const view = document.getElementById(`ref-view-${t}`);
+    if (btn) btn.classList.toggle("active", t === tab);
+    if (view) view.style.display = t === tab ? "block" : "none";
+  });
+  if (tab === "search") {
+    setTimeout(() => document.getElementById("ref-search-modal-input")?.focus(), 80);
+  }
+}
+
+async function loadReferenceBlueprints(category = "") {
+  const container = document.getElementById("ref-blueprints-grid");
+  if (!container) return;
+  try {
+    const url = category ? `/api/references/blueprints?category=${encodeURIComponent(category)}` : "/api/references/blueprints";
+    const res = await fetch(url);
+    const data = await res.json();
+    cachedBlueprintsList = data;
+    renderBlueprintsGrid(data);
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state">Failed to load blueprints: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function filterBlueprintsCategory(category) {
+  loadReferenceBlueprints(category);
+}
+
+function renderBlueprintsGrid(blueprints) {
+  const container = document.getElementById("ref-blueprints-grid");
+  if (!container) return;
+  if (!blueprints || blueprints.length === 0) {
+    container.innerHTML = `<div class="empty-state">No blueprints found in this category.</div>`;
+    return;
+  }
+
+  container.innerHTML = blueprints.map((bp) => {
+    const typeColors = {
+      frontend: "var(--cyan)",
+      backend: "var(--accent-green, #10b981)",
+      fullstack: "var(--accent-purple, #a855f7)",
+      automation: "var(--amber, #f59e0b)",
+      cli: "var(--text-primary)",
+      desktop: "var(--blue, #3b82f6)",
+      ml: "var(--pink, #ec4899)",
+      mobile: "var(--emerald, #10b981)",
+    };
+    const col = typeColors[bp.project_type] || "var(--cyan)";
+
+    return `
+      <div class="card" style="background:var(--void);border:1px solid var(--border);border-radius:6px;padding:12px;display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span style="font-size:10px;font-family:var(--font-mono);font-weight:700;color:${col};text-transform:uppercase;padding:2px 6px;background:rgba(255,255,255,0.05);border-radius:4px">${escapeHtml(bp.project_type)}</span>
+            <span style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono)">${bp.structure ? bp.structure.length : 0} items</span>
+          </div>
+          <div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-bottom:4px">${escapeHtml(bp.title)}</div>
+          <div style="font-size:11px;color:var(--text-muted);line-height:1.4;margin-bottom:12px">${escapeHtml(bp.description)}</div>
+        </div>
+        <div style="display:flex;gap:6px;margin-top:auto">
+          <button class="ide-mini-btn" style="flex:1" onclick="previewBlueprint('${escapeHtml(bp.id)}')">👁 PREVIEW</button>
+          <button class="ide-mini-btn" style="flex:1;color:var(--cyan);border-color:var(--cyan)" onclick="quickImportBlueprint('${escapeHtml(bp.id)}')">⚡ IMPORT</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function previewBlueprint(blueprintId) {
+  currentActiveBlueprintId = blueprintId;
+  const modal = document.getElementById("modal-blueprint-preview");
+  const titleEl = document.getElementById("bp-preview-title");
+  const bodyEl = document.getElementById("bp-preview-body");
+
+  if (titleEl) titleEl.textContent = `BLUEPRINT: ${blueprintId.toUpperCase()}`;
+  if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">Loading blueprint specifications...</div>`;
+  openModal("modal-blueprint-preview");
+
+  try {
+    const res = await fetch(`/api/references/blueprints/${encodeURIComponent(blueprintId)}`);
+    if (!res.ok) throw new Error(await res.text());
+    const bp = await res.json();
+
+    const filesList = bp.file_names ? bp.file_names.map(f => `<li><code>${escapeHtml(f)}</code></li>`).join("") : "";
+    const prereqs = bp.prerequisites ? bp.prerequisites.map(p => `<li>${escapeHtml(p)}</li>`).join("") : "";
+    const setupCmds = bp.setup_commands ? bp.setup_commands.map(c => `<li><code>${escapeHtml(c)}</code></li>`).join("") : "";
+
+    bodyEl.innerHTML = `
+      <div style="margin-bottom:16px">
+        <h3 style="font-size:16px;color:var(--text-primary);margin-bottom:4px">${escapeHtml(bp.title)}</h3>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px">${escapeHtml(bp.description)}</p>
+        <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:10px;font-size:11px;color:var(--text-primary);margin-bottom:12px">
+          <strong style="color:var(--cyan)">Design Guidelines:</strong> ${escapeHtml(bp.design_guidelines || "Standard modular conventions.")}
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
+        <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:10px">
+          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:6px">PREREQUISITES</div>
+          <ul style="padding-left:18px;font-size:11px;color:var(--text-primary);margin:0">${prereqs || "<li>None</li>"}</ul>
+        </div>
+        <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:10px">
+          <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:6px">SETUP & DEV COMMANDS</div>
+          <ul style="padding-left:18px;font-size:11px;color:var(--text-primary);margin:0">${setupCmds || "<li>None</li>"}</ul>
+        </div>
+      </div>
+
+      <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:10px">
+        <div style="font-size:11px;font-weight:700;color:var(--text-muted);margin-bottom:6px">STARTER TEMPLATE FILES (${bp.file_names ? bp.file_names.length : 0})</div>
+        <ul style="padding-left:18px;font-size:11px;color:var(--text-primary);margin:0">${filesList}</ul>
+      </div>
+    `;
+  } catch (err) {
+    if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">Failed to load blueprint details: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function quickImportBlueprint(blueprintId) {
+  previewBlueprint(blueprintId);
+}
+
+async function confirmImportActiveBlueprint() {
+  if (!currentActiveBlueprintId) return;
+  const overwrite = document.getElementById("bp-import-overwrite")?.checked || false;
+  const btn = document.getElementById("btn-confirm-import-bp");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "IMPORTING...";
+  }
+
+  try {
+    const res = await fetch("/api/references/blueprints/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ blueprint_id: currentActiveBlueprintId, overwrite }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+
+    toast(`Successfully imported blueprint (${data.created_count} files written)!`, "success");
+    closeModal("modal-blueprint-preview");
+    closeModal("modal-reference-library");
+
+    // Refresh workspace file tree and project status
+    if (typeof loadWorkspaceTree === "function") {
+      await loadWorkspaceTree();
+    }
+    if (typeof loadWorkspaceGitStatus === "function") {
+      await loadWorkspaceGitStatus();
+    }
+  } catch (err) {
+    toast(`Blueprint import failed: ${err.message}`, "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "⚡ IMPORT TO ACTIVE WORKSPACE";
+    }
+  }
+}
+
+async function loadReferenceRepos() {
+  const container = document.getElementById("ref-repos-list");
+  const statusEl = document.getElementById("ref-modal-status-text");
+  if (!container) return;
+
+  try {
+    const res = await fetch("/api/references/repos");
+    const repos = await res.json();
+
+    if (statusEl) {
+      statusEl.textContent = `${repos.length} reference repositories indexed`;
+    }
+
+    if (!repos || repos.length === 0) {
+      container.innerHTML = `<div class="empty-state">NO REFERENCE REPOSITORIES INDEXED YET</div>`;
+      return;
+    }
+
+    container.innerHTML = repos.map((r) => {
+      const isCopyleft = r.license_copyleft;
+      const licBadge = r.license_spdx ?
+        `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:${isCopyleft ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'};color:${isCopyleft ? '#ef4444' : '#10b981'};font-family:var(--font-mono);font-weight:700">${escapeHtml(r.license_spdx)}${isCopyleft ? ' (COPYLEFT)' : ''}</span>`
+        : `<span style="font-size:10px;color:var(--text-muted)">NO LICENSE</span>`;
+
+      return `
+        <div style="background:var(--card);border:1px solid var(--border);border-radius:4px;padding:12px;display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+              <strong style="color:var(--text-primary);font-size:13px">${escapeHtml(r.name)}</strong>
+              ${licBadge}
+              <span style="font-size:10px;color:var(--cyan);font-family:var(--font-mono)">${escapeHtml(r.framework || "Modular")}</span>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">
+              ${escapeHtml(r.git_url || "Local Reference")} &nbsp;·&nbsp; ${r.indexed_files_count || 0} indexed files &nbsp;·&nbsp; ${escapeHtml(r.language || "Multi")}
+            </div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="ide-mini-btn" onclick="refreshReferenceRepo('${escapeHtml(r.id)}')" title="Re-index repository">🔄 RE-INDEX</button>
+            <button class="ide-mini-btn danger" onclick="deleteReferenceRepo('${escapeHtml(r.id)}')" title="Remove from index">🗑 DELETE</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state">Failed to load reference repos: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function submitCloneReferenceRepo() {
+  const urlInput = document.getElementById("ref-clone-url-input");
+  const nameInput = document.getElementById("ref-clone-name-input");
+  const btn = document.getElementById("btn-ref-clone");
+  const statusEl = document.getElementById("ref-modal-status-text");
+
+  const url = (urlInput?.value || "").trim();
+  const customName = (nameInput?.value || "").trim();
+
+  if (!url) {
+    toast("Please enter a valid GitHub repository URL", "warning");
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "CLONING & INDEXING...";
+  }
+  if (statusEl) statusEl.textContent = `Cloning ${url}... (this may take a few seconds)`;
+
+  try {
+    const res = await fetch("/api/references/repos/add", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ git_url: url, custom_name: customName || undefined }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+
+    toast(`Successfully cloned and indexed ${data.name}!`, "success");
+    if (urlInput) urlInput.value = "";
+    if (nameInput) nameInput.value = "";
+    await loadReferenceRepos();
+  } catch (err) {
+    toast(`Failed to clone reference repository: ${err.message}`, "error");
+    if (statusEl) statusEl.textContent = `Error: ${err.message}`;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "⬇ CLONE & INDEX";
+    }
+  }
+}
+
+async function refreshReferenceRepo(repoId) {
+  try {
+    toast(`Re-indexing repository ${repoId}...`, "info");
+    const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}/refresh`, { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    toast(`Repository ${repoId} re-indexed successfully.`, "success");
+    await loadReferenceRepos();
+  } catch (err) {
+    toast(`Re-indexing failed: ${err.message}`, "error");
+  }
+}
+
+async function deleteReferenceRepo(repoId) {
+  if (!confirm(`Are you sure you want to remove reference repository '${repoId}'?`)) return;
+  try {
+    const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}?delete_files=true`, { method: "DELETE" });
+    if (!res.ok) throw new Error(await res.text());
+    toast(`Reference repository ${repoId} removed.`, "success");
+    await loadReferenceRepos();
+  } catch (err) {
+    toast(`Failed to remove repository: ${err.message}`, "error");
+  }
+}
+
+function handleRefModalSearchKey(e) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    submitRefModalSearch();
+  }
+}
+
+async function submitRefModalSearch() {
+  const q = (document.getElementById("ref-search-modal-input")?.value || "").trim();
+  const container = document.getElementById("ref-search-modal-results");
+  if (!container) return;
+  if (!q) {
+    container.innerHTML = `<div class="empty-state">PLEASE ENTER A SEARCH QUERY</div>`;
+    return;
+  }
+
+  container.innerHTML = `<div class="empty-state">SEARCHING INDEXED SNIPPETS...</div>`;
+
+  try {
+    const res = await fetch(`/api/references/search?q=${encodeURIComponent(q)}&limit=8`);
+    const snippets = await res.json();
+    renderSnippetsList(container, snippets);
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state">Search failed: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function handleReferenceSearchKey(e) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    executeReferenceSnippetSearch();
+  }
+}
+
+async function executeReferenceSnippetSearch() {
+  const q = (document.getElementById("ide-reference-drawer-search")?.value || "").trim();
+  const container = document.getElementById("ide-reference-drawer-results");
+  if (!container) return;
+  if (!q) {
+    container.innerHTML = `<div class="empty-state">PLEASE ENTER A SEARCH QUERY</div>`;
+    return;
+  }
+
+  container.innerHTML = `<div class="empty-state">SEARCHING REFERENCE LIBRARY...</div>`;
+
+  try {
+    const res = await fetch(`/api/references/search?q=${encodeURIComponent(q)}&limit=6`);
+    const snippets = await res.json();
+    renderSnippetsList(container, snippets);
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state">Search failed: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderSnippetsList(container, snippets) {
+  if (!snippets || snippets.length === 0) {
+    container.innerHTML = `<div class="empty-state">NO MATCHING SNIPPETS FOUND</div>`;
+    return;
+  }
+
+  container.innerHTML = snippets.map((s) => {
+    return `
+      <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <div style="display:flex;align-items:center;gap:6px">
+            <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan)">${escapeHtml(s.repo_name)}</span>
+            <span style="color:var(--text-muted);font-size:10px">/</span>
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-primary)">${escapeHtml(s.rel_path)}</span>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <span style="font-size:9px;color:var(--text-muted);font-family:var(--font-mono)">${escapeHtml(s.license_spdx || "License")}</span>
+            <button class="ide-mini-btn" onclick="copySnippetToClipboard(this, ${escapeHtml(JSON.stringify(s.code))})" title="Copy snippet">📋 COPY</button>
+          </div>
+        </div>
+        <pre style="margin:0;padding:8px;background:rgba(0,0,0,0.4);border-radius:3px;font-family:var(--font-mono);font-size:11px;color:var(--text-primary);overflow-x:auto;max-height:160px;line-height:1.4">${escapeHtml(s.code)}</pre>
+        ${s.attribution ? `<div style="font-size:9px;color:var(--text-muted);margin-top:4px;font-family:var(--font-mono)">Attribution: ${escapeHtml(s.attribution)}</div>` : ''}
+      </div>
+    `;
+  }).join("");
+}
+
+function copySnippetToClipboard(btn, code) {
+  navigator.clipboard.writeText(code).then(() => {
+    const orig = btn.textContent;
+    btn.textContent = "✓ COPIED";
+    setTimeout(() => { btn.textContent = orig; }, 1500);
+  }).catch(() => {
+    toast("Could not copy to clipboard", "warning");
+  });
+}
+
 
 init();
 
