@@ -21,14 +21,77 @@ logger = get_logger(__name__)
 TOOL_CALL_PATTERN = re.compile(r"<TOOL_CALL>(.*?)(?:</TOOL_CALL>|$)", re.DOTALL)
 
 
+CODING_TOOLS = {
+    "read_workspace_file",
+    "edit_workspace_file",
+    "write_workspace_file",
+    "list_workspace_files",
+    "search_workspace_code",
+    "run_terminal_command",
+    "host_project",
+    "git_status",
+    "git_diff",
+    "git_commit",
+    "web_search",
+    "read_webpage",
+}
+
+
+def _normalize_call(data: Any) -> Optional[dict]:
+    """Normalize extracted tool call dict to standard {'tool': str, 'args': dict}."""
+    if not isinstance(data, dict):
+        return None
+
+    raw_tool = data.get("tool") or data.get("name")
+    if not raw_tool or not isinstance(raw_tool, str):
+        return None
+
+    tool_name = raw_tool.strip()
+
+    # Tool name aliases
+    aliases = {
+        "read_file": "read_workspace_file",
+        "write_file": "write_workspace_file",
+        "edit_file": "edit_workspace_file",
+        "list_files": "list_workspace_files",
+        "run_command": "run_terminal_command",
+        "execute_command": "run_terminal_command",
+        "execute_terminal_command": "run_terminal_command",
+        "run_workspace_command": "run_terminal_command",
+    }
+    tool_name = aliases.get(tool_name, tool_name)
+
+    raw_args = data.get("args") or data.get("arguments") or data.get("parameters") or {}
+    if not isinstance(raw_args, dict):
+        raw_args = {}
+
+    norm_args = {}
+    for k, v in raw_args.items():
+        k_lower = str(k).strip().lower()
+        if k_lower in ("path", "filepath", "filename", "file"):
+            norm_args["file_path"] = v
+        elif k_lower in ("target", "search", "old_str", "old_text", "target_string", "search_snippet"):
+            norm_args["target_text"] = v
+        elif k_lower in ("replacement", "new_content", "new_str", "new_text", "replace"):
+            norm_args["replacement_text"] = v
+        elif k_lower in ("cmd", "shell_command"):
+            norm_args["command"] = v
+        elif k_lower in ("dir", "folder", "cwd", "directory"):
+            norm_args["folder_path"] = v
+        else:
+            norm_args[k] = v
+
+    return {"tool": tool_name, "args": norm_args}
+
+
 def extract_tool_calls(text: str) -> list[dict]:
     """
-    Extract tool call JSON blocks from model output.
+    Extract tool call JSON blocks from model output with resilient multi-format parsing.
     Handles:
-      1. <TOOL_CALL>...</TOOL_CALL>
-      2. <TOOL_CALL>... (unclosed tags from truncated or early-stopping LLMs)
-      3. Markdown fenced blocks with {"tool": ...}
-      4. Raw JSON objects containing {"tool": "..."}
+      1. <TOOL_CALL>...</TOOL_CALL> (and unclosed <TOOL_CALL> tags)
+      2. **TOOL_CALL:** ... (markdown bold label followed by JSON/block)
+      3. Markdown fenced code blocks with {"tool": ...} or {"name": ...}
+      4. Raw JSON objects containing {"tool": ...} or {"name": ...}
     """
     calls = []
 
@@ -42,33 +105,45 @@ def extract_tool_calls(text: str) -> list[dict]:
         if start != -1 and end > start:
             try:
                 data = json.loads(snippet[start : end + 1])
-                if isinstance(data, dict) and "tool" in data:
-                    calls.append(data)
+                norm = _normalize_call(data)
+                if norm:
+                    calls.append(norm)
             except Exception as e:
                 logger.warning(f"Failed to parse <TOOL_CALL> content: {e}")
 
-    # 2. Markdown fenced blocks with {"tool": ...}
+    # 2. Markdown bold label **TOOL_CALL:** followed by JSON or code block
+    if not calls:
+        for match in re.finditer(r"\*\*TOOL_CALL:?\*\*\s*(?:```(?:json|tool_call)?\s*)?(\{[\s\S]*?\})(?:\s*```)?", text, re.IGNORECASE):
+            try:
+                data = json.loads(match.group(1).strip())
+                norm = _normalize_call(data)
+                if norm:
+                    calls.append(norm)
+            except Exception:
+                pass
+
+    # 3. Markdown fenced blocks with {"tool": ...} or {"name": ...}
     if not calls:
         for match in re.finditer(r"```(?:json|tool_call)?\s*(\{[\s\S]*?\})\s*```", text):
             try:
                 data = json.loads(match.group(1).strip())
-                if isinstance(data, dict) and "tool" in data:
-                    calls.append(data)
+                norm = _normalize_call(data)
+                if norm:
+                    calls.append(norm)
             except Exception:
                 pass
 
-    # 3. Raw JSON object with "tool": "..."
+    # 4. Raw JSON object with "tool": "..." or "name": "..."
     if not calls:
-        for match in re.finditer(r"(\{\s*\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?\})", text):
+        for match in re.finditer(r"(\{\s*\"(?:tool|name)\"\s*:\s*\"[^\"]+\"[\s\S]*?\})", text):
             try:
                 data = json.loads(match.group(1).strip())
-                if isinstance(data, dict) and "tool" in data:
-                    calls.append(data)
+                norm = _normalize_call(data)
+                if norm:
+                    calls.append(norm)
             except Exception:
                 pass
 
-    # Strictly separate conversational text/prose from tool calls.
-    # Never guess or extract executable commands from Markdown code blocks or natural language explanations.
     return calls
 
 
@@ -80,10 +155,12 @@ def strip_tool_calls(text: str) -> str:
     text = re.sub(r"<think>[\s\S]*?(?:<\/think>|$)", "", text, flags=re.DOTALL)
     # Strip <TOOL_CALL> tags and unclosed <TOOL_CALL>
     text = re.sub(r"<TOOL_CALL>[\s\S]*?(?:<\/TOOL_CALL>|$)", "", text, flags=re.DOTALL)
+    # Strip **TOOL_CALL:** blocks
+    text = re.sub(r"\*\*TOOL_CALL:?\*\*[\s\S]*?(?:```|\}|$)", "", text, flags=re.IGNORECASE)
     # Strip markdown fenced code blocks containing tool JSON
-    text = re.sub(r"```(?:json|tool_call)?\s*\{[\s\S]*?\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?\}\s*```", "", text)
+    text = re.sub(r"```(?:json|tool_call)?\s*\{[\s\S]*?\"(?:tool|name)\"\s*:\s*\"[^\"]+\"[\s\S]*?\}\s*```", "", text)
     # Strip raw tool JSON objects (both closed and unclosed)
-    text = re.sub(r"\{\s*\"tool\"\s*:\s*\"[^\"]+\"[\s\S]*?(?:\}|$)", "", text)
+    text = re.sub(r"\{\s*\"(?:tool|name)\"\s*:\s*\"[^\"]+\"[\s\S]*?(?:\}|$)", "", text)
     return text.strip()
 
 
@@ -107,32 +184,47 @@ class ToolRegistry:
         return self._tools.get(name)
 
     def execute(self, name: str, args: dict, db: Session) -> dict:
-        """Execute a tool by name with validated args."""
-        if name not in self._tools:
+        """Execute a tool by name with validated args and alias resolution."""
+        # Resolve aliases
+        aliases = {
+            "read_file": "read_workspace_file",
+            "write_file": "write_workspace_file",
+            "edit_file": "edit_workspace_file",
+            "list_files": "list_workspace_files",
+            "run_command": "run_terminal_command",
+            "execute_command": "run_terminal_command",
+            "execute_terminal_command": "run_terminal_command",
+            "run_workspace_command": "run_terminal_command",
+        }
+        resolved_name = aliases.get(name, name)
+        if resolved_name not in self._tools:
             return {"error": f"Unknown tool: '{name}'. Available: {list(self._tools.keys())}"}
         try:
-            return self._tools[name](db=db, **args)
+            return self._tools[resolved_name](db=db, **args)
         except TypeError as e:
             return {"error": f"Invalid arguments for tool '{name}': {e}"}
         except Exception as e:
             logger.error(f"Tool '{name}' failed: {e}")
             return {"error": f"Tool '{name}' failed: {e}"}
 
-    def get_tool_descriptions_text(self) -> str:
+    def get_tool_descriptions_text(self, category: Optional[str] = None) -> str:
         """Format tool descriptions compactly for high inference speed and caching."""
-        if hasattr(self, "_cached_text") and self._cached_text:
-            return self._cached_text
+        cache_key = f"_cached_text_{category or 'all'}"
+        if hasattr(self, cache_key) and getattr(self, cache_key):
+            return getattr(self, cache_key)
 
         lines = [
             "CRITICAL AGENT REASONING & ACTION MANDATE:",
             "You are Clanker's autonomous engineering agent with direct terminal execution and workspace capabilities.",
-            "- TASK UNDERSTANDING & CONTEXTUAL REASONING: Understand user intent in context. Never make premature choices based on isolated keywords (e.g. asking for a table on an existing dashboard must modify the dashboard component, not create an unrelated 'table.html'; asking for a database table requires inspecting the schema/backend, not creating an HTML file).",
-            "- INSPECT BEFORE MODIFYING: If you do not already know the exact component or file structure, inspect the project using `list_workspace_files`, `search_workspace_code`, or `read_workspace_file` before writing code.",
-            "- TARGETED BOUNDED EDITS: Use `edit_workspace_file` to modify existing files with surgical search-and-replace, preserving unrelated components, navigation, and styling. Only create new files (`write_workspace_file`) when a new module or component is genuinely appropriate.",
-            "- EXECUTE & VERIFY: Run real terminal commands (`run_terminal_command`, `host_project`) to verify builds, execute test suites, or launch dev servers. Always inspect real stdout/stderr/exit codes and report factual evidence of success or failure.",
+            "- TASK UNDERSTANDING & CONTEXTUAL REASONING: Ground all actions in the real workspace. Inspect existing files before editing.",
+            "- TARGETED SURGICAL EDITS: Use `edit_workspace_file` to modify existing files with exact search-and-replace, preserving unrelated code and structure.",
+            "- VERIFICATION MANDATE: Run tests or verify syntax after modifying code using `run_terminal_command`. Check exit codes and factual outputs.",
             "\nAvailable Tools:"
         ]
+
         for name, meta in self._descriptions.items():
+            if category == "coding" and name not in CODING_TOOLS:
+                continue
             schema = meta.get("schema", {})
             props = schema.get("properties", {})
             req = schema.get("required", [])
@@ -154,11 +246,12 @@ class ToolRegistry:
         lines.append(
             "\nTool Call Format:\n"
             "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n"
-            "- Always invoke tools directly whenever taking an action, running commands, or retrieving files.\n"
-            "- For pure conversation or high-level questions that require no actions or file edits, reply directly in natural speech."
+            "- Always invoke tools directly whenever taking an action, running commands, inspecting files, or editing code.\n"
+            "- When you need to inspect or modify files, output ONLY the tool call so execution can proceed."
         )
-        self._cached_text = "\n".join(lines)
-        return self._cached_text
+        formatted = "\n".join(lines)
+        setattr(self, cache_key, formatted)
+        return formatted
 
 
 registry = ToolRegistry()
@@ -900,10 +993,55 @@ def edit_workspace_file(
                     new_content_lf = "\n".join(new_lines)
                     new_content = new_content_lf.replace("\n", "\r\n") if "\r\n" in content else new_content_lf
                 else:
-                    snippet_preview = search_target[:120].replace("\n", "\\n")
-                    return {
-                        "error": f"target_text not found in {p.name}: '{snippet_preview}'. Ensure you read the file with read_workspace_file and provide the exact lines."
-                    }
+                    # 4. Indentation-agnostic line matching (strip leading & trailing whitespace)
+                    t_nonempty = [(i, tl.strip()) for i, tl in enumerate(target_lines) if tl.strip()]
+                    if t_nonempty:
+                        first_rel_idx, first_line = t_nonempty[0]
+                        for idx in range(len(content_lines)):
+                            if content_lines[idx].strip() == first_line:
+                                # Candidate start
+                                match = True
+                                base_idx = idx - first_rel_idx
+                                if base_idx < 0 or base_idx + t_count > len(content_lines):
+                                    continue
+                                for rel_idx, rel_line in t_nonempty:
+                                    if content_lines[base_idx + rel_idx].strip() != rel_line:
+                                        match = False
+                                        break
+                                if match:
+                                    replacement_lines = replace_lf.split("\n")
+                                    new_lines = content_lines[:base_idx] + replacement_lines + content_lines[base_idx + t_count:]
+                                    new_content_lf = "\n".join(new_lines)
+                                    new_content = new_content_lf.replace("\n", "\r\n") if "\r\n" in content else new_content_lf
+                                    matched_idx = base_idx
+                                    break
+
+                    if matched_idx == -1:
+                        # 5. Single line substring match
+                        if len(target_lines) == 1 and target_lines[0].strip():
+                            t_single = target_lines[0].strip()
+                            for idx, cl in enumerate(content_lines):
+                                if t_single in cl:
+                                    content_lines[idx] = cl.replace(t_single, replace_lf.strip(), 1)
+                                    new_content_lf = "\n".join(content_lines)
+                                    new_content = new_content_lf.replace("\n", "\r\n") if "\r\n" in content else new_content_lf
+                                    matched_idx = idx
+                                    break
+
+                    if matched_idx == -1:
+                        snippet_preview = search_target[:120].replace("\n", "\\n")
+                        return {
+                            "error": f"target_text not found in {p.name}: '{snippet_preview}'. Ensure you read the file with read_workspace_file and provide the exact lines."
+                        }
+
+        # Syntax check for Python files before writing
+        if p.suffix.lower() == ".py":
+            try:
+                compile(new_content, str(p), "exec")
+            except SyntaxError as syn_err:
+                return {
+                    "error": f"Edit aborted: Replacement would introduce Python SyntaxError in {p.name} on line {syn_err.lineno}: {syn_err.msg}"
+                }
 
         save_res = workspace_service.write_file(str(p), new_content, db=db)
         return {

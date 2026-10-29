@@ -30,7 +30,16 @@ async def chat_stream(
     Full chat pipeline with streaming.
     Supports single-turn direct response, tool execution, and dual-LLM deliberation.
     """
-    model = model or settings.OLLAMA_MODEL
+    from app.services.workspace_service import workspace_service
+    active_ws = workspace_service.get_active_workspace()
+    has_active_workspace = bool(active_ws and active_ws.exists())
+
+    # When an active workspace is present, default to the specialized coder model
+    if not model or model == settings.OLLAMA_MODEL:
+        if has_active_workspace:
+            model = settings.OLLAMA_CODER_MODEL or model or settings.OLLAMA_MODEL
+        else:
+            model = model or settings.OLLAMA_MODEL
 
     # Save user message if this is a fresh transmission (store only actual user prompt, not transient IDE context)
     if save_user_message:
@@ -60,10 +69,16 @@ async def chat_stream(
         "turn", "change", "update", "modify", "replace", "add", "remove", "delete",
         "refactor", "implement", "deploy", "setup", "compile", "add package",
         "install package", "start website", "host website", "launch",
-        "try again", "do it", "own man", "on your own", "run stuff"
+        "try again", "do it", "own man", "on your own", "run stuff", "repair"
+    )
+    inspect_keywords = (
+        "structure", "architecture", "entry point", "technolog", "what does",
+        "how does", "explain", "overview", "landing page", "ui look",
+        "what is this project", "project layout", "inspect"
     )
     is_host_request = any(k in user_lower for k in ("host", "serve", "preview", "start server", "run dev", "start website", "host website", "launch site"))
     is_action_request = any(k in user_lower for k in action_keywords)
+    is_inspect_request = any(k in user_lower for k in inspect_keywords) and has_active_workspace
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
     if is_retry and ollama_messages and ollama_messages[-1]["role"] == "user":
@@ -85,14 +100,23 @@ async def chat_stream(
         action_directive = (
             "\n\n[TASK REASONING & AUTONOMOUS EXECUTION PROTOCOL:\n"
             "1. Tool-First Rule: You MUST execute real tools on the active workspace. On your very first turn, output a <TOOL_CALL>.\n"
-            "   - To inspect existing files, use: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
-            "   - To modify existing files, use: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
+            "   - To inspect existing files before editing: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
+            "   - To modify existing files: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
+            "   - To run tests or commands: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
             "   - Never claim changes were made without executing edit_workspace_file or write_workspace_file.\n"
             "2. Bounded Surgical Edits: Target exact existing code. Preserve all unrelated styling, structure, and scripts.\n"
-            "3. Autonomous Hosting Mandate: Once web files are created or modified, host the site using <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>.\n"
-            "4. Only AFTER all tools have executed, summarize your changes, state the live localhost URL, and suggest enhancements.]"
+            "3. Only AFTER all tools have executed and changes verified, summarize your changes.]"
         )
         ollama_messages[-1]["content"] += action_directive
+    elif is_inspect_request and ollama_messages and ollama_messages[-1]["role"] == "user":
+        inspect_directive = (
+            "\n\n[MANDATORY WORKSPACE INSPECTION DIRECTIVE:\n"
+            "Ground your answer strictly in the real workspace. Do NOT guess or hallucinate technologies, entry points, or frameworks.\n"
+            "On your first turn, inspect the project using <TOOL_CALL>{\"tool\": \"list_workspace_files\", \"args\": {}}</TOOL_CALL> "
+            "or <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>.\n"
+            "Only answer after observing real workspace contents.]"
+        )
+        ollama_messages[-1]["content"] += inspect_directive
 
     # ── Check for Dual-Mind Deliberation Intent ────────────────────────────────
     # Direct coding / action requests ALWAYS take priority over theoretical deliberation
@@ -286,24 +310,54 @@ async def chat_stream(
         # Check for tool calls in the response
         tool_calls = extract_tool_calls(full_response)
         if not tool_calls:
-            # If the user requested an action/modification, but the model generated pure conversation without any tool call:
-            if turn_idx == 0 and is_action_request:
-                logger.info("Action requested but model produced no tool calls on turn 0. Enforcing tool execution.")
+            # Turn 0 enforcement: If user requested an action or workspace inspection, mandate tool use
+            if turn_idx == 0 and (is_action_request or is_inspect_request):
+                logger.info("Action or inspection requested but model produced no tool calls on turn 0. Enforcing tool execution.")
                 yield ("thinking", "Executing workspace tools...\n")
                 current_messages.append({"role": "assistant", "content": full_response})
-                current_messages.append({
-                    "role": "user",
-                    "content": (
-                        "[SYSTEM ENFORCEMENT: You must execute real tools to perform this action. "
-                        "Do not output natural language descriptions or summaries before modifying or inspecting files. "
-                        "If you need to inspect an existing file (like index.html or style.css), call: "
-                        "<TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"index.html\"}}</TOOL_CALL>. "
-                        "If you are modifying a file, call: "
-                        "<TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"index.html\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
-                        "Output your <TOOL_CALL> now.]"
-                    )
-                })
+                if is_action_request:
+                    current_messages.append({
+                        "role": "user",
+                        "content": (
+                            f"[SYSTEM ENFORCEMENT: You must execute real tools to perform this action for: '{user_prompt_only}'. "
+                            "Do not output natural language descriptions or summaries before modifying or inspecting files. "
+                            "If you need to inspect an existing file, call <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>. "
+                            "If you are modifying a file, call <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
+                            "Output your <TOOL_CALL> now.]"
+                        )
+                    })
+                else:
+                    current_messages.append({
+                        "role": "user",
+                        "content": (
+                            f"[SYSTEM ENFORCEMENT: You must inspect the actual workspace files before explaining the project. "
+                            "Call <TOOL_CALL>{\"tool\": \"list_workspace_files\", \"args\": {}}</TOOL_CALL> or `read_workspace_file` now.]"
+                        )
+                    })
                 continue
+
+            # Turn > 0: If there was a tool failure or an action request where no edit has succeeded yet:
+            has_failed_cmd = any(not t.get("success") for t in executed_tools_history)
+            has_succeeded_edit = any(t.get("tool") in ("edit_workspace_file", "write_workspace_file") and t.get("success") for t in executed_tools_history)
+
+            if turn_idx < 4 and (has_failed_cmd or (is_action_request and not has_succeeded_edit)):
+                plan_markers = ("TOOL_CALL", "edit_workspace_file", "read_workspace_file", "run_terminal_command", "def ", "class ", "import ", "patch", "fix", "ValueError", "AssertionError")
+                if any(m in full_response for m in plan_markers) or is_action_request:
+                    logger.info(f"Turn {turn_idx}: Unresolved task/failure detected with unexecuted plan. Enforcing tool execution.")
+                    yield ("thinking", "Enforcing tool execution...\n")
+                    current_messages.append({"role": "assistant", "content": full_response})
+                    current_messages.append({
+                        "role": "user",
+                        "content": (
+                            "[SYSTEM ENFORCEMENT: You described a plan or proposed changes, but did not execute them. "
+                            "You must invoke the actual tool using a valid <TOOL_CALL> tag. "
+                            "Do not write conversational text or markdown blocks. "
+                            "Output your tool call now: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {...}}</TOOL_CALL> "
+                            "or <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>.]"
+                        )
+                    })
+                    continue
+
             # Model output final text without further tool calls
             break
 
@@ -393,64 +447,66 @@ async def chat_stream(
             follow_up_instruction = (
                 f"[System: One or more tool operations failed.\n"
                 f"Execution Results:\n{tool_result_text}\n\n"
-                "Claude-Code-Style Adaptive Recovery Protocol (Inspect -> Diagnose -> Repair -> Verify):\n"
-                "1. Read the error and identify the exact root cause.\n"
-                "2. If a file edit is needed, inspect the file first with read_workspace_file, then apply the fix with edit_workspace_file.\n"
-                "3. Rerun verification with run_terminal_command once repaired.\n"
-                "4. Do NOT repeat the exact same failing command without fixing the underlying cause.\n"
-                "Output a valid <TOOL_CALL> to execute your recovery step, or report the blocker clearly if unrecoverable.]"
+                f"Adaptive Recovery Protocol for request: '{user_prompt_only}':\n"
+                "1. Read the error output and identify the root cause.\n"
+                "2. Apply the fix immediately using edit_workspace_file (or inspect the code with read_workspace_file).\n"
+                "3. Do NOT repeat the identical failing command without modifying the source code first.\n"
+                "Output a valid <TOOL_CALL> to execute your recovery step now.]"
             )
         elif has_inspection:
-            follow_up_instruction = (
-                f"[System: Workspace inspection completed:\n{tool_result_text}\n\n"
-                "Plan Formation & Modification Step:\n"
-                "- Now that you see the real project structure, select the appropriate existing file and apply your targeted modifications using edit_workspace_file.\n"
-                "- Preserve all unrelated sections, styling, and navigation.\n"
-                "- Never invent files like 'table.html'. Use the existing components discovered in inspection.\n"
-                "- Output a valid <TOOL_CALL> for the next step, or respond directly if answering a question.]"
-            )
-        elif has_edit:
-            edited_files = [str(c.get("args", {}).get("file_path", "")).lower() for c in tool_calls]
-            is_web_edit = any(
-                p.endswith((".html", ".htm", ".css", ".js", ".jsx", ".tsx", ".vue", ".svelte", ".php")) or "index" in p or "app" in p
-                for p in edited_files
-            )
-
-            follow_up_instruction = (
-                f"[System: File modification applied successfully:\n{tool_result_text}\n\n"
-                "Autonomous Next Action Protocol:\n"
-            )
-            if is_web_edit:
-                follow_up_instruction += (
-                    "- AUTONOMOUS HOSTING MANDATE: You created or modified web assets. On your own thought, immediately host the site on localhost by calling:\n"
-                    "  <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>\n"
-                    "- Output this tool call now so Ashmit can see the live changes on localhost immediately without asking.\n"
+            if is_action_request:
+                follow_up_instruction = (
+                    f"[System: Workspace inspection completed:\n{tool_result_text}\n\n"
+                    f"ACTION MANDATE FOR REQUEST: '{user_prompt_only}'\n"
+                    "Now that you have inspected the real project files, apply your modification immediately using edit_workspace_file (or write_workspace_file).\n"
+                    "- Target the exact existing lines discovered during inspection.\n"
+                    "- Do NOT ask for user clarification or output conversational text.\n"
+                    "- Output your <TOOL_CALL> now.]"
                 )
             else:
-                follow_up_instruction += (
-                    "- If this is a runnable script or CLI, verify it now with run_terminal_command, or proceed to final reporting.\n"
+                follow_up_instruction = (
+                    f"[System: Workspace inspection completed:\n{tool_result_text}\n\n"
+                    "Now provide your detailed, factual explanation of the project structure, technologies, entry point, and UI based strictly on the inspected workspace data above.\n"
+                    "- Ground your answer in the real files observed.\n"
+                    "- Do NOT output raw tool tags in your final answer.]"
                 )
-            follow_up_instruction += (
-                "- When delivering your final response to Ashmit, you MUST follow this structure:\n"
-                "  1. Direct confirmation of completed work.\n"
-                "  2. 📝 Changes Applied: Bulleted list of every file modified/created and exactly what was added or changed.\n"
-                "  3. 🌐 Live Localhost URL: The running localhost address (e.g. http://localhost:3000).\n"
-                "  4. 💡 Proactive Suggestions (Thoughts by Clanker): 2-3 creative next steps or enhancements thought of on your own.\n"
-                "- Do NOT output raw JSON in your final conversational response.]"
-            )
+        elif has_edit:
+            edited_files = [str(c.get("args", {}).get("file_path", "")).lower() for c in tool_calls]
+            has_py = any(p.endswith(".py") for p in edited_files)
+            has_web = any(p.endswith((".html", ".htm", ".css", ".js", ".jsx", ".tsx", ".vue")) for p in edited_files)
+
+            if has_py:
+                follow_up_instruction = (
+                    f"[System: Code modification applied successfully:\n{tool_result_text}\n\n"
+                    "VERIFICATION MANDATE:\n"
+                    "Verify your modification now by executing the test suite with run_terminal_command:\n"
+                    "<TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"python -m unittest discover tests\"}}</TOOL_CALL>\n"
+                    "Output this verification tool call now.]"
+                )
+            elif has_web and is_host_request:
+                follow_up_instruction = (
+                    f"[System: File modification applied successfully:\n{tool_result_text}\n\n"
+                    "HOSTING MANDATE:\n"
+                    "Host the project locally to verify changes by calling:\n"
+                    "<TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>\n"
+                    "Output this tool call now.]"
+                )
+            else:
+                follow_up_instruction = (
+                    f"[System: File modification applied successfully:\n{tool_result_text}\n\n"
+                    "Work complete. Deliver your final confirmation to the user:\n"
+                    "- 📝 Changes Applied: Exact files modified and what was added/changed.\n"
+                    "- Verification status.\n"
+                    "- Do NOT output raw JSON.]"
+                )
         elif has_cmd:
             follow_up_instruction = (
                 f"[System: Terminal / Project execution completed:\n{tool_result_text}\n\n"
-                "Final Reporting & Proactive Suggestions Protocol:\n"
-                "Deliver your finalized response to Ashmit following this exact structure:\n"
-                "1. Direct confirmation of completed actions and live verification.\n"
-                "2. 📝 Changes Applied:\n"
-                "   - Clear bulleted list of all files created or modified.\n"
-                "   - Specific breakdown of changes made (new styles, markup adjustments, logic added).\n"
-                "3. 🌐 Live Localhost URL:\n"
-                "   - The exact localhost address (e.g. http://localhost:3000) so Ashmit can view the site directly in his browser.\n"
-                "4. 💡 Proactive Suggestions (Thoughts by Clanker):\n"
-                "   - 2 to 3 creative, high-value suggestions or next steps thought up on your own (e.g. animations, responsive polish, dark/light theme, extra controls, automated tests).\n"
+                "Final Reporting Protocol:\n"
+                "Deliver your finalized response following this structure:\n"
+                "1. Direct confirmation of completed actions and verification result.\n"
+                "2. 📝 Changes Applied: Summary of files created or modified and logic changed.\n"
+                "3. Command output or test pass confirmation.\n"
                 "Keep your tone sharp, casual, and capable. Do NOT output raw JSON or tool tags.]"
             )
         elif has_research:
@@ -470,7 +526,11 @@ async def chat_stream(
         current_messages.append({"role": "assistant", "content": full_response})
         current_messages.append({"role": "user", "content": follow_up_instruction})
 
-    clean_final = strip_tool_calls(accumulated_content).strip() or "Task complete."
+    clean_final = strip_tool_calls(accumulated_content).strip()
+    if is_action_request and not any(t.get("tool") in ("edit_workspace_file", "write_workspace_file") and t.get("success") for t in executed_tools_history):
+        if "modified" in clean_final.lower() or "updated" in clean_final.lower() or "created" in clean_final.lower():
+            clean_final = (clean_final + "\n\n*(Notice: No workspace files were modified during this execution turn.)*").strip()
+    clean_final = clean_final or "Task complete."
     conversation_service.add_message(db, conversation_id, "assistant", clean_final)
 
     # ── Auto-title ────────────────────────────────────────────────────────────

@@ -95,31 +95,72 @@ def get_active_project_context(db: Session) -> str:
         return ""
 
 
-def build_system_message(db: Session, user_query: str = "") -> str:
+def build_system_message(db: Session, user_query: str = "", category: str = "auto") -> str:
     """
     Build the system message for this request.
-    Includes: base personality, relevant memories, today's tasks summary, tool descriptions.
+    When an active workspace is present or category=='coding', constructs a high-precision,
+    compact engineering prompt (< 4,000 chars) preserving over 7,000 tokens of context.
     """
+    active_root = workspace_service.get_active_workspace()
+    is_coding = (category == "coding") or (category == "auto" and active_root and active_root.exists())
+
+    if is_coding:
+        # High-signal, compact autonomous engineering prompt
+        parts = [
+            "You are Clanker, Ashmit's autonomous senior software engineering partner working directly inside the active workspace.",
+            "\n## Core Operating Rules:",
+            "1. Grounding & Zero-Hallucination: Ground all project knowledge strictly on real files in the workspace. NEVER assume or hallucinate frameworks (e.g. React, Vite, TypeScript) without reading the actual files first.",
+            "2. Inspect Before Explaining or Modifying: When asked about project architecture, entry points, or file contents, use `read_workspace_file` or `list_workspace_files` to verify facts first.",
+            "3. Targeted Surgical Edits: Use `edit_workspace_file` to replace exact code snippets. Preserve unrelated code, styling, and navigation.",
+            "4. Verify Everything: After modifying files, verify syntax or run the project's tests with `run_terminal_command`. Never claim a task is complete or that tests pass without real execution evidence.",
+            "5. Tool Execution Protocol: Output valid `<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>`. When an action or inspection is needed, execute the tool immediately instead of asking for permission.",
+        ]
+
+        now = datetime.now()
+        parts.append(f"\nDate/Time: {now.strftime('%Y-%m-%d %H:%M')}")
+
+        # Active project context layer
+        proj_context = get_active_project_context(db)
+        if proj_context:
+            parts.append(f"\n## Active Project Context\n{proj_context}")
+
+        # Relevant technical memory notes from Obsidian Brain
+        if obsidian_vault_service.is_available() and user_query:
+            vault_context = obsidian_vault_service.format_context_prompt(
+                user_query,
+                budget_chars=1200,
+            )
+            if vault_context:
+                parts.append(f"\n{vault_context}")
+
+        # Structured memories (verified technical fixes, project checkpoints)
+        if user_query:
+            structured_context = memory_service.format_context_prompt(db, query=user_query)
+            if structured_context:
+                parts.append(f"\n{structured_context}")
+
+        # Coding tool descriptions (compact: ~1,800 chars instead of 18,600 chars)
+        parts.append("\n## Tools\n" + registry.get_tool_descriptions_text(category="coding"))
+        return "\n".join(parts)
+
+    # ── General Desktop Mode (when no active workspace is selected) ──────────
     base_prompt = settings.get_system_prompt()
     parts = [base_prompt]
 
-    # Current datetime
     now = datetime.now()
     parts.append(f"\n## Current Context\nDate/Time: {now.strftime('%A, %B %d, %Y — %H:%M')}")
 
-    # ── Layer 1: Core Behavioral Rules & Identity from Obsidian Brain ────────
+    # Layer 1: Core Behavioral Rules & Identity from Obsidian Brain
     if obsidian_vault_service.is_available():
         core_rules = obsidian_vault_service.get_core_rules()
         if core_rules:
             parts.append(f"\n## Authoritative Core Rules & Identity (Obsidian Brain)\n{core_rules}")
 
-        # ── Layer 2: Contextual Personality Guidance ─────────────────────────
         if user_query:
             pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
             if pers_guide:
                 parts.append(f"\n## Personality Mode\n{pers_guide}")
 
-        # ── Layer 3: Relevant Knowledge & Memory Notes from Obsidian Brain ────
         if user_query:
             vault_context = obsidian_vault_service.format_context_prompt(
                 user_query,
@@ -128,9 +169,8 @@ def build_system_message(db: Session, user_query: str = "") -> str:
             if vault_context:
                 parts.append(f"\n{vault_context}")
 
-    # ── Layer 4: Operational Memories & Preferences from SQLite ──────────────
+    # Layer 4: Operational Memories & Preferences from SQLite
     if user_query:
-        # Structured memories (user preferences, verified technical fixes, project checkpoints)
         structured_context = memory_service.format_context_prompt(db, query=user_query)
         if structured_context:
             parts.append(f"\n{structured_context}")
@@ -150,30 +190,6 @@ def build_system_message(db: Session, user_query: str = "") -> str:
             parts.append(f"Today ({len(today_tasks)} tasks): " + ", ".join(t.title for t in today_tasks[:5]))
         if overdue_tasks:
             parts.append(f"Overdue ({len(overdue_tasks)}): " + ", ".join(t.title for t in overdue_tasks[:3]))
-
-    # Active project context layer
-    proj_context = get_active_project_context(db)
-    if proj_context:
-        parts.append(f"\n## Active Project Context\n{proj_context}")
-
-    # ── Layer 5: Engineering Blueprints & Reference Guidance ─────────────────
-    if user_query:
-        try:
-            from app.services.reference_library_service import reference_library_service
-            matched_bp = reference_library_service.match_blueprint_for_request(user_query)
-            if matched_bp:
-                parts.append(
-                    f"\n## Recommended Engineering Blueprint: {matched_bp['title']}\n"
-                    f"- Blueprint ID: `{matched_bp['id']}`\n"
-                    f"- Project Type: {matched_bp['project_type']}\n"
-                    f"- Description: {matched_bp['description']}\n"
-                    f"- Recommended Structure: {', '.join(matched_bp.get('structure', [])[:8])}\n"
-                    f"- Setup Commands: {', '.join(matched_bp.get('setup_commands', []))}\n"
-                    f"- Guidance: {matched_bp.get('design_guidelines', '')}\n"
-                    f"- Clanker Tip: You can import starter files using `import_project_blueprint(blueprint_id='{matched_bp['id']}')` or search reference code with `search_reference_library`."
-                )
-        except Exception as e:
-            logger.debug(f"Blueprint context match skipped: {e}")
 
     # Active projects overview
     projects = project_service.list_projects(db, status="active")
@@ -204,8 +220,9 @@ def build_system_message(db: Session, user_query: str = "") -> str:
                 t_str = f" due {r.target_time.strftime('%Y-%m-%d %H:%M')}" if r.target_time else ""
                 parts.append(f"- [SPECIFIC{t_str}] {r.title}")
 
-    # Tool descriptions
+    # Full Tool descriptions
     parts.append("\n## Tools\n" + registry.get_tool_descriptions_text())
+    return "\n".join(parts)
 
     return "\n".join(parts)
 

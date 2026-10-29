@@ -67,9 +67,9 @@ class OllamaService:
         - ("content", text): actual response tokens
         """
         opts = {
-            "temperature": 0.7,
-            "top_p": 0.9,
-            "repeat_penalty": 1.18,
+            "temperature": 0.1,
+            "top_p": 0.95,
+            "repeat_penalty": 1.0,
             "num_ctx": settings.OLLAMA_NUM_CTX,
             "num_thread": 8,
         }
@@ -132,9 +132,9 @@ class OllamaService:
     ) -> str:
         """Non-streaming chat — returns full response text."""
         opts = {
-            "temperature": 0.7,
-            "top_p": 0.9,
-            "repeat_penalty": 1.18,
+            "temperature": 0.1,
+            "top_p": 0.95,
+            "repeat_penalty": 1.0,
             "num_ctx": settings.OLLAMA_NUM_CTX,
             "num_thread": 8,
         }
