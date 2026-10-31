@@ -34,6 +34,11 @@ CODING_TOOLS = {
     "git_commit",
     "web_search",
     "read_webpage",
+    "search_vault",
+    "read_vault_note",
+    "create_vault_note",
+    "append_vault_note",
+    "update_vault_note",
 }
 
 
@@ -58,6 +63,23 @@ def _normalize_call(data: Any) -> Optional[dict]:
         "execute_command": "run_terminal_command",
         "execute_terminal_command": "run_terminal_command",
         "run_workspace_command": "run_terminal_command",
+        # Obsidian Brain tool aliases
+        "search_brain": "search_vault",
+        "vault_search": "search_vault",
+        "read_brain_note": "read_vault_note",
+        "get_vault_note": "read_vault_note",
+        "vault_read": "read_vault_note",
+        "create_note": "create_vault_note",
+        "write_note": "create_vault_note",
+        "save_brain_note": "create_vault_note",
+        "save_memory": "save_vault_memory",
+        "remember": "save_vault_memory",
+        "remember_information": "save_vault_memory",
+        "append_note": "append_vault_note",
+        "append_to_vault_note": "append_vault_note",
+        "update_note": "update_vault_note",
+        "edit_vault_note": "update_vault_note",
+        "modify_vault_note": "update_vault_note",
     }
     tool_name = aliases.get(tool_name, tool_name)
 
@@ -65,15 +87,26 @@ def _normalize_call(data: Any) -> Optional[dict]:
     if not isinstance(raw_args, dict):
         raw_args = {}
 
+    is_vault_tool = tool_name in ("search_vault", "read_vault_note", "create_vault_note", "save_vault_memory", "append_vault_note", "update_vault_note")
+
     norm_args = {}
     for k, v in raw_args.items():
         k_lower = str(k).strip().lower()
-        if k_lower in ("path", "filepath", "filename", "file"):
-            norm_args["file_path"] = v
-        elif k_lower in ("target", "search", "old_str", "old_text", "target_string", "search_snippet"):
+        if k_lower in ("note", "note_path", "notepath", "note_title", "title_or_path"):
+            norm_args["note_path"] = v
+        elif k_lower in ("path", "filepath", "filename", "file"):
+            if is_vault_tool:
+                norm_args["note_path"] = v
+            else:
+                norm_args["file_path"] = v
+        elif k_lower in ("target", "search", "old_str", "old_text", "target_string", "search_snippet", "old_content"):
             norm_args["target_text"] = v
-        elif k_lower in ("replacement", "new_content", "new_str", "new_text", "replace"):
+        elif k_lower in ("replacement", "new_content", "new_str", "new_text", "replace", "updated_text"):
             norm_args["replacement_text"] = v
+        elif k_lower in ("addition", "append_text", "body", "text") and is_vault_tool:
+            norm_args["content"] = v
+        elif k_lower in ("section", "section_heading", "heading") and is_vault_tool:
+            norm_args["section"] = v
         elif k_lower in ("cmd", "shell_command"):
             norm_args["command"] = v
         elif k_lower in ("dir", "folder", "cwd", "directory"):
@@ -195,6 +228,23 @@ class ToolRegistry:
             "execute_command": "run_terminal_command",
             "execute_terminal_command": "run_terminal_command",
             "run_workspace_command": "run_terminal_command",
+            # Obsidian Brain tool aliases
+            "search_brain": "search_vault",
+            "vault_search": "search_vault",
+            "read_brain_note": "read_vault_note",
+            "get_vault_note": "read_vault_note",
+            "vault_read": "read_vault_note",
+            "create_note": "create_vault_note",
+            "write_note": "create_vault_note",
+            "save_brain_note": "create_vault_note",
+            "save_memory": "save_vault_memory",
+            "remember": "save_vault_memory",
+            "remember_information": "save_vault_memory",
+            "append_note": "append_vault_note",
+            "append_to_vault_note": "append_vault_note",
+            "update_note": "update_vault_note",
+            "edit_vault_note": "update_vault_note",
+            "modify_vault_note": "update_vault_note",
         }
         resolved_name = aliases.get(name, name)
         if resolved_name not in self._tools:
@@ -648,19 +698,20 @@ def delete_memory(db: Session, memory_id: int) -> dict:
 
 @registry.register(
     "search_vault",
-    "Search the Obsidian Brain vault for architectural notes, rules, personality specs, project history, and memories.",
+    "Search Obsidian Brain notes, rules, and memories.",
     {
-        "query": "string (required) — keyword, topic, or concept to search for in Obsidian Brain",
-        "category": "string (optional) — filter by category (e.g. '00 - Core', '01 - Personality', '03 - Memory', '04 - Projects', '07 - Decisions')",
-        "limit": "integer (optional, default: 4) — maximum number of notes to return",
+        "query": "str (req)",
+        "category": "str (opt)",
+        "limit": "int (opt)",
     },
 )
 def search_vault_tool(db: Session, query: str, category: str = "", limit: int = 4) -> dict:
     from app.services.obsidian_vault_service import obsidian_vault_service
     if not obsidian_vault_service.is_available():
-        return {"error": "Obsidian Brain vault is not available or unconfigured."}
+        return {"success": False, "error": "Obsidian Brain vault is not available or unconfigured."}
     results = obsidian_vault_service.search_notes(query, limit=limit, category=category or None)
     return {
+        "success": True,
         "query": query,
         "count": len(results),
         "notes": [
@@ -669,6 +720,7 @@ def search_vault_tool(db: Session, query: str, category: str = "", limit: int = 
                 "category": note.category,
                 "relative_path": note.relative_path,
                 "summary": note.summary,
+                "snippet": getattr(note, "snippet", "") or note.summary,
                 "tags": note.tags,
                 "wikilinks": note.wikilinks,
                 "score": round(score, 1),
@@ -680,54 +732,161 @@ def search_vault_tool(db: Session, query: str, category: str = "", limit: int = 
 
 @registry.register(
     "read_vault_note",
-    "Read the complete content and metadata of a specific note in the Obsidian Brain vault.",
+    "Read note content in Obsidian Brain, optionally by section.",
     {
-        "note_path": "string (required) — note title, filename, or relative path (e.g. 'Clanker Rules', 'Memory System.md', '00 - Core/Identity.md')",
+        "note_path": "str (req)",
+        "section": "str (opt)",
     },
 )
-def read_vault_note_tool(db: Session, note_path: str) -> dict:
+def read_vault_note_tool(db: Session, note_path: str, section: str = "") -> dict:
     from app.services.obsidian_vault_service import obsidian_vault_service
     if not obsidian_vault_service.is_available():
-        return {"error": "Obsidian Brain vault is not available or unconfigured."}
-    note = obsidian_vault_service.get_note(note_path)
-    if not note:
-        return {"error": f"Note '{note_path}' not found in Obsidian Brain vault."}
-    return {
-        "title": note.title,
-        "relative_path": note.relative_path,
-        "category": note.category,
-        "tags": note.tags,
-        "summary": note.summary,
-        "is_readonly": note.is_readonly,
-        "content": note.content,
-    }
+        return {"success": False, "error": "Obsidian Brain vault is not available or unconfigured."}
+    note_data = obsidian_vault_service.read_note(note_path, section=section or None)
+    if not note_data:
+        return {"success": False, "error": f"Note '{note_path}' not found in Obsidian Brain vault."}
+    res = dict(note_data)
+    res["success"] = True
+    return res
 
 
 @registry.register(
-    "save_vault_memory",
-    "Save durable persistent knowledge, project decisions, or verified lessons into the Obsidian Brain vault. Folder must be a writable directory (e.g. '03 - Memory', '06 - Sessions', '07 - Decisions').",
+    "create_vault_note",
+    "Create a note in Obsidian Brain (e.g. '03 - Memory', '04 - Projects', '05 - Knowledge').",
     {
-        "title": "string (required) — descriptive note title",
-        "content": "string (required) — Markdown formatted content to store",
-        "folder": "string (optional, default: '03 - Memory') — target folder within vault",
-        "tags": "string (optional) — comma-separated tags",
-        "summary": "string (optional) — short one-line summary",
+        "title": "str (req)",
+        "content": "str (req)",
+        "folder": "str (opt)",
+        "tags": "str (opt)",
+        "summary": "str (opt)",
+        "overwrite": "bool (opt)",
     },
 )
-def save_vault_memory_tool(db: Session, title: str, content: str, folder: str = "03 - Memory", tags: str = "", summary: str = "") -> dict:
+def create_vault_note_tool(
+    db: Session,
+    title: str,
+    content: str,
+    folder: str = "03 - Memory",
+    tags: str = "",
+    summary: str = "",
+    overwrite: bool = False,
+) -> dict:
     from app.services.obsidian_vault_service import obsidian_vault_service
+    from app.services.memory_service import memory_service
     if not obsidian_vault_service.is_available():
         return {"error": "Obsidian Brain vault is not available or unconfigured."}
     tag_list = [t.strip().lstrip("#") for t in tags.split(",") if t.strip()] if tags else []
     try:
-        res = obsidian_vault_service.write_memory_note(
+        res = obsidian_vault_service.create_note(
             title=title,
             content=content,
             folder=folder or "03 - Memory",
             tags=tag_list,
             summary=summary,
+            overwrite=bool(overwrite),
         )
+        # Mirror memory record into SQLite persistent memory bank
+        try:
+            cat = "project_memory" if "project" in folder.lower() else ("user_preference" if "pref" in title.lower() else "technical_knowledge")
+            memory_service.store(
+                db=db,
+                category=cat,
+                key=title.strip(),
+                content=content.strip(),
+                metadata={"vault_relative_path": res.get("relative_path"), "tags": tag_list},
+            )
+        except Exception as sync_err:
+            logger.debug(f"SQLite memory mirror notice: {sync_err}")
+
         return res
+    except FileExistsError as fee:
+        return {
+            "error": str(fee),
+            "exists": True,
+            "suggestion": "Call update_vault_note or append_vault_note to modify this existing note, or set overwrite=True."
+        }
+    except PermissionError as pe:
+        return {"error": f"Permission Denied: {pe}"}
+    except ValueError as ve:
+        return {"error": f"Validation Error: {ve}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "save_vault_memory",
+    "Save durable persistent knowledge or preferences into Obsidian Brain ('03 - Memory', '04 - Projects').",
+    {
+        "title": "str (req)",
+        "content": "str (req)",
+        "folder": "str (opt)",
+        "tags": "str (opt)",
+        "summary": "str (opt)",
+    },
+)
+def save_vault_memory_tool(db: Session, title: str, content: str, folder: str = "03 - Memory", tags: str = "", summary: str = "") -> dict:
+    return create_vault_note_tool(
+        db=db,
+        title=title,
+        content=content,
+        folder=folder or "03 - Memory",
+        tags=tags,
+        summary=summary,
+        overwrite=True,
+    )
+
+
+@registry.register(
+    "append_vault_note",
+    "Append content to an existing note in Obsidian Brain.",
+    {
+        "note_path": "str (req)",
+        "content": "str (req)",
+        "section": "str (opt)",
+    },
+)
+def append_vault_note_tool(db: Session, note_path: str, content: str, section: str = "") -> dict:
+    from app.services.obsidian_vault_service import obsidian_vault_service
+    if not obsidian_vault_service.is_available():
+        return {"error": "Obsidian Brain vault is not available or unconfigured."}
+    try:
+        return obsidian_vault_service.append_note(
+            title_or_path=note_path,
+            content=content,
+            section_heading=section or None,
+        )
+    except FileNotFoundError as fnf:
+        return {"error": f"Note not found: {fnf}"}
+    except PermissionError as pe:
+        return {"error": f"Permission Denied: {pe}"}
+    except ValueError as ve:
+        return {"error": f"Validation Error: {ve}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@registry.register(
+    "update_vault_note",
+    "Update an existing note in Obsidian Brain using exact text replacement.",
+    {
+        "note_path": "str (req)",
+        "target_text": "str (req)",
+        "replacement_text": "str (req)",
+    },
+)
+def update_vault_note_tool(db: Session, note_path: str, target_text: str = "", replacement_text: str = "", content: str = "") -> dict:
+    from app.services.obsidian_vault_service import obsidian_vault_service
+    if not obsidian_vault_service.is_available():
+        return {"error": "Obsidian Brain vault is not available or unconfigured."}
+    try:
+        return obsidian_vault_service.update_note(
+            title_or_path=note_path,
+            target_text=target_text,
+            replacement_text=replacement_text,
+            new_content=content or None,
+        )
+    except FileNotFoundError as fnf:
+        return {"error": f"Note not found: {fnf}"}
     except PermissionError as pe:
         return {"error": f"Permission Denied: {pe}"}
     except ValueError as ve:

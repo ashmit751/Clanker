@@ -62,6 +62,31 @@ async def chat_stream(
     user_prompt_only = user_message.split("USER REQUEST:\n", 1)[1].strip() if "USER REQUEST:\n" in user_message else user_message
     user_lower = user_prompt_only.lower()
 
+    # ── Check for Memory & Vault Intent ─────────────────────────────────────
+    memory_save_keywords = (
+        "remember that", "remember this", "save this to my brain",
+        "save to my brain", "save to brain", "save this to brain",
+        "save this in my brain", "save in my brain", "save to obsidian",
+        "add this to my project notes", "add to project notes",
+        "add this to project notes", "remember this preference",
+        "keep this information for future conversations",
+        "keep this in mind", "store this in my brain", "store this in brain",
+        "save this memory", "update my note", "update the note",
+        "update my clanker project notes", "update project notes",
+        "add a section to my note", "add a section about", "append to note",
+        "change my preference", "correct this detail in my note"
+    )
+    memory_recall_keywords = (
+        "what does my brain say", "search my brain", "search notes for",
+        "search my notes", "do you remember", "what did we decide",
+        "check my notes", "what are my preferences", "recall what",
+        "recall the", "what is saved in my brain", "search vault",
+        "find in brain", "read vault note", "look up my notes"
+    )
+
+    is_memory_save = any(k in user_lower for k in memory_save_keywords)
+    is_memory_recall = any(k in user_lower for k in memory_recall_keywords) and not is_memory_save
+
     # ── Check for Action & Terminal Execution Intent ─────────────────────────
     action_keywords = (
         "host", "serve", "server", "install", "npm", "pip", "run", "start",
@@ -77,8 +102,8 @@ async def chat_stream(
         "what is this project", "project layout", "inspect"
     )
     is_host_request = any(k in user_lower for k in ("host", "serve", "preview", "start server", "run dev", "start website", "host website", "launch site"))
-    is_action_request = any(k in user_lower for k in action_keywords)
-    is_inspect_request = any(k in user_lower for k in inspect_keywords) and has_active_workspace
+    is_action_request = any(k in user_lower for k in action_keywords) and not is_memory_save
+    is_inspect_request = any(k in user_lower for k in inspect_keywords) and has_active_workspace and not is_memory_recall
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
     if is_retry and ollama_messages and ollama_messages[-1]["role"] == "user":
@@ -89,7 +114,29 @@ async def chat_stream(
         )
         ollama_messages[-1]["content"] += anti_repeat_note
 
-    if is_host_request and ollama_messages and ollama_messages[-1]["role"] == "user":
+    if is_memory_save and ollama_messages and ollama_messages[-1]["role"] == "user":
+        memory_directive = (
+            f"\n\n[MANDATORY OBSIDIAN BRAIN MEMORY PROTOCOL:\n"
+            f"The user has made an explicit long-term memory request: '{user_prompt_only}'.\n"
+            "You MUST use the Obsidian Brain tools to execute this immediately on your first turn:\n"
+            "1. Search for existing relevant notes using <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL>.\n"
+            "2. If an appropriate note exists (e.g. project notes in '04 - Projects' or user preferences in '03 - Memory'), update or append to it using `update_vault_note` or `append_vault_note`.\n"
+            "3. If no appropriate note exists, create one in the appropriate folder ('03 - Memory', '04 - Projects', '05 - Knowledge', etc.) using `create_vault_note`.\n"
+            "4. Never say you remembered something without executing the tool.\n"
+            "Output your <TOOL_CALL> now.]"
+        )
+        ollama_messages[-1]["content"] += memory_directive
+    elif is_memory_recall and ollama_messages and ollama_messages[-1]["role"] == "user":
+        recall_directive = (
+            f"\n\n[MANDATORY OBSIDIAN BRAIN RECALL PROTOCOL:\n"
+            f"The user is asking about previously stored information: '{user_prompt_only}'.\n"
+            "1. Search the Obsidian Brain using <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or read the relevant note using `read_vault_note`.\n"
+            "2. Ground your response strictly on what you retrieve from the Obsidian Brain.\n"
+            "3. If the information is not found in the vault, state honestly that the Brain does not contain it. Never invent or hallucinate memories.\n"
+            "Output your <TOOL_CALL> now.]"
+        )
+        ollama_messages[-1]["content"] += recall_directive
+    elif is_host_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         host_directive = (
             "\n\n[MANDATORY HOSTING DIRECTIVE: The user wants to host and preview this project locally. "
             "Call <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL> right now to start the local dev or preview server. "
@@ -310,12 +357,30 @@ async def chat_stream(
         # Check for tool calls in the response
         tool_calls = extract_tool_calls(full_response)
         if not tool_calls:
-            # Turn 0 enforcement: If user requested an action or workspace inspection, mandate tool use
-            if turn_idx == 0 and (is_action_request or is_inspect_request):
-                logger.info("Action or inspection requested but model produced no tool calls on turn 0. Enforcing tool execution.")
-                yield ("thinking", "Executing workspace tools...\n")
+            # Turn 0 enforcement: If user requested an action, inspection, or memory operation, mandate tool use
+            if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall):
+                logger.info("Action, inspection, or memory operation requested but model produced no tool calls on turn 0. Enforcing tool execution.")
+                yield ("thinking", "Executing system tools...\n")
                 current_messages.append({"role": "assistant", "content": full_response})
-                if is_action_request:
+                if is_memory_save:
+                    current_messages.append({
+                        "role": "user",
+                        "content": (
+                            f"[SYSTEM ENFORCEMENT: You must execute real tools to save or update memory for: '{user_prompt_only}'. "
+                            "Search for existing notes first: <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> "
+                            "or create/update directly with `create_vault_note`, `append_vault_note`, or `update_vault_note`. "
+                            "Output your <TOOL_CALL> now.]"
+                        )
+                    })
+                elif is_memory_recall:
+                    current_messages.append({
+                        "role": "user",
+                        "content": (
+                            f"[SYSTEM ENFORCEMENT: You must search or read the Obsidian Brain for: '{user_prompt_only}'. "
+                            "Call <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or `read_vault_note` now.]"
+                        )
+                    })
+                elif is_action_request:
                     current_messages.append({
                         "role": "user",
                         "content": (
@@ -405,6 +470,21 @@ async def chat_stream(
                 yield ("thinking", f"✏️ Modifying workspace file: {fp}...\n")
             elif tool_name == "host_project":
                 yield ("thinking", "🚀 Hosting project locally...\n")
+            elif tool_name in ("search_vault", "search_brain"):
+                q = tool_args.get("query", "")
+                yield ("thinking", f"🧠 Searching Obsidian Brain for: \"{q}\"...\n")
+            elif tool_name in ("read_vault_note", "read_brain_note"):
+                p = tool_args.get("note_path") or tool_args.get("path") or tool_args.get("title", "")
+                yield ("thinking", f"📖 Reading Brain note: {p}...\n")
+            elif tool_name in ("create_vault_note", "save_vault_memory", "write_note", "create_note", "save_memory"):
+                t = tool_args.get("title", "")
+                yield ("thinking", f"💾 Storing memory into Obsidian Brain: {t}...\n")
+            elif tool_name in ("append_vault_note", "append_note"):
+                p = tool_args.get("note_path") or tool_args.get("title", "")
+                yield ("thinking", f"📝 Appending to Brain note: {p}...\n")
+            elif tool_name in ("update_vault_note", "update_note", "edit_vault_note"):
+                p = tool_args.get("note_path") or tool_args.get("title", "")
+                yield ("thinking", f"✏️ Updating Brain note: {p}...\n")
             else:
                 yield ("thinking", f"Executing directive: {tool_name}...\n")
 
@@ -417,7 +497,7 @@ async def chat_stream(
                 consecutive_failing_signatures[call_sig] = consecutive_failing_signatures.get(call_sig, 0) + 1
             else:
                 # Reset failing count if file was edited or command succeeded
-                if tool_name in ("edit_workspace_file", "write_workspace_file"):
+                if tool_name in ("edit_workspace_file", "write_workspace_file", "create_vault_note", "save_vault_memory", "append_vault_note", "update_vault_note"):
                     consecutive_failing_signatures.clear()
                 elif call_sig in consecutive_failing_signatures:
                     consecutive_failing_signatures.pop(call_sig, None)
@@ -437,6 +517,9 @@ async def chat_stream(
 
         tool_result_text = json.dumps(tool_results, indent=2)
 
+        has_vault_write = any(c.get("tool") in ("create_vault_note", "save_vault_memory", "append_vault_note", "update_vault_note", "write_note", "create_note", "save_memory", "append_note", "update_note", "edit_vault_note") for c in tool_calls)
+        has_vault_read = any(c.get("tool") in ("read_vault_note", "read_brain_note") for c in tool_calls)
+        has_vault_search = any(c.get("tool") in ("search_vault", "search_brain") for c in tool_calls)
         has_inspection = any(c.get("tool") in ("read_workspace_file", "list_workspace_files", "search_workspace_code") for c in tool_calls)
         has_edit = any(c.get("tool") in ("edit_workspace_file", "write_workspace_file") for c in tool_calls)
         has_cmd = any(c.get("tool") in ("run_workspace_command", "run_terminal_command", "execute_terminal_command", "run_command", "execute_command", "host_project") for c in tool_calls)
@@ -449,10 +532,55 @@ async def chat_stream(
                 f"Execution Results:\n{tool_result_text}\n\n"
                 f"Adaptive Recovery Protocol for request: '{user_prompt_only}':\n"
                 "1. Read the error output and identify the root cause.\n"
-                "2. Apply the fix immediately using edit_workspace_file (or inspect the code with read_workspace_file).\n"
-                "3. Do NOT repeat the identical failing command without modifying the source code first.\n"
-                "Output a valid <TOOL_CALL> to execute your recovery step now.]"
+                "2. Apply the fix immediately (e.g. check note path, syntax, target text).\n"
+                "3. If a write was blocked due to read-only permissions (00 - Core, 01 - Personality, 02 - Tools), report the restriction honestly.\n"
+                "4. Do NOT repeat the identical failing command without adapting your arguments.\n"
+                "Output a valid <TOOL_CALL> to execute your recovery step now, or explain the blocker.]"
             )
+        elif has_vault_write:
+            follow_up_instruction = (
+                f"[System: Obsidian Brain note saved/updated successfully:\n{tool_result_text}\n\n"
+                "Memory Confirmation Protocol:\n"
+                "Deliver your final confirmation to the user:\n"
+                "1. Confirm clearly what specific fact, preference, or detail was saved or updated.\n"
+                "2. Explicitly identify the note title and relative vault path (e.g., '03 - Memory/Preferences.md' or '04 - Projects/...').\n"
+                "3. Keep your tone sharp, casual, and capable as Clanker. Do NOT output raw JSON or tool tags.]"
+            )
+        elif has_vault_read:
+            if is_memory_save:
+                follow_up_instruction = (
+                    f"[System: Brain note read completed:\n{tool_result_text}\n\n"
+                    "Now apply your update to the note using `update_vault_note` (for surgical replacement) or `append_vault_note` (to add a new entry/section).\n"
+                    "Output your tool call now.]"
+                )
+            else:
+                follow_up_instruction = (
+                    f"[System: Brain note read completed:\n{tool_result_text}\n\n"
+                    "Recall Protocol:\n"
+                    "Synthesize and answer the user's question directly, accurately, and thoroughly using the retrieved note content above.\n"
+                    "- Ground your response strictly in the retrieved facts.\n"
+                    "- Include relevant context and details from the note.\n"
+                    "- Do NOT output raw JSON or tool tags.]"
+                )
+        elif has_vault_search:
+            if is_memory_save:
+                follow_up_instruction = (
+                    f"[System: Brain search completed:\n{tool_result_text}\n\n"
+                    "If an appropriate existing note was found that should be updated or appended to, call `read_vault_note` or `append_vault_note` / `update_vault_note` now.\n"
+                    "If this is a new topic with no suitable existing note, create it using `create_vault_note` (or `save_vault_memory`) in the appropriate folder:\n"
+                    "- '03 - Memory' for user preferences and facts\n"
+                    "- '04 - Projects' for project notes\n"
+                    "- '05 - Knowledge' for technical guides and concepts\n"
+                    "Output your tool call now.]"
+                )
+            else:
+                follow_up_instruction = (
+                    f"[System: Brain search completed:\n{tool_result_text}\n\n"
+                    "If you found the note and need its full content, call `read_vault_note` now.\n"
+                    "If the search snippet has sufficient detail, synthesize your answer directly.\n"
+                    "If no relevant notes were found in the Brain, state honestly that the information could not be found in your persistent memory.\n"
+                    "Do NOT hallucinate or output raw JSON.]"
+                )
         elif has_inspection:
             if is_action_request:
                 follow_up_instruction = (
@@ -530,6 +658,9 @@ async def chat_stream(
     if is_action_request and not any(t.get("tool") in ("edit_workspace_file", "write_workspace_file") and t.get("success") for t in executed_tools_history):
         if "modified" in clean_final.lower() or "updated" in clean_final.lower() or "created" in clean_final.lower():
             clean_final = (clean_final + "\n\n*(Notice: No workspace files were modified during this execution turn.)*").strip()
+    if is_memory_save and not any(t.get("tool") in ("create_vault_note", "save_vault_memory", "append_vault_note", "update_vault_note", "write_note", "create_note", "save_memory", "append_note", "update_note", "edit_vault_note") and t.get("success") for t in executed_tools_history):
+        if any(w in clean_final.lower() for w in ("remembered", "saved", "stored", "added to your brain", "noted")):
+            clean_final = (clean_final + "\n\n*(Notice: No Brain note was saved or modified during this execution turn.)*").strip()
     clean_final = clean_final or "Task complete."
     conversation_service.add_message(db, conversation_id, "assistant", clean_final)
 

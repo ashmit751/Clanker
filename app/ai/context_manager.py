@@ -224,8 +224,6 @@ def build_system_message(db: Session, user_query: str = "", category: str = "aut
     parts.append("\n## Tools\n" + registry.get_tool_descriptions_text())
     return "\n".join(parts)
 
-    return "\n".join(parts)
-
 
 def build_messages(
     db: Session,
