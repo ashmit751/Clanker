@@ -109,8 +109,11 @@ def _normalize_call(data: Any) -> Optional[dict]:
             norm_args["section"] = v
         elif k_lower in ("cmd", "shell_command"):
             norm_args["command"] = v
-        elif k_lower in ("dir", "folder", "cwd", "directory"):
-            norm_args["folder_path"] = v
+        elif k_lower in ("dir", "folder", "cwd", "directory", "folder_path"):
+            if is_vault_tool:
+                norm_args["folder"] = v
+            else:
+                norm_args["folder_path"] = v
         else:
             norm_args[k] = v
 
@@ -767,6 +770,7 @@ def create_vault_note_tool(
     title: str,
     content: str,
     folder: str = "03 - Memory",
+    folder_path: str = "",
     tags: str = "",
     summary: str = "",
     overwrite: bool = False,
@@ -775,19 +779,20 @@ def create_vault_note_tool(
     from app.services.memory_service import memory_service
     if not obsidian_vault_service.is_available():
         return {"error": "Obsidian Brain vault is not available or unconfigured."}
+    target_folder = folder_path or folder or "03 - Memory"
     tag_list = [t.strip().lstrip("#") for t in tags.split(",") if t.strip()] if tags else []
     try:
         res = obsidian_vault_service.create_note(
             title=title,
             content=content,
-            folder=folder or "03 - Memory",
+            folder=target_folder,
             tags=tag_list,
             summary=summary,
             overwrite=bool(overwrite),
         )
         # Mirror memory record into SQLite persistent memory bank
         try:
-            cat = "project_memory" if "project" in folder.lower() else ("user_preference" if "pref" in title.lower() else "technical_knowledge")
+            cat = "project_memory" if "project" in target_folder.lower() else ("user_preference" if "pref" in title.lower() else "technical_knowledge")
             memory_service.store(
                 db=db,
                 category=cat,
@@ -824,12 +829,20 @@ def create_vault_note_tool(
         "summary": "str (opt)",
     },
 )
-def save_vault_memory_tool(db: Session, title: str, content: str, folder: str = "03 - Memory", tags: str = "", summary: str = "") -> dict:
+def save_vault_memory_tool(
+    db: Session,
+    title: str,
+    content: str,
+    folder: str = "03 - Memory",
+    folder_path: str = "",
+    tags: str = "",
+    summary: str = "",
+) -> dict:
     return create_vault_note_tool(
         db=db,
         title=title,
         content=content,
-        folder=folder or "03 - Memory",
+        folder=folder_path or folder or "03 - Memory",
         tags=tags,
         summary=summary,
         overwrite=True,

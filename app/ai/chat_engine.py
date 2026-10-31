@@ -77,15 +77,26 @@ async def chat_stream(
         "change my preference", "correct this detail in my note"
     )
     memory_recall_keywords = (
-        "what does my brain say", "search my brain", "search notes for",
+        "what does my brain say", "search my brain", "search your brain", "search notes for",
         "search my notes", "do you remember", "what did we decide",
-        "check my notes", "what are my preferences", "recall what",
-        "recall the", "what is saved in my brain", "search vault",
-        "find in brain", "read vault note", "look up my notes"
+        "check my notes", "check your brain", "check your memory",
+        "what are my preferences", "what is my preference", "what is my favorite",
+        "what is my preferred", "my preference for", "my preferred",
+        "recall what", "recall the", "recall", "what is saved in my brain",
+        "what do you remember", "what do you know about", "what did i say about",
+        "according to your brain", "according to your memory", "according to my brain",
+        "in your brain", "in your memory", "in my brain", "from your brain",
+        "from your memory", "from the brain", "from memory",
+        "search vault", "search brain", "find in brain", "read vault note", "look up my notes",
+        "look up in your brain", "look up in brain"
     )
 
     is_memory_save = any(k in user_lower for k in memory_save_keywords)
-    is_memory_recall = any(k in user_lower for k in memory_recall_keywords) and not is_memory_save
+    is_memory_recall = (
+        any(k in user_lower for k in memory_recall_keywords) or
+        ("brain" in user_lower and any(q in user_lower for q in ("what", "how", "tell", "check", "find", "search", "show", "recall", "look up", "who"))) or
+        ("memory" in user_lower and any(q in user_lower for q in ("what do you remember", "what is stored", "recall", "from memory", "in memory")))
+    ) and not is_memory_save
 
     # ── Check for Action & Terminal Execution Intent ─────────────────────────
     action_keywords = (
@@ -102,7 +113,7 @@ async def chat_stream(
         "what is this project", "project layout", "inspect"
     )
     is_host_request = any(k in user_lower for k in ("host", "serve", "preview", "start server", "run dev", "start website", "host website", "launch site"))
-    is_action_request = any(k in user_lower for k in action_keywords) and not is_memory_save
+    is_action_request = any(k in user_lower for k in action_keywords) and not is_memory_save and not is_memory_recall
     is_inspect_request = any(k in user_lower for k in inspect_keywords) and has_active_workspace and not is_memory_recall
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
@@ -532,9 +543,10 @@ async def chat_stream(
                 f"Execution Results:\n{tool_result_text}\n\n"
                 f"Adaptive Recovery Protocol for request: '{user_prompt_only}':\n"
                 "1. Read the error output and identify the root cause.\n"
-                "2. Apply the fix immediately (e.g. check note path, syntax, target text).\n"
-                "3. If a write was blocked due to read-only permissions (00 - Core, 01 - Personality, 02 - Tools), report the restriction honestly.\n"
-                "4. Do NOT repeat the identical failing command without adapting your arguments.\n"
+                "2. If target_text was not found in a note, do NOT retry update_vault_note. Instead, call `append_vault_note` or create a new note with `create_vault_note` in '03 - Memory'.\n"
+                "3. Apply the fix immediately (e.g. check note path, syntax, target text).\n"
+                "4. If a write was blocked due to read-only permissions (00 - Core, 01 - Personality, 02 - Tools), report the restriction honestly.\n"
+                "5. Do NOT repeat the identical failing command without adapting your arguments.\n"
                 "Output a valid <TOOL_CALL> to execute your recovery step now, or explain the blocker.]"
             )
         elif has_vault_write:
@@ -563,24 +575,45 @@ async def chat_stream(
                     "- Do NOT output raw JSON or tool tags.]"
                 )
         elif has_vault_search:
+            search_calls = [r for r in tool_results if r.get("tool") in ("search_vault", "search_brain")]
+            found_notes = []
+            for sc in search_calls:
+                res_obj = sc.get("result", {})
+                if isinstance(res_obj, dict):
+                    found_notes.extend(res_obj.get("notes", []))
+
             if is_memory_save:
-                follow_up_instruction = (
-                    f"[System: Brain search completed:\n{tool_result_text}\n\n"
-                    "If an appropriate existing note was found that should be updated or appended to, call `read_vault_note` or `append_vault_note` / `update_vault_note` now.\n"
-                    "If this is a new topic with no suitable existing note, create it using `create_vault_note` (or `save_vault_memory`) in the appropriate folder:\n"
-                    "- '03 - Memory' for user preferences and facts\n"
-                    "- '04 - Projects' for project notes\n"
-                    "- '05 - Knowledge' for technical guides and concepts\n"
-                    "Output your tool call now.]"
-                )
+                if found_notes:
+                    best_title = found_notes[0].get("title", "")
+                    follow_up_instruction = (
+                        f"[System: Brain search completed with {len(found_notes)} matches:\n{tool_result_text}\n\n"
+                        f"If appending to an existing note, call `append_vault_note(note_path='{best_title}', content='...')`.\n"
+                        f"If storing a new preference or fact, create a note with `create_vault_note` in '03 - Memory' (e.g. title='User Preferences' or title='Testing Preferences').\n"
+                        "Note: Only use `update_vault_note` if you know the exact target_text already in the note.\n"
+                        "Output your tool call now.]"
+                    )
+                else:
+                    follow_up_instruction = (
+                        f"[System: Brain search completed (no existing note found):\n{tool_result_text}\n\n"
+                        "Create a new note now using `create_vault_note` in '03 - Memory' (for user preferences/facts) or '04 - Projects' (for project notes).\n"
+                        "Output your tool call now.]"
+                    )
             else:
-                follow_up_instruction = (
-                    f"[System: Brain search completed:\n{tool_result_text}\n\n"
-                    "If you found the note and need its full content, call `read_vault_note` now.\n"
-                    "If the search snippet has sufficient detail, synthesize your answer directly.\n"
-                    "If no relevant notes were found in the Brain, state honestly that the information could not be found in your persistent memory.\n"
-                    "Do NOT hallucinate or output raw JSON.]"
-                )
+                if found_notes:
+                    best_note = found_notes[0]
+                    best_title = best_note.get("title", "")
+                    follow_up_instruction = (
+                        f"[System: Brain search completed with {len(found_notes)} matching notes:\n{tool_result_text}\n\n"
+                        f"Note '{best_title}' was found. If you need its full content to answer the user's specific question, call `read_vault_note` now:\n"
+                        f"<TOOL_CALL>{{\"tool\": \"read_vault_note\", \"args\": {{\"note_path\": \"{best_title}\"}}}}</TOOL_CALL>\n"
+                        "Otherwise, synthesize your answer directly from the search result snippet above. Do NOT output raw JSON.]"
+                    )
+                else:
+                    follow_up_instruction = (
+                        f"[System: Brain search completed (no matching notes found):\n{tool_result_text}\n\n"
+                        "State honestly to the user that no notes matching this query were found in your persistent memory.\n"
+                        "Do NOT hallucinate or invent memories.]"
+                    )
         elif has_inspection:
             if is_action_request:
                 follow_up_instruction = (

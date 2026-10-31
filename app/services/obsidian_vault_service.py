@@ -44,6 +44,8 @@ PERMITTED_WRITE_FOLDERS = {
 
 FOLDER_ALIASES = {
     "core": "00 - Core",
+    "rules": "00 - Core",
+    "rule": "00 - Core",
     "personality": "01 - Personality",
     "tools": "02 - Tools",
     "memory": "03 - Memory",
@@ -437,14 +439,26 @@ class ObsidianVaultService:
         if not terms:
             terms = [q_clean]
 
+        norm_cat = None
+        if category and category.strip():
+            c_clean = category.strip().lower()
+            norm_cat = FOLDER_ALIASES.get(c_clean, c_clean).lower()
+
         scores: Dict[str, float] = {}
 
         with self._lock:
             notes = list(self._notes_by_path.values())
 
             for note in notes:
-                if category and note.category.lower() != category.lower():
-                    continue
+                cat_match = True
+                if norm_cat:
+                    if norm_cat in note.category.lower() or note.category.lower() in norm_cat:
+                        cat_match = True
+                    else:
+                        cat_match = False
+                        # If category didn't match, only allow strong title matches through
+                        if q_clean != note.title.lower() and note.title.lower() not in q_clean:
+                            continue
 
                 score = 0.0
                 title_lower = note.title.lower()
@@ -473,6 +487,8 @@ class ObsidianVaultService:
                         score += min(25.0, body_matches * 3.0)
 
                 # Category preference boosts
+                if cat_match and norm_cat:
+                    score += 25.0
                 if note.category == "00 - Core":
                     score += 10.0
                 elif note.category == "03 - Memory":
