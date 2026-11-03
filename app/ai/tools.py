@@ -41,6 +41,66 @@ CODING_TOOLS = {
     "update_vault_note",
 }
 
+GENERAL_TOOLS = {
+    "web_search",
+    "read_webpage",
+    "search_vault",
+    "read_vault_note",
+    "create_vault_note",
+    "append_vault_note",
+    "update_vault_note",
+    "create_task",
+    "list_tasks",
+    "update_task_status",
+    "set_reminder",
+    "list_reminders",
+    "cancel_reminder",
+    "get_daily_briefing",
+    "read_workspace_file",
+    "edit_workspace_file",
+    "write_workspace_file",
+    "run_terminal_command",
+    "host_project",
+}
+
+TOOL_ALIASES: dict[str, str] = {
+    "read_file": "read_workspace_file",
+    "write_file": "write_workspace_file",
+    "edit_file": "edit_workspace_file",
+    "list_files": "list_workspace_files",
+    "search_code": "search_workspace_code",
+    "run_command": "run_terminal_command",
+    "execute_command": "run_terminal_command",
+    "execute_terminal_command": "run_terminal_command",
+    "run_workspace_command": "run_terminal_command",
+    "terminal": "run_terminal_command",
+    "search_web": "web_search",
+    "google": "web_search",
+    "duckduckgo": "web_search",
+    "browse": "web_search",
+    "fetch_webpage": "read_webpage",
+    "fetch_url": "read_webpage",
+    "read_url": "read_webpage",
+    "browse_webpage": "read_webpage",
+    # Obsidian Brain tool aliases
+    "search_brain": "search_vault",
+    "vault_search": "search_vault",
+    "read_brain_note": "read_vault_note",
+    "get_vault_note": "read_vault_note",
+    "vault_read": "read_vault_note",
+    "create_note": "create_vault_note",
+    "write_note": "create_vault_note",
+    "save_brain_note": "create_vault_note",
+    "save_memory": "save_vault_memory",
+    "remember": "save_vault_memory",
+    "remember_information": "save_vault_memory",
+    "append_note": "append_vault_note",
+    "append_to_vault_note": "append_vault_note",
+    "update_note": "update_vault_note",
+    "edit_vault_note": "update_vault_note",
+    "modify_vault_note": "update_vault_note",
+}
+
 
 def _normalize_call(data: Any) -> Optional[dict]:
     """Normalize extracted tool call dict to standard {'tool': str, 'args': dict}."""
@@ -52,36 +112,7 @@ def _normalize_call(data: Any) -> Optional[dict]:
         return None
 
     tool_name = raw_tool.strip()
-
-    # Tool name aliases
-    aliases = {
-        "read_file": "read_workspace_file",
-        "write_file": "write_workspace_file",
-        "edit_file": "edit_workspace_file",
-        "list_files": "list_workspace_files",
-        "run_command": "run_terminal_command",
-        "execute_command": "run_terminal_command",
-        "execute_terminal_command": "run_terminal_command",
-        "run_workspace_command": "run_terminal_command",
-        # Obsidian Brain tool aliases
-        "search_brain": "search_vault",
-        "vault_search": "search_vault",
-        "read_brain_note": "read_vault_note",
-        "get_vault_note": "read_vault_note",
-        "vault_read": "read_vault_note",
-        "create_note": "create_vault_note",
-        "write_note": "create_vault_note",
-        "save_brain_note": "create_vault_note",
-        "save_memory": "save_vault_memory",
-        "remember": "save_vault_memory",
-        "remember_information": "save_vault_memory",
-        "append_note": "append_vault_note",
-        "append_to_vault_note": "append_vault_note",
-        "update_note": "update_vault_note",
-        "edit_vault_note": "update_vault_note",
-        "modify_vault_note": "update_vault_note",
-    }
-    tool_name = aliases.get(tool_name, tool_name)
+    tool_name = TOOL_ALIASES.get(tool_name, tool_name)
 
     raw_args = data.get("args") or data.get("arguments") or data.get("parameters") or {}
     if not isinstance(raw_args, dict):
@@ -221,35 +252,7 @@ class ToolRegistry:
 
     def execute(self, name: str, args: dict, db: Session) -> dict:
         """Execute a tool by name with validated args and alias resolution."""
-        # Resolve aliases
-        aliases = {
-            "read_file": "read_workspace_file",
-            "write_file": "write_workspace_file",
-            "edit_file": "edit_workspace_file",
-            "list_files": "list_workspace_files",
-            "run_command": "run_terminal_command",
-            "execute_command": "run_terminal_command",
-            "execute_terminal_command": "run_terminal_command",
-            "run_workspace_command": "run_terminal_command",
-            # Obsidian Brain tool aliases
-            "search_brain": "search_vault",
-            "vault_search": "search_vault",
-            "read_brain_note": "read_vault_note",
-            "get_vault_note": "read_vault_note",
-            "vault_read": "read_vault_note",
-            "create_note": "create_vault_note",
-            "write_note": "create_vault_note",
-            "save_brain_note": "create_vault_note",
-            "save_memory": "save_vault_memory",
-            "remember": "save_vault_memory",
-            "remember_information": "save_vault_memory",
-            "append_note": "append_vault_note",
-            "append_to_vault_note": "append_vault_note",
-            "update_note": "update_vault_note",
-            "edit_vault_note": "update_vault_note",
-            "modify_vault_note": "update_vault_note",
-        }
-        resolved_name = aliases.get(name, name)
+        resolved_name = TOOL_ALIASES.get(name, name)
         if resolved_name not in self._tools:
             return {"error": f"Unknown tool: '{name}'. Available: {list(self._tools.keys())}"}
         try:
@@ -266,17 +269,23 @@ class ToolRegistry:
         if hasattr(self, cache_key) and getattr(self, cache_key):
             return getattr(self, cache_key)
 
-        lines = [
-            "CRITICAL AGENT REASONING & ACTION MANDATE:",
-            "You are Clanker's autonomous engineering agent with direct terminal execution and workspace capabilities.",
-            "- TASK UNDERSTANDING & CONTEXTUAL REASONING: Ground all actions in the real workspace. Inspect existing files before editing.",
-            "- TARGETED SURGICAL EDITS: Use `edit_workspace_file` to modify existing files with exact search-and-replace, preserving unrelated code and structure.",
-            "- VERIFICATION MANDATE: Run tests or verify syntax after modifying code using `run_terminal_command`. Check exit codes and factual outputs.",
-            "\nAvailable Tools:"
-        ]
+        if category == "coding":
+            lines = [
+                "CRITICAL REASONING & ACTION PROTOCOL:",
+                "- Inspect existing files before editing using `read_workspace_file` or `search_workspace_code`.",
+                "- Use `edit_workspace_file` for targeted surgical modifications; preserve unrelated code.",
+                "- Verify changes with `run_terminal_command` (e.g. tests or syntax checks).",
+                "\nAvailable Tools:"
+            ]
+        else:
+            lines = [
+                "Available Tools:"
+            ]
 
         for name, meta in self._descriptions.items():
             if category == "coding" and name not in CODING_TOOLS:
+                continue
+            if category == "general" and name not in GENERAL_TOOLS:
                 continue
             schema = meta.get("schema", {})
             props = schema.get("properties", {})
@@ -299,8 +308,8 @@ class ToolRegistry:
         lines.append(
             "\nTool Call Format:\n"
             "<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>\n"
-            "- Always invoke tools directly whenever taking an action, running commands, inspecting files, or editing code.\n"
-            "- When you need to inspect or modify files, output ONLY the tool call so execution can proceed."
+            "- When taking an action, running commands, inspecting files, or searching the web, output a valid <TOOL_CALL>.\n"
+            "- For questions, explanations, or general conversation that do not require external actions, respond directly in natural language without tool calls."
         )
         formatted = "\n".join(lines)
         setattr(self, cache_key, formatted)

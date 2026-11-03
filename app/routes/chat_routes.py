@@ -2,6 +2,7 @@
 Chat API routes — conversation management and streaming chat.
 """
 import asyncio
+from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse

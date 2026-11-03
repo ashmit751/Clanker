@@ -220,8 +220,8 @@ def build_system_message(db: Session, user_query: str = "", category: str = "aut
                 t_str = f" due {r.target_time.strftime('%Y-%m-%d %H:%M')}" if r.target_time else ""
                 parts.append(f"- [SPECIFIC{t_str}] {r.title}")
 
-    # Full Tool descriptions
-    parts.append("\n## Tools\n" + registry.get_tool_descriptions_text())
+    # Compact General Tool descriptions
+    parts.append("\n## Tools\n" + registry.get_tool_descriptions_text(category="general"))
     return "\n".join(parts)
 
 

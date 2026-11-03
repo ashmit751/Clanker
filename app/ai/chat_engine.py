@@ -98,23 +98,51 @@ async def chat_stream(
         ("memory" in user_lower and any(q in user_lower for q in ("what do you remember", "what is stored", "recall", "from memory", "in memory")))
     ) and not is_memory_save
 
-    # ── Check for Action & Terminal Execution Intent ─────────────────────────
+    # ── Check for Inquiry vs Action vs Web Research ─────────────────────────
+    # Distinguish general explanations, conceptual questions, and conversation from tool mandates
+    is_inquiry = any(
+        user_lower.startswith(q) for q in (
+            "what is", "what are", "what does", "what do", "why does", "why is", "why do",
+            "how does", "how do", "how can", "how to", "how would", "explain", "tell me about",
+            "teach me", "can you explain", "give me", "suggest", "brainstorm",
+            "write a poem", "write a story", "write an essay", "who is", "who was",
+            "compare", "difference between", "meaning of"
+        )
+    )
+
+    # Web search triggers
+    web_search_triggers = (
+        "search the web", "search online", "browse the web", "search duckduckgo",
+        "search ddg", "search google", "look up online", "look up on the internet",
+        "google it", "google ", "search for ", "find online", "latest news on",
+        "latest news about", "recent updates on", "current weather", "what is the price of",
+        "current price of", "who won the", "who is the current"
+    )
+    is_web_search = any(k in user_lower for k in web_search_triggers) and not is_memory_save and not is_memory_recall
+
+    # True workspace action keywords (requires active workspace and not an informational question)
     action_keywords = (
-        "host", "serve", "server", "install", "npm", "pip", "run", "start",
-        "test", "build", "execute", "edit", "fix", "create", "write", "make",
-        "turn", "change", "update", "modify", "replace", "add", "remove", "delete",
-        "refactor", "implement", "deploy", "setup", "compile", "add package",
-        "install package", "start website", "host website", "launch",
-        "try again", "do it", "own man", "on your own", "run stuff", "repair"
+        "edit file", "modify file", "update file", "edit the", "modify the",
+        "change the code", "fix the bug", "fix the error", "fix the issue",
+        "fix this", "refactor", "implement feature", "implement the",
+        "add a new function", "add a route", "add an endpoint", "add test",
+        "run command", "run terminal", "run test", "run the tests", "run pytest",
+        "run npm", "npm install", "pip install", "build project", "host project",
+        "start server", "start the dev server", "host website", "preview website",
+        "git commit", "git push", "git pull", "git status", "git diff",
+        "write to file", "create a file", "delete file", "remove file",
+        "write the file", "save to file"
     )
     inspect_keywords = (
-        "structure", "architecture", "entry point", "technolog", "what does",
-        "how does", "explain", "overview", "landing page", "ui look",
-        "what is this project", "project layout", "inspect"
+        "inspect workspace", "inspect project", "list files", "show files",
+        "what files are in this project", "project structure", "architecture of this project",
+        "entry point of this project", "inspect this repo", "explore the workspace",
+        "inspect repo", "show directory"
     )
-    is_host_request = any(k in user_lower for k in ("host", "serve", "preview", "start server", "run dev", "start website", "host website", "launch site"))
-    is_action_request = any(k in user_lower for k in action_keywords) and not is_memory_save and not is_memory_recall
-    is_inspect_request = any(k in user_lower for k in inspect_keywords) and has_active_workspace and not is_memory_recall
+
+    is_host_request = has_active_workspace and any(k in user_lower for k in ("host the project", "preview the project", "host project", "serve project", "start server", "run dev", "start website", "host website", "launch site", "preview site"))
+    is_action_request = has_active_workspace and not is_inquiry and not is_memory_save and not is_memory_recall and not is_web_search and any(k in user_lower for k in action_keywords)
+    is_inspect_request = has_active_workspace and not is_inquiry and not is_memory_recall and not is_web_search and any(k in user_lower for k in inspect_keywords)
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
     if is_retry and ollama_messages and ollama_messages[-1]["role"] == "user":
@@ -125,7 +153,14 @@ async def chat_stream(
         )
         ollama_messages[-1]["content"] += anti_repeat_note
 
-    if is_memory_save and ollama_messages and ollama_messages[-1]["role"] == "user":
+    if is_web_search and ollama_messages and ollama_messages[-1]["role"] == "user":
+        search_directive = (
+            f"\n\n[Web Search Directive: The user is requesting live web research for '{user_prompt_only}'. "
+            "Invoke <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> to retrieve current information. "
+            "Synthesize your response using clickable markdown links [Source Title](URL).]"
+        )
+        ollama_messages[-1]["content"] += search_directive
+    elif is_memory_save and ollama_messages and ollama_messages[-1]["role"] == "user":
         memory_directive = (
             f"\n\n[MANDATORY OBSIDIAN BRAIN MEMORY PROTOCOL:\n"
             f"The user has made an explicit long-term memory request: '{user_prompt_only}'.\n"
@@ -149,27 +184,25 @@ async def chat_stream(
         ollama_messages[-1]["content"] += recall_directive
     elif is_host_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         host_directive = (
-            "\n\n[MANDATORY HOSTING DIRECTIVE: The user wants to host and preview this project locally. "
+            "\n\n[HOSTING DIRECTIVE: The user wants to host and preview this project locally. "
             "Call <TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL> right now to start the local dev or preview server. "
             "DO NOT claim the project is hosted without executing the host_project tool.]"
         )
         ollama_messages[-1]["content"] += host_directive
     elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
-            "\n\n[TASK REASONING & AUTONOMOUS EXECUTION PROTOCOL:\n"
-            "1. Tool-First Rule: You MUST execute real tools on the active workspace. On your very first turn, output a <TOOL_CALL>.\n"
-            "   - To inspect existing files before editing: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
-            "   - To modify existing files: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
-            "   - To run tests or commands: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
-            "   - Never claim changes were made without executing edit_workspace_file or write_workspace_file.\n"
-            "2. Bounded Surgical Edits: Target exact existing code. Preserve all unrelated styling, structure, and scripts.\n"
-            "3. Only AFTER all tools have executed and changes verified, summarize your changes.]"
+            "\n\n[WORKSPACE ACTION PROTOCOL:\n"
+            "You are working in the active workspace. Execute the requested changes using your tools:\n"
+            "- Inspect existing files before editing: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
+            "- Modify files with exact search-and-replace: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
+            "- Run commands or tests: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
+            "Output your tool call now.]"
         )
         ollama_messages[-1]["content"] += action_directive
     elif is_inspect_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         inspect_directive = (
-            "\n\n[MANDATORY WORKSPACE INSPECTION DIRECTIVE:\n"
-            "Ground your answer strictly in the real workspace. Do NOT guess or hallucinate technologies, entry points, or frameworks.\n"
+            "\n\n[WORKSPACE INSPECTION DIRECTIVE:\n"
+            "Ground your answer strictly in the real workspace. "
             "On your first turn, inspect the project using <TOOL_CALL>{\"tool\": \"list_workspace_files\", \"args\": {}}</TOOL_CALL> "
             "or <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>.\n"
             "Only answer after observing real workspace contents.]"
@@ -368,12 +401,20 @@ async def chat_stream(
         # Check for tool calls in the response
         tool_calls = extract_tool_calls(full_response)
         if not tool_calls:
-            # Turn 0 enforcement: If user requested an action, inspection, or memory operation, mandate tool use
-            if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall):
-                logger.info("Action, inspection, or memory operation requested but model produced no tool calls on turn 0. Enforcing tool execution.")
+            # Turn 0 enforcement: If user requested an action, inspection, memory operation, or web search, mandate tool use
+            if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall or is_web_search):
+                logger.info("Task requiring tool execution detected on turn 0 without tool calls. Enforcing tool execution.")
                 yield ("thinking", "Executing system tools...\n")
                 current_messages.append({"role": "assistant", "content": full_response})
-                if is_memory_save:
+                if is_web_search:
+                    current_messages.append({
+                        "role": "user",
+                        "content": (
+                            f"[SYSTEM ENFORCEMENT: Search the web for '{user_prompt_only}'. "
+                            "Call <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> now.]"
+                        )
+                    })
+                elif is_memory_save:
                     current_messages.append({
                         "role": "user",
                         "content": (
@@ -416,20 +457,18 @@ async def chat_stream(
             has_failed_cmd = any(not t.get("success") for t in executed_tools_history)
             has_succeeded_edit = any(t.get("tool") in ("edit_workspace_file", "write_workspace_file") and t.get("success") for t in executed_tools_history)
 
-            if turn_idx < 4 and (has_failed_cmd or (is_action_request and not has_succeeded_edit)):
-                plan_markers = ("TOOL_CALL", "edit_workspace_file", "read_workspace_file", "run_terminal_command", "def ", "class ", "import ", "patch", "fix", "ValueError", "AssertionError")
-                if any(m in full_response for m in plan_markers) or is_action_request:
+            if turn_idx < 3 and (has_failed_cmd or (is_action_request and not has_succeeded_edit)):
+                plan_markers = ("TOOL_CALL", "edit_workspace_file", "read_workspace_file", "run_terminal_command")
+                if any(m in full_response for m in plan_markers):
                     logger.info(f"Turn {turn_idx}: Unresolved task/failure detected with unexecuted plan. Enforcing tool execution.")
                     yield ("thinking", "Enforcing tool execution...\n")
                     current_messages.append({"role": "assistant", "content": full_response})
                     current_messages.append({
                         "role": "user",
                         "content": (
-                            "[SYSTEM ENFORCEMENT: You described a plan or proposed changes, but did not execute them. "
+                            "[SYSTEM ENFORCEMENT: You described a tool operation, but did not execute it. "
                             "You must invoke the actual tool using a valid <TOOL_CALL> tag. "
-                            "Do not write conversational text or markdown blocks. "
-                            "Output your tool call now: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {...}}</TOOL_CALL> "
-                            "or <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>.]"
+                            "Output your tool call now: <TOOL_CALL>{\"tool\": \"...\", \"args\": {...}}</TOOL_CALL>.]"
                         )
                     })
                     continue
@@ -635,19 +674,19 @@ async def chat_stream(
             edited_files = [str(c.get("args", {}).get("file_path", "")).lower() for c in tool_calls]
             has_py = any(p.endswith(".py") for p in edited_files)
             has_web = any(p.endswith((".html", ".htm", ".css", ".js", ".jsx", ".tsx", ".vue")) for p in edited_files)
+            has_tests_dir = bool(active_ws and (active_ws / "tests").exists())
 
-            if has_py:
+            if has_py and has_tests_dir:
                 follow_up_instruction = (
                     f"[System: Code modification applied successfully:\n{tool_result_text}\n\n"
-                    "VERIFICATION MANDATE:\n"
-                    "Verify your modification now by executing the test suite with run_terminal_command:\n"
-                    "<TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"python -m unittest discover tests\"}}</TOOL_CALL>\n"
-                    "Output this verification tool call now.]"
+                    "Verification & Summary:\n"
+                    "You may verify changes by running tests using `run_terminal_command`, "
+                    "or provide a clear summary of modifications made, verification status, and helpful next steps.\n"
+                    "Do NOT output raw JSON.]"
                 )
             elif has_web and is_host_request:
                 follow_up_instruction = (
                     f"[System: File modification applied successfully:\n{tool_result_text}\n\n"
-                    "HOSTING MANDATE:\n"
                     "Host the project locally to verify changes by calling:\n"
                     "<TOOL_CALL>{\"tool\": \"host_project\", \"args\": {}}</TOOL_CALL>\n"
                     "Output this tool call now.]"
@@ -657,7 +696,8 @@ async def chat_stream(
                     f"[System: File modification applied successfully:\n{tool_result_text}\n\n"
                     "Work complete. Deliver your final confirmation to the user:\n"
                     "- 📝 Changes Applied: Exact files modified and what was added/changed.\n"
-                    "- Verification status.\n"
+                    "- Verification status or testing instructions.\n"
+                    "- 2-3 thoughtful suggestions or enhancements.\n"
                     "- Do NOT output raw JSON.]"
                 )
         elif has_cmd:
@@ -665,9 +705,9 @@ async def chat_stream(
                 f"[System: Terminal / Project execution completed:\n{tool_result_text}\n\n"
                 "Final Reporting Protocol:\n"
                 "Deliver your finalized response following this structure:\n"
-                "1. Direct confirmation of completed actions and verification result.\n"
-                "2. 📝 Changes Applied: Summary of files created or modified and logic changed.\n"
-                "3. Command output or test pass confirmation.\n"
+                "1. Direct confirmation of completed actions and output.\n"
+                "2. 📝 Changes Applied: Summary of files created or modified and logic changed (if applicable).\n"
+                "3. Command output, exit status, and next steps.\n"
                 "Keep your tone sharp, casual, and capable. Do NOT output raw JSON or tool tags.]"
             )
         elif has_research:
@@ -675,6 +715,7 @@ async def chat_stream(
                 f"[System: Web research results:\n{tool_result_text}\n\n"
                 "Synthesize and answer the user's inquiry thoroughly, accurately, and clearly using the research results.\n"
                 "- Provide clickable markdown links for all cited sources in the format [Source Title](URL).\n"
+                "- If you need full text from any of the result URLs to provide a complete answer, invoke `read_webpage`.\n"
                 "- Do NOT output raw JSON in your final response.]"
             )
         else:
