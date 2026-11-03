@@ -585,7 +585,7 @@ class ObsidianVaultService:
             active_note = self.get_note("Salty Mode")
         elif any(w in q for w in ("joke", "humor", "funny", "laugh", "wit", "comedic")):
             active_note = self.get_note("Humor and Comedic Instincts")
-        elif any(w in q for w in ("sad", "upset", "depressed", "struggling", "down", "need help", "frustrated", "comfort")):
+        elif any(w in q for w in ("sad", "upset", "depressed", "struggling", "down", "need help", "frustrated", "comfort", "therapist", "therapy", "vent", "listen", "lonely", "anxious", "talk to me", "feeling", "stressed", "mental")):
             active_note = self.get_note("Supportive Mode")
         elif any(w in q for w in ("win", "celebrate", "awesome", "let's go", "hyped", "congrats", "nailed it", "excited")):
             active_note = self.get_note("Excited Mode")

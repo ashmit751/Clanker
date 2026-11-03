@@ -34,13 +34,6 @@ async def chat_stream(
     active_ws = workspace_service.get_active_workspace()
     has_active_workspace = bool(active_ws and active_ws.exists())
 
-    # When an active workspace is present, default to the specialized coder model
-    if not model or model == settings.OLLAMA_MODEL:
-        if has_active_workspace:
-            model = settings.OLLAMA_CODER_MODEL or model or settings.OLLAMA_MODEL
-        else:
-            model = model or settings.OLLAMA_MODEL
-
     # Save user message if this is a fresh transmission (store only actual user prompt, not transient IDE context)
     if save_user_message:
         msg_to_store = display_message or user_message
@@ -110,15 +103,21 @@ async def chat_stream(
         )
     )
 
-    # Web search triggers
+    # Web search triggers (broad autonomous detection)
+    has_browsing_verb = any(v in user_lower for v in ("browse", "search", "look up", "lookup", "surf", "check", "find out", "google", "ddg"))
+    has_browsing_target = any(t in user_lower for t in ("internet", "web", "online", "google", "ddg", "duckduckgo", "net"))
+    is_explicit_browse = has_browsing_verb and has_browsing_target
+
     web_search_triggers = (
-        "search the web", "search online", "browse the web", "search duckduckgo",
-        "search ddg", "search google", "look up online", "look up on the internet",
-        "google it", "google ", "search for ", "find online", "latest news on",
-        "latest news about", "recent updates on", "current weather", "what is the price of",
+        "search the web", "search online", "browse the web", "browse the internet",
+        "browse internet", "browse online", "search internet", "search the internet",
+        "search duckduckgo", "search ddg", "search google", "look up online",
+        "look up on the internet", "look up on the web", "google it", "google ",
+        "find online", "find on the web", "latest news on", "latest news about",
+        "recent updates on", "current weather", "what is the price of",
         "current price of", "who won the", "who is the current"
     )
-    is_web_search = any(k in user_lower for k in web_search_triggers) and not is_memory_save and not is_memory_recall
+    is_web_search = (is_explicit_browse or any(k in user_lower for k in web_search_triggers)) and not is_memory_save and not is_memory_recall
 
     # True workspace action keywords (requires active workspace and not an informational question)
     action_keywords = (
@@ -145,6 +144,15 @@ async def chat_stream(
     is_inspect_request = has_active_workspace and not is_inquiry and not is_memory_recall and not is_web_search and any(k in user_lower for k in inspect_keywords)
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
+    # Smart model selection:
+    # Use specialized coder model when user explicitly asks for code modification / workspace action.
+    # For conversation, questions, brainstorming, and web browsing, use the versatile general model (qwen3:8b).
+    if not model or model in (settings.OLLAMA_MODEL, settings.OLLAMA_CODER_MODEL):
+        if has_active_workspace and is_action_request:
+            model = settings.OLLAMA_CODER_MODEL or settings.OLLAMA_MODEL
+        else:
+            model = settings.OLLAMA_MODEL
+
     if is_retry and ollama_messages and ollama_messages[-1]["role"] == "user":
         anti_repeat_note = (
             "\n\n[ANTI-REPETITION MANDATE: The user is retrying or indicating that the previous response did not work. "
@@ -155,9 +163,11 @@ async def chat_stream(
 
     if is_web_search and ollama_messages and ollama_messages[-1]["role"] == "user":
         search_directive = (
-            f"\n\n[Web Search Directive: The user is requesting live web research for '{user_prompt_only}'. "
-            "Invoke <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> to retrieve current information. "
-            "Synthesize your response using clickable markdown links [Source Title](URL).]"
+            f"\n\n[AUTONOMOUS WEB RESEARCH PROTOCOL:\n"
+            f"The user has instructed you to browse or search the live web for: '{user_prompt_only}'.\n"
+            "You MUST autonomously execute the search on your first turn using <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL>.\n"
+            "Formulate a high-relevance search query matching the user's intent. Do not give excuses or refuse.\n"
+            "Output your <TOOL_CALL> now.]"
         )
         ollama_messages[-1]["content"] += search_directive
     elif is_memory_save and ollama_messages and ollama_messages[-1]["role"] == "user":
@@ -404,53 +414,40 @@ async def chat_stream(
             # Turn 0 enforcement: If user requested an action, inspection, memory operation, or web search, mandate tool use
             if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall or is_web_search):
                 logger.info("Task requiring tool execution detected on turn 0 without tool calls. Enforcing tool execution.")
-                yield ("thinking", "Executing system tools...\n")
-                current_messages.append({"role": "assistant", "content": full_response})
+                yield ("thinking", "Executing autonomous action...\n")
+                # Clear premature conversational text so it does not pollute the final response or prompt history
+                accumulated_content = ""
+                enforcement_msg = ""
                 if is_web_search:
-                    current_messages.append({
-                        "role": "user",
-                        "content": (
-                            f"[SYSTEM ENFORCEMENT: Search the web for '{user_prompt_only}'. "
-                            "Call <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> now.]"
-                        )
-                    })
+                    enforcement_msg = (
+                        f"\n\n[SYSTEM MANDATE: Execute web search immediately for: '{user_prompt_only}'. "
+                        "Call <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> now. Do not output text before executing.]"
+                    )
                 elif is_memory_save:
-                    current_messages.append({
-                        "role": "user",
-                        "content": (
-                            f"[SYSTEM ENFORCEMENT: You must execute real tools to save or update memory for: '{user_prompt_only}'. "
-                            "Search for existing notes first: <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> "
-                            "or create/update directly with `create_vault_note`, `append_vault_note`, or `update_vault_note`. "
-                            "Output your <TOOL_CALL> now.]"
-                        )
-                    })
+                    enforcement_msg = (
+                        f"\n\n[SYSTEM MANDATE: Execute real tools to save or update memory for: '{user_prompt_only}'. "
+                        "Search for existing notes first: <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> "
+                        "or create/update directly with `create_vault_note`, `append_vault_note`, or `update_vault_note`. "
+                        "Output your <TOOL_CALL> now.]"
+                    )
                 elif is_memory_recall:
-                    current_messages.append({
-                        "role": "user",
-                        "content": (
-                            f"[SYSTEM ENFORCEMENT: You must search or read the Obsidian Brain for: '{user_prompt_only}'. "
-                            "Call <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or `read_vault_note` now.]"
-                        )
-                    })
+                    enforcement_msg = (
+                        f"\n\n[SYSTEM MANDATE: Search or read the Obsidian Brain for: '{user_prompt_only}'. "
+                        "Call <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or `read_vault_note` now.]"
+                    )
                 elif is_action_request:
-                    current_messages.append({
-                        "role": "user",
-                        "content": (
-                            f"[SYSTEM ENFORCEMENT: You must execute real tools to perform this action for: '{user_prompt_only}'. "
-                            "Do not output natural language descriptions or summaries before modifying or inspecting files. "
-                            "If you need to inspect an existing file, call <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>. "
-                            "If you are modifying a file, call <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
-                            "Output your <TOOL_CALL> now.]"
-                        )
-                    })
+                    enforcement_msg = (
+                        f"\n\n[SYSTEM MANDATE: Execute real tools to perform this action for: '{user_prompt_only}'. "
+                        "If you need to inspect an existing file, call <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>. "
+                        "If you are modifying a file, call <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
+                        "Output your <TOOL_CALL> now.]"
+                    )
                 else:
-                    current_messages.append({
-                        "role": "user",
-                        "content": (
-                            f"[SYSTEM ENFORCEMENT: You must inspect the actual workspace files before explaining the project. "
-                            "Call <TOOL_CALL>{\"tool\": \"list_workspace_files\", \"args\": {}}</TOOL_CALL> or `read_workspace_file` now.]"
-                        )
-                    })
+                    enforcement_msg = (
+                        f"\n\n[SYSTEM MANDATE: Inspect the actual workspace files before explaining the project. "
+                        "Call <TOOL_CALL>{\"tool\": \"list_workspace_files\", \"args\": {}}</TOOL_CALL> or `read_workspace_file` now.]"
+                    )
+                current_messages[-1]["content"] += enforcement_msg
                 continue
 
             # Turn > 0: If there was a tool failure or an action request where no edit has succeeded yet:
@@ -713,8 +710,11 @@ async def chat_stream(
         elif has_research:
             follow_up_instruction = (
                 f"[System: Web research results:\n{tool_result_text}\n\n"
+                f"User request: '{user_prompt_only}'\n"
                 "Synthesize and answer the user's inquiry thoroughly, accurately, and clearly using the research results.\n"
                 "- Provide clickable markdown links for all cited sources in the format [Source Title](URL).\n"
+                "- If the user asked you to adopt a role (e.g. coach, advisor, therapist, sounding board), deliver the response fully in character using the research and your TARS/Supportive personality.\n"
+                "- NEVER give generic corporate AI disclaimers (e.g. 'as an AI, I am not a therapist').\n"
                 "- If you need full text from any of the result URLs to provide a complete answer, invoke `read_webpage`.\n"
                 "- Do NOT output raw JSON in your final response.]"
             )
