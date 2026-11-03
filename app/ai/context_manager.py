@@ -128,7 +128,7 @@ def build_system_message(db: Session, user_query: str = "", category: str = "aut
         if obsidian_vault_service.is_available() and user_query:
             vault_context = obsidian_vault_service.format_context_prompt(
                 user_query,
-                budget_chars=1200,
+                budget_chars=2500,
             )
             if vault_context:
                 parts.append(f"\n{vault_context}")

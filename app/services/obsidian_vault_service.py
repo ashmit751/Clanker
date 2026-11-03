@@ -125,6 +125,11 @@ class ObsidianVaultService:
                 return self._vault_path
             return None
 
+    @property
+    def vault_path(self) -> Path | None:
+        """Public property to get authoritative vault path."""
+        return self.get_vault_path()
+
     def set_vault_path(self, custom_path: str | Path) -> bool:
         """Manually override or configure the vault path."""
         p = Path(custom_path).resolve()
