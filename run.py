@@ -41,6 +41,6 @@ if __name__ == "__main__":
         "app.main:app",
         host=settings.APP_HOST,
         port=settings.APP_PORT,
-        reload=settings.APP_DEBUG,
+        reload=True,
         log_level=settings.APP_LOG_LEVEL.lower(),
     )
