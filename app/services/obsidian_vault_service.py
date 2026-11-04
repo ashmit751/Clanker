@@ -711,10 +711,13 @@ class ObsidianVaultService:
 
                 # Tag match
                 for tag in note.tags:
-                    if any(t in tag or tag in t for t in terms):
+                    tag_clean = tag.strip().lower()
+                    if tag_clean in terms or any(t == tag_clean for t in terms):
                         rel_score += 35.0
-                    elif any(t in tag or tag in t for t in expanded_terms):
-                        rel_score += 20.0
+                    elif len(tag_clean) >= 3 and any((len(t) >= 3 and (t.startswith(tag_clean) or tag_clean.startswith(t))) for t in terms):
+                        rel_score += 25.0
+                    elif tag_clean in expanded_terms:
+                        rel_score += 15.0
 
                 # Heading & Body occurrences
                 content_lower = note.content.lower()
@@ -874,10 +877,12 @@ class ObsidianVaultService:
             return ""
 
         sections = [
-            "### [OBSIDIAN BRAIN RETRIEVED KNOWLEDGE]",
+            "[OBSIDIAN BRAIN PERSISTENT KNOWLEDGE]:",
             "The following verified knowledge was retrieved from your persistent Obsidian Brain:",
         ]
-        used_chars = sum(len(s) for s in sections)
+        used_chars = sum(len(s) for s in sections) + len(sections) * 2
+
+        grounding_mandate = "[Grounding Mandate: Base facts strictly on retrieved notes. Never invent memories.]"
 
         for note, score in ranked:
             if note.category == "00 - Core":
@@ -885,16 +890,29 @@ class ObsidianVaultService:
 
             entry_header = (
                 f"- Note: \"{note.title}\" (`{note.relative_path}`) "
-                f"[Relevance: {score:.1f} | Category: {note.category} | Tags: {', '.join(note.tags) if note.tags else 'none'}]"
+                f"[Relevance: {score:.1f} | Category: {note.category}]"
             )
-            sec_text = getattr(note, "snippet", "") or note.summary or note.content[:400]
-            sec_block = f"{entry_header}\n  \"\"\"\n  {sec_text.strip()}\n  \"\"\""
+            sec_text = getattr(note, "snippet", "") or note.summary or note.content[:350]
 
-            if used_chars + len(sec_block) + 200 > budget:
-                rem = budget - used_chars - len(entry_header) - 50
-                if rem > 120:
-                    trimmed_sec = sec_text[:rem].rstrip() + "..."
-                    sections.append(f"{entry_header}\n  \"\"\"\n  {trimmed_sec}\n  \"\"\"")
+            # If no note added yet, ensure at least one note fits within the budget
+            if len(sections) == 2:
+                avail = budget - used_chars - len(entry_header) - 30
+                if len(sec_text) > avail:
+                    sec_text = sec_text[:max(40, avail)].rstrip() + "..."
+                sec_block = f"{entry_header}\n  \"\"\"\n  {sec_text.strip()}\n  \"\"\""
+                sections.append(sec_block)
+                used_chars += len(sec_block) + 2
+                continue
+
+            # For subsequent notes, add if budget allows
+            sec_block = f"{entry_header}\n  \"\"\"\n  {sec_text.strip()}\n  \"\"\""
+            if used_chars + len(sec_block) + len(grounding_mandate) + 15 > budget:
+                avail = budget - used_chars - len(entry_header) - len(grounding_mandate) - 25
+                if avail > 60:
+                    trimmed_sec = sec_text[:avail].rstrip() + "..."
+                    trimmed_block = f"{entry_header}\n  \"\"\"\n  {trimmed_sec}\n  \"\"\""
+                    sections.append(trimmed_block)
+                    used_chars += len(trimmed_block) + 2
                 break
 
             sections.append(sec_block)
@@ -903,12 +921,13 @@ class ObsidianVaultService:
         if len(sections) <= 2:
             return ""
 
-        sections.append(
-            "[GROUNDING MANDATE: Ground your answer strictly on the verified facts above. "
-            "If asked about something not present in the Brain, state honestly that the Brain does not contain it. "
-            "Do NOT invent or hallucinate memories.]"
-        )
-        return "\n\n".join(sections)
+        if used_chars + len(grounding_mandate) + 2 <= budget:
+            sections.append(grounding_mandate)
+
+        full_prompt = "\n\n".join(sections)
+        if len(full_prompt) > budget:
+            full_prompt = full_prompt[:budget].rstrip()
+        return full_prompt
 
     # ─── Controlled Memory Writes & Updates ────────────────────────────────────
 
@@ -1186,14 +1205,14 @@ class ObsidianVaultService:
             replace_val = replacement_text
 
             if search_target in current_content:
-                updated_content = current_content.replace(search_target, replace_val, 1)
+                updated_content = current_content.replace(search_target, replace_val)
             else:
                 # Line-ending normalization
                 content_lf = current_content.replace("\r\n", "\n")
                 target_lf = search_target.replace("\r\n", "\n")
                 replace_lf = replace_val.replace("\r\n", "\n")
                 if target_lf in content_lf:
-                    updated_content_lf = content_lf.replace(target_lf, replace_lf, 1)
+                    updated_content_lf = content_lf.replace(target_lf, replace_lf)
                     updated_content = updated_content_lf.replace("\n", "\r\n") if "\r\n" in current_content else updated_content_lf
                 else:
                     # Whitespace-tolerant line match
