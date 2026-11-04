@@ -81,13 +81,16 @@ async def chat_stream(
         "in your brain", "in your memory", "in my brain", "from your brain",
         "from your memory", "from the brain", "from memory",
         "search vault", "search brain", "find in brain", "read vault note", "look up my notes",
-        "look up in your brain", "look up in brain"
+        "look up in your brain", "look up in brain", "vault notes", "obsidian notes",
+        "notes in obsidian", "brain notes", "my notes in obsidian", "browse the vault",
+        "browse vault", "search the vault", "check the vault", "check vault"
     )
 
     is_memory_save = any(k in user_lower for k in memory_save_keywords)
-    is_memory_recall = (
+    is_memory_recall_raw = (
         any(k in user_lower for k in memory_recall_keywords) or
-        ("brain" in user_lower and any(q in user_lower for q in ("what", "how", "tell", "check", "find", "search", "show", "recall", "look up", "who"))) or
+        ("brain" in user_lower and any(q in user_lower for q in ("what", "how", "tell", "check", "find", "search", "show", "recall", "look up", "who", "browse", "read"))) or
+        ("vault" in user_lower and any(q in user_lower for q in ("what", "how", "tell", "check", "find", "search", "show", "recall", "look up", "who", "browse", "read", "notes", "contain"))) or
         ("memory" in user_lower and any(q in user_lower for q in ("what do you remember", "what is stored", "recall", "from memory", "in memory")))
     ) and not is_memory_save
 
@@ -96,6 +99,8 @@ async def chat_stream(
     is_inquiry = any(
         user_lower.startswith(q) for q in (
             "what is", "what are", "what does", "what do", "why does", "why is", "why do",
+            "why cant", "why can't", "why couldn't", "why could not", "why did", "why didn't", "why don't",
+            "can you", "could you", "are you able to", "do you have access", "is it possible to",
             "how does", "how do", "how can", "how to", "how would", "explain", "tell me about",
             "teach me", "can you explain", "give me", "suggest", "brainstorm",
             "write a poem", "write a story", "write an essay", "who is", "who was",
@@ -117,7 +122,10 @@ async def chat_stream(
         "recent updates on", "current weather", "what is the price of",
         "current price of", "who won the", "who is the current"
     )
-    is_web_search = (is_explicit_browse or any(k in user_lower for k in web_search_triggers)) and not is_memory_save and not is_memory_recall
+    is_web_search_pure = (is_explicit_browse or any(k in user_lower for k in web_search_triggers)) and not is_memory_save
+    is_dual_research = is_web_search_pure and is_memory_recall_raw
+    is_web_search = is_web_search_pure and not is_dual_research
+    is_memory_recall = is_memory_recall_raw and not is_dual_research
 
     # True workspace action keywords (requires active workspace and not an informational question)
     action_keywords = (
@@ -161,7 +169,17 @@ async def chat_stream(
         )
         ollama_messages[-1]["content"] += anti_repeat_note
 
-    if is_web_search and ollama_messages and ollama_messages[-1]["role"] == "user":
+    if is_dual_research and ollama_messages and ollama_messages[-1]["role"] == "user":
+        dual_directive = (
+            f"\n\n[AUTONOMOUS DUAL RESEARCH & MEMORY PROTOCOL:\n"
+            f"The user has instructed you to consult BOTH the live web and your Obsidian Brain for: '{user_prompt_only}'.\n"
+            "You MUST execute research across both sources:\n"
+            "1. Search the Obsidian Brain using <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL>.\n"
+            "2. Search the live web using <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL>.\n"
+            "Execute your first tool call now without refusal. Output your <TOOL_CALL> now.]"
+        )
+        ollama_messages[-1]["content"] += dual_directive
+    elif is_web_search and ollama_messages and ollama_messages[-1]["role"] == "user":
         search_directive = (
             f"\n\n[AUTONOMOUS WEB RESEARCH PROTOCOL:\n"
             f"The user has instructed you to browse or search the live web for: '{user_prompt_only}'.\n"
@@ -412,13 +430,19 @@ async def chat_stream(
         tool_calls = extract_tool_calls(full_response)
         if not tool_calls:
             # Turn 0 enforcement: If user requested an action, inspection, memory operation, or web search, mandate tool use
-            if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall or is_web_search):
+            if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall or is_web_search or is_dual_research):
                 logger.info("Task requiring tool execution detected on turn 0 without tool calls. Enforcing tool execution.")
                 yield ("thinking", "Executing autonomous action...\n")
                 # Clear premature conversational text so it does not pollute the final response or prompt history
                 accumulated_content = ""
                 enforcement_msg = ""
-                if is_web_search:
+                if is_dual_research:
+                    enforcement_msg = (
+                        f"\n\n[SYSTEM MANDATE: Execute research across BOTH the Obsidian Brain and live web for: '{user_prompt_only}'. "
+                        "Call <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or "
+                        "<TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> now. Do not output text before executing.]"
+                    )
+                elif is_web_search:
                     enforcement_msg = (
                         f"\n\n[SYSTEM MANDATE: Execute web search immediately for: '{user_prompt_only}'. "
                         "Call <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> now. Do not output text before executing.]"
@@ -618,7 +642,15 @@ async def chat_stream(
                 if isinstance(res_obj, dict):
                     found_notes.extend(res_obj.get("notes", []))
 
-            if is_memory_save:
+            has_executed_web = any(t.get("tool") in ("web_search", "read_webpage") for t in executed_tools_history)
+
+            if is_dual_research and not has_executed_web:
+                follow_up_instruction = (
+                    f"[System: Obsidian Brain search completed:\n{tool_result_text}\n\n"
+                    f"Now execute the second part of the user's dual request: search the live web for '{user_prompt_only}'.\n"
+                    "Call <TOOL_CALL>{\"tool\": \"web_search\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> now.]"
+                )
+            elif is_memory_save:
                 if found_notes:
                     best_title = found_notes[0].get("title", "")
                     follow_up_instruction = (
@@ -708,16 +740,26 @@ async def chat_stream(
                 "Keep your tone sharp, casual, and capable. Do NOT output raw JSON or tool tags.]"
             )
         elif has_research:
-            follow_up_instruction = (
-                f"[System: Web research results:\n{tool_result_text}\n\n"
-                f"User request: '{user_prompt_only}'\n"
-                "Synthesize and answer the user's inquiry thoroughly, accurately, and clearly using the research results.\n"
-                "- Provide clickable markdown links for all cited sources in the format [Source Title](URL).\n"
-                "- If the user asked you to adopt a role (e.g. coach, advisor, therapist, sounding board), deliver the response fully in character using the research and your TARS/Supportive personality.\n"
-                "- NEVER give generic corporate AI disclaimers (e.g. 'as an AI, I am not a therapist').\n"
-                "- If you need full text from any of the result URLs to provide a complete answer, invoke `read_webpage`.\n"
-                "- Do NOT output raw JSON in your final response.]"
-            )
+            has_executed_vault = any(t.get("tool") in ("search_vault", "read_vault_note", "search_brain", "read_brain_note") for t in executed_tools_history)
+
+            if is_dual_research and not has_executed_vault:
+                follow_up_instruction = (
+                    f"[System: Web research results:\n{tool_result_text}\n\n"
+                    f"Now execute the second part of the user's dual request: search your Obsidian Brain for '{user_prompt_only}'.\n"
+                    "Call <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> now.]"
+                )
+            else:
+                follow_up_instruction = (
+                    f"[System: Research results:\n{tool_result_text}\n\n"
+                    f"User request: '{user_prompt_only}'\n"
+                    "Synthesize and answer the user's inquiry thoroughly, accurately, and clearly using the research results.\n"
+                    "- Provide clickable markdown links for all cited web sources in the format [Source Title](URL).\n"
+                    "- Ground any Obsidian Brain facts strictly on the retrieved note content.\n"
+                    "- If the user asked you to adopt a role (e.g. coach, advisor, therapist, sounding board), deliver the response fully in character using the research and your TARS/Supportive personality.\n"
+                    "- NEVER give generic corporate AI disclaimers (e.g. 'as an AI, I am not a therapist').\n"
+                    "- If you need full text from any of the result URLs to provide a complete answer, invoke `read_webpage`.\n"
+                    "- Do NOT output raw JSON in your final response.]"
+                )
         else:
             follow_up_instruction = (
                 f"[System: Tool execution results:\n{tool_result_text}\n\n"

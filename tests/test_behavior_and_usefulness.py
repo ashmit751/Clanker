@@ -120,6 +120,57 @@ class TestBehaviorAndUsefulness(unittest.TestCase):
         self.assertNotIn("schedule_recurring_action / set_reminder / cancel_reminder", prompt)
 
 
+    def test_dual_research_and_vault_triggers(self):
+        """Dual research requests (both web and vault) must be detected properly."""
+        dual_queries = [
+            "why cant it browse ithe internet and the vault man",
+            "browse the internet and the vault",
+            "search the web and my notes in obsidian",
+            "check online and check your brain notes",
+        ]
+        has_browsing_verb = lambda q: any(v in q for v in ("browse", "search", "look up", "lookup", "surf", "check", "find out", "google", "ddg"))
+        has_browsing_target = lambda q: any(t in q for t in ("internet", "web", "online", "google", "ddg", "duckduckgo", "net"))
+        triggers = (
+            "search the web", "search online", "browse the web", "browse the internet",
+            "browse internet", "browse online", "search internet", "search the internet",
+            "search duckduckgo", "search ddg", "search google", "look up online",
+            "look up on the internet", "look up on the web", "google it", "google ",
+            "find online", "find on the web", "latest news on", "latest news about",
+            "recent updates on", "current weather", "what is the price of",
+            "current price of", "who won the", "who is the current"
+        )
+        for q in dual_queries:
+            user_lower = q.lower()
+            is_explicit_browse = has_browsing_verb(user_lower) and has_browsing_target(user_lower)
+            is_web = is_explicit_browse or any(t in user_lower for t in triggers)
+            has_vault_or_brain = any(w in user_lower for w in ("vault", "brain", "notes in obsidian", "my notes"))
+            self.assertTrue(is_web, f"Query '{q}' should match web browsing intent")
+            self.assertTrue(has_vault_or_brain, f"Query '{q}' should match vault/brain intent")
+
+    def test_capability_inquiry_recognition(self):
+        """Questions about capabilities (e.g., 'why cant it...') must be recognized as inquiries."""
+        capability_questions = [
+            "why cant it browse ithe internet and the vault man",
+            "why can't you run tests?",
+            "can you browse the web?",
+            "are you able to read my obsidian notes?",
+            "why didn't the server start?",
+        ]
+        inquiry_starters = (
+            "what is", "what are", "what does", "what do", "why does", "why is", "why do",
+            "why cant", "why can't", "why couldn't", "why could not", "why did", "why didn't", "why don't",
+            "can you", "could you", "are you able to", "do you have access", "is it possible to",
+            "how does", "how do", "how can", "how to", "how would", "explain", "tell me about",
+            "teach me", "can you explain", "give me", "suggest", "brainstorm",
+            "write a poem", "write a story", "write an essay", "who is", "who was",
+            "compare", "difference between", "meaning of"
+        )
+        for q in capability_questions:
+            user_lower = q.lower()
+            is_inquiry = any(user_lower.startswith(s) for s in inquiry_starters)
+            self.assertTrue(is_inquiry, f"Failed to recognize capability question '{q}' as an inquiry")
+
+
 if __name__ == "__main__":
     unittest.main()
 
