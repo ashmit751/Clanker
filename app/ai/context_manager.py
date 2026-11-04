@@ -95,11 +95,21 @@ def get_active_project_context(db: Session) -> str:
         return ""
 
 
-def build_system_message(db: Session, user_query: str = "", category: str = "auto") -> str:
+def build_system_message(
+    db: Session,
+    user_query: str = "",
+    category: str = "auto",
+    conversation_history: list[dict] | None = None,
+) -> str:
     """
     Build the system message for this request.
-    When an active workspace is present or category=='coding', constructs a high-precision,
-    compact engineering prompt (< 4,000 chars) preserving over 7,000 tokens of context.
+    Prioritized structured assembly:
+    1. Core instructions & rules from Obsidian Brain
+    2. Authoritative Personality foundation from 01 - Personality
+    3. Active project & workspace context
+    4. Relevant user preferences & project knowledge from Obsidian Brain
+    5. Relevant structured persistent memory from SQLite
+    6. Compact toolset
     """
     active_root = workspace_service.get_active_workspace()
     is_coding = (category == "coding") or (category == "auto" and active_root and active_root.exists())
@@ -119,11 +129,18 @@ def build_system_message(db: Session, user_query: str = "", category: str = "aut
             "5. Tool Execution Protocol: Output valid `<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>`. When an action, web research, or inspection is needed, execute the tool immediately.",
         ]
 
-        # Dynamic personality guidance from Obsidian Brain (Humor, Supportive Mode, Salty Mode, etc.)
-        if obsidian_vault_service.is_available() and user_query:
-            pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
-            if pers_guide:
-                parts.append(f"\n{pers_guide}")
+        # Authoritative Core Rules & Personality Foundation from Obsidian Brain
+        if obsidian_vault_service.is_available():
+            core_rules = obsidian_vault_service.get_core_rules()
+            if core_rules:
+                parts.append(f"\n{core_rules}")
+            pers_foundation = obsidian_vault_service.get_personality_foundation()
+            if pers_foundation:
+                parts.append(f"\n{pers_foundation}")
+            if user_query:
+                pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
+                if pers_guide:
+                    parts.append(f"\n{pers_guide}")
 
         now = datetime.now()
         parts.append(f"\nDate/Time: {now.strftime('%Y-%m-%d %H:%M')}")
@@ -137,6 +154,7 @@ def build_system_message(db: Session, user_query: str = "", category: str = "aut
         if obsidian_vault_service.is_available() and user_query:
             vault_context = obsidian_vault_service.format_context_prompt(
                 user_query,
+                conversation_history=conversation_history,
                 budget_chars=2500,
             )
             if vault_context:
@@ -159,20 +177,25 @@ def build_system_message(db: Session, user_query: str = "", category: str = "aut
     now = datetime.now()
     parts.append(f"\n## Current Context\nDate/Time: {now.strftime('%A, %B %d, %Y — %H:%M')}")
 
-    # Layer 1: Core Behavioral Rules & Identity from Obsidian Brain
+    # Layer 1 & 2: Core Behavioral Rules, Identity & Personality from Obsidian Brain
     if obsidian_vault_service.is_available():
         core_rules = obsidian_vault_service.get_core_rules()
         if core_rules:
             parts.append(f"\n## Authoritative Core Rules & Identity (Obsidian Brain)\n{core_rules}")
 
+        pers_foundation = obsidian_vault_service.get_personality_foundation()
+        if pers_foundation:
+            parts.append(f"\n{pers_foundation}")
+
         if user_query:
             pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
             if pers_guide:
-                parts.append(f"\n## Personality Mode\n{pers_guide}")
+                parts.append(f"\n## Active Personality Mode\n{pers_guide}")
 
         if user_query:
             vault_context = obsidian_vault_service.format_context_prompt(
                 user_query,
+                conversation_history=conversation_history,
                 budget_chars=settings.OBSIDIAN_CONTEXT_BUDGET_CHARS,
             )
             if vault_context:

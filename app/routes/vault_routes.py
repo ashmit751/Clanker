@@ -51,6 +51,14 @@ def get_vault_status():
     return obsidian_vault_service.get_status()
 
 
+@router.get("/diagnostics")
+def get_vault_diagnostics():
+    """Retrieve observability diagnostics for the most recent Obsidian Brain retrieval."""
+    if not obsidian_vault_service.is_available():
+        raise HTTPException(status_code=503, detail="Obsidian vault is not available or unconfigured.")
+    return obsidian_vault_service.get_last_diagnostic()
+
+
 @router.get("/notes")
 def list_vault_notes(category: Optional[str] = Query(None, description="Filter by folder/category")):
     """List all indexed notes in the vault with their summaries, tags, and read-only status."""

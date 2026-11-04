@@ -15,6 +15,8 @@ Provides:
 import os
 import re
 import json
+import time
+import sqlite3
 import difflib
 import tempfile
 import threading
@@ -68,6 +70,28 @@ FOLDER_ALIASES = {
     "reference": "09 - References",
 }
 
+# Domain & Project Synonym Graph for Intelligent Retrieval Expansion
+SYNONYM_GRAPH: Dict[str, List[str]] = {
+    "model": ["qwen", "qwen3", "qwen3:8b", "qwen2.5-coder", "ollama", "llm", "ai model", "coder model", "primary model"],
+    "models": ["qwen", "qwen3", "qwen3:8b", "qwen2.5-coder", "ollama", "llm", "ai model", "coder model"],
+    "ollama": ["model", "qwen", "qwen3", "qwen3:8b", "qwen2.5-coder", "llm", "inference", "local model"],
+    "qwen": ["model", "qwen3", "qwen3:8b", "qwen2.5-coder", "ollama", "coder"],
+    "qwen3": ["model", "qwen3:8b", "ollama", "primary model"],
+    "lore": ["lore of ambition", "creator platform", "react native", "supabase", "lore app", "mobile app", "animations"],
+    "website": ["landing page", "web app", "site", "frontend", "ui", "animations", "lore"],
+    "clanker": ["identity", "clanker rules", "how to use the vault", "assistant", "jarvis", "system"],
+    "rules": ["clanker rules", "memory boundaries", "operating rules", "core", "guidelines"],
+    "preference": ["preferences", "user preferences", "testing preferences", "memory testing"],
+    "preferences": ["user preferences", "testing preferences", "memory testing", "preference"],
+    "testing": ["memory testing", "testing preferences", "tests", "pytest", "unittest"],
+    "tests": ["memory testing", "testing preferences", "testing", "pytest", "unittest"],
+    "theme": ["dark navy", "cyan", "sci-fi", "hud", "theme", "colors", "styling"],
+    "colors": ["dark navy", "cyan", "sci-fi", "hud", "theme", "colors"],
+    "personality": ["casual conversation", "humor and comedic instincts", "salty mode", "supportive mode", "excited mode"],
+    "animation": ["animations", "parallax", "transitions", "motion", "smooth entrance"],
+    "animations": ["animation", "parallax", "transitions", "motion", "smooth entrance"],
+}
+
 # Credentials and secrets patterns that must NEVER be written to the vault
 SECRET_PATTERNS = [
     r"ghp_[a-zA-Z0-9]{20,50}",
@@ -111,6 +135,8 @@ class ObsidianVaultService:
         self._last_index_time: float = 0.0
         self._index_ttl_seconds: float = 60.0  # Refresh index every 60s or on file changes
         self._initialized = False
+        self._fts_conn: Optional[sqlite3.Connection] = None
+        self._last_diagnostic: Dict[str, Any] = {}
         if vault_path:
             self.set_vault_path(vault_path)
 
@@ -360,6 +386,7 @@ class ObsidianVaultService:
                 self._notes_by_path = notes_by_path
                 self._notes_by_title = notes_by_title
                 self._last_index_time = now
+                self._rebuild_fts(notes_by_path)
                 self._initialized = True
                 logger.info(f"Obsidian Vault indexed {len(notes_by_path)} notes from '{vault_root}'")
                 return len(notes_by_path)
@@ -419,30 +446,232 @@ class ObsidianVaultService:
 
         return None
 
+    # ─── FTS5 In-Memory Index Management ─────────────────────────────────────
+
+    def _ensure_fts(self):
+        """Initialize in-memory SQLite FTS5 table."""
+        if self._fts_conn is None:
+            self._fts_conn = sqlite3.connect(":memory:", check_same_thread=False)
+            self._fts_conn.row_factory = sqlite3.Row
+            with self._fts_conn:
+                self._fts_conn.execute("""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+                        relative_path UNINDEXED,
+                        title,
+                        category,
+                        headings,
+                        tags,
+                        content,
+                        tokenize='porter unicode61'
+                    );
+                """)
+
+    def _rebuild_fts(self, notes: Dict[str, VaultNote]):
+        """Rebuild FTS index from notes dictionary."""
+        self._ensure_fts()
+        with self._lock:
+            with self._fts_conn:
+                self._fts_conn.execute("DELETE FROM notes_fts;")
+                for note in notes.values():
+                    headings = " ".join(re.findall(r"^#+\s+(.+)$", note.content, re.MULTILINE))
+                    tags_str = " ".join(note.tags)
+                    self._fts_conn.execute(
+                        "INSERT INTO notes_fts (relative_path, title, category, headings, tags, content) VALUES (?, ?, ?, ?, ?, ?);",
+                        (note.relative_path, note.title, note.category, headings, tags_str, note.content),
+                    )
+
+    def _search_fts(self, terms: List[str], limit: int = 10) -> Dict[str, float]:
+        """Query FTS index and return relative_path -> score."""
+        self._ensure_fts()
+        if not terms:
+            return {}
+        safe_terms = [re.sub(r"[^a-zA-Z0-9_]", "", t) for t in terms if len(t) > 1]
+        if not safe_terms:
+            return {}
+
+        query_str = " OR ".join(f'"{st}"*' for st in safe_terms[:8])
+        scores: Dict[str, float] = {}
+        try:
+            with self._lock:
+                cursor = self._fts_conn.execute(
+                    "SELECT relative_path, bm25(notes_fts, 5.0, 10.0, 2.0, 4.0, 1.0) as rank FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank LIMIT ?",
+                    (query_str, limit),
+                )
+                for row in cursor.fetchall():
+                    bm25_val = abs(float(row["rank"]))
+                    score = min(60.0, 15.0 + bm25_val * 10.0)
+                    scores[row["relative_path"]] = score
+        except Exception as e:
+            logger.debug(f"FTS search error: {e}")
+        return scores
+
+    # ─── Query Understanding & Disambiguation ────────────────────────────────
+
+    def understand_query(
+        self,
+        query: str,
+        conversation_history: Optional[List[dict]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Understand query intent, resolve conversational follow-ups/pronouns from history,
+        and generate search terms and synonyms.
+        """
+        raw_q = query.strip()
+        q_lower = raw_q.lower()
+
+        referent_words = (
+            "it", "its", "that", "this", "the project", "the website", "the app",
+            "the model", "the note", "the previous", "the earlier", "what we discussed",
+            "what we talked about", "the same note", "that note", "those animations",
+            "its animations", "the animations"
+        )
+        has_referent = any(re.search(rf"\b{re.escape(w)}\b", q_lower) for w in referent_words)
+
+        resolved_subject = ""
+        if has_referent and conversation_history:
+            recent = conversation_history[-6:] if len(conversation_history) > 6 else conversation_history
+            for msg in reversed(recent):
+                txt = msg.get("content", "")
+                txt_lower = txt.lower()
+                for known_ent in (
+                    "lore of ambition", "lore website", "lore app", "lore",
+                    "qwen3:8b", "qwen2.5-coder", "qwen3", "clanker",
+                    "testing preferences", "user preferences", "dark navy theme",
+                    "installer", "obsidian brain"
+                ):
+                    if known_ent in txt_lower and not resolved_subject:
+                        resolved_subject = known_ent
+                        break
+                if resolved_subject:
+                    break
+
+        expanded_query = raw_q
+        if resolved_subject and resolved_subject not in q_lower:
+            expanded_query = f"{resolved_subject} {raw_q}"
+
+        terms = [t for t in re.sub(r"[^a-zA-Z0-9_\-\s]", " ", expanded_query.lower()).split() if len(t) > 2]
+        if not terms:
+            terms = [q_lower]
+
+        expanded_terms = list(terms)
+        for t in list(terms):
+            if t in SYNONYM_GRAPH:
+                for syn in SYNONYM_GRAPH[t]:
+                    for st in syn.split():
+                        if st not in expanded_terms and len(st) > 2:
+                            expanded_terms.append(st)
+
+        intent = "general_recall"
+        if any(w in q_lower for w in ("prefer", "like", "favorite", "choice", "setting", "dark navy")):
+            intent = "preference"
+        elif any(w in q_lower for w in ("project", "stack", "react native", "lore", "website", "app")):
+            intent = "project_fact"
+        elif any(w in q_lower for w in ("rule", "boundary", "instruction", "security", "never")):
+            intent = "core_rules"
+        elif any(w in q_lower for w in ("test", "pytest", "command", "run", "verify")):
+            intent = "technical_procedure"
+
+        return {
+            "original_query": raw_q,
+            "resolved_subject": resolved_subject,
+            "expanded_query": expanded_query,
+            "terms": terms,
+            "expanded_terms": expanded_terms,
+            "intent": intent,
+        }
+
+    # ─── Relevant Section Extraction ─────────────────────────────────────────
+
+    def _extract_relevant_section(
+        self,
+        content: str,
+        terms: List[str],
+        max_chars: int = 600,
+    ) -> Tuple[str, str]:
+        """
+        Locate and extract the most relevant heading and section matching terms.
+        Returns (heading_name, section_text).
+        """
+        body = re.sub(r"^---[\s\S]*?---\s*", "", content).strip()
+        heading_pattern = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
+        matches = list(heading_pattern.finditer(body))
+
+        if not matches:
+            return ("Overview", body[:max_chars].strip())
+
+        best_heading = "Overview"
+        best_section_text = ""
+        best_match_count = -1
+
+        for idx, m in enumerate(matches):
+            h_name = m.group(2).strip()
+            h_level = len(m.group(1))
+            start_pos = m.start()
+            end_pos = len(body)
+            for next_idx in range(idx + 1, len(matches)):
+                next_m = matches[next_idx]
+                if len(next_m.group(1)) <= h_level:
+                    end_pos = next_m.start()
+                    break
+
+            sec_body = body[start_pos:end_pos].strip()
+            sec_lower = sec_body.lower()
+            match_count = sum(sec_lower.count(t) for t in terms)
+            h_lower = h_name.lower()
+            if any(t in h_lower for t in terms):
+                match_count += 6
+
+            if match_count > best_match_count:
+                best_match_count = match_count
+                best_heading = h_name
+                best_section_text = sec_body
+
+        if not best_section_text or best_match_count <= 0:
+            if len(matches) > 1:
+                start_pos = matches[1].start()
+                best_heading = matches[1].group(2).strip()
+                best_section_text = body[start_pos:start_pos + max_chars].strip()
+            else:
+                best_heading = matches[0].group(2).strip()
+                best_section_text = body[matches[0].start():matches[0].start() + max_chars].strip()
+
+        clean_section = re.sub(r"\[\[([^\]\|]+)(?:\|([^\]]+))?\]\]", r"\2" if r"\2" else r"\1", best_section_text)
+        if len(clean_section) > max_chars:
+            clean_section = clean_section[:max_chars].rstrip() + "..."
+
+        return (best_heading, clean_section)
+
     # ─── Retrieval & Relevance Scoring ───────────────────────────────────────
 
     def search_notes(
         self,
         query: str,
+        conversation_history: Optional[List[dict]] = None,
         limit: int = 4,
         category: Optional[str] = None,
         min_score: float = 12.0,
     ) -> List[Tuple[VaultNote, float]]:
         """
-        Multi-factor relevance search across the Obsidian Brain:
-        - Exact & partial title match
-        - Tag matching
-        - Keyword frequency in headings and content
-        - Wikilink graph expansion
+        Layered intelligent search across the Obsidian Brain:
+        - Query understanding & conversational pronoun/follow-up resolution
+        - Synonym & domain alias expansion
+        - Exact title & partial title matching
+        - Heading-level semantic occurrences
+        - SQLite FTS5 BM25 full-text ranking
+        - Wikilink 1-hop graph traversal boost
+        - Intent & category alignment
+        - Section-level excerpt extraction
+        - Observability diagnostics recording
         """
+        start_time = time.time()
         self.refresh_index()
         if not query or not query.strip():
             return []
 
-        q_clean = query.lower()
-        terms = [t for t in re.sub(r"[^a-zA-Z0-9_\-\s]", " ", q_clean).split() if len(t) > 2]
-        if not terms:
-            terms = [q_clean]
+        u_info = self.understand_query(query, conversation_history)
+        terms = u_info["terms"]
+        expanded_terms = u_info["expanded_terms"]
+        q_clean = u_info["expanded_query"].lower()
 
         norm_cat = None
         if category and category.strip():
@@ -450,6 +679,11 @@ class ObsidianVaultService:
             norm_cat = FOLDER_ALIASES.get(c_clean, c_clean).lower()
 
         scores: Dict[str, float] = {}
+
+        # 1. FTS5 BM25 Search across title, category, headings, tags, content
+        fts_scores = self._search_fts(expanded_terms, limit=12)
+        for rel_path, f_score in fts_scores.items():
+            scores[rel_path] = f_score
 
         with self._lock:
             notes = list(self._notes_by_path.values())
@@ -461,100 +695,106 @@ class ObsidianVaultService:
                         cat_match = True
                     else:
                         cat_match = False
-                        # If category didn't match, only allow strong title matches through
                         if q_clean != note.title.lower() and note.title.lower() not in q_clean:
                             continue
 
-                score = 0.0
                 title_lower = note.title.lower()
+                rel_score = scores.get(note.relative_path, 0.0)
 
-                # 1. Title match
+                # Title match
                 if q_clean == title_lower or title_lower in q_clean:
-                    score += 120.0
+                    rel_score += 150.0
                 elif any(t in title_lower for t in terms):
-                    score += 45.0 * sum(1 for t in terms if t in title_lower)
+                    rel_score += 55.0 * sum(1 for t in terms if t in title_lower)
+                elif any(t in title_lower for t in expanded_terms):
+                    rel_score += 35.0 * sum(1 for t in expanded_terms if t in title_lower)
 
-                # 2. Tag match
+                # Tag match
                 for tag in note.tags:
                     if any(t in tag or tag in t for t in terms):
-                        score += 35.0
+                        rel_score += 35.0
+                    elif any(t in tag or tag in t for t in expanded_terms):
+                        rel_score += 20.0
 
-                # 3. Content & Heading occurrences
+                # Heading & Body occurrences
                 content_lower = note.content.lower()
                 for t in terms:
-                    # Heading match (+15 per occurrence)
                     heading_matches = len(re.findall(rf"^#+\s+.*?\b{re.escape(t)}\b", content_lower, re.MULTILINE))
-                    score += heading_matches * 15.0
-
-                    # Body match
+                    rel_score += heading_matches * 20.0
                     body_matches = content_lower.count(t)
                     if body_matches > 0:
-                        score += min(25.0, body_matches * 3.0)
+                        rel_score += min(30.0, body_matches * 3.5)
 
-                # Category preference boosts
+                for t in expanded_terms:
+                    if t not in terms and t in content_lower:
+                        rel_score += 8.0
+
+                # Category & Intent boosts
                 if cat_match and norm_cat:
-                    score += 25.0
+                    rel_score += 25.0
+                if u_info["intent"] == "preference" and note.category == "03 - Memory":
+                    rel_score += 25.0
+                elif u_info["intent"] == "project_fact" and note.category == "04 - Projects":
+                    rel_score += 25.0
+                elif u_info["intent"] == "technical_procedure" and note.category in ("03 - Memory", "05 - Knowledge"):
+                    rel_score += 15.0
+
                 if note.category == "00 - Core":
-                    score += 10.0
+                    rel_score += 10.0
                 elif note.category == "03 - Memory":
-                    score += 5.0
+                    rel_score += 8.0
 
-                if score >= min_score:
-                    scores[note.relative_path] = score
+                if rel_score >= min_score:
+                    scores[note.relative_path] = rel_score
 
-            # 4. Wikilink graph expansion boost
-            # If top-scoring notes reference other notes, boost the referenced notes
+            # Wikilink 1-hop graph expansion boost
             top_keys = sorted(scores.keys(), key=lambda k: scores[k], reverse=True)[:3]
             for tk in top_keys:
-                src_note = self._notes_by_path[tk]
-                for target_title in src_note.wikilinks:
-                    tgt_note = self._notes_by_title.get(target_title.lower())
-                    if tgt_note and tgt_note.relative_path in scores:
-                        scores[tgt_note.relative_path] += 12.0
+                src_note = self._notes_by_path.get(tk)
+                if src_note:
+                    for target_title in src_note.wikilinks:
+                        tgt_note = self._notes_by_title.get(target_title.lower())
+                        if tgt_note:
+                            scores[tgt_note.relative_path] = scores.get(tgt_note.relative_path, 0.0) + 20.0
 
-            # Rank and return with contextual excerpts
+            # Rank and populate contextual section excerpts
             ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)[:limit]
             results: List[Tuple[VaultNote, float]] = []
+            diag_results = []
             for rel_path, score in ranked:
                 orig_note = self._notes_by_path[rel_path]
-                snippet = self._extract_snippet(orig_note.content, terms)
-                # Create note copy with populated snippet
-                note_copy = orig_note.model_copy(update={"snippet": snippet})
+                h_name, sec_excerpt = self._extract_relevant_section(orig_note.content, expanded_terms, max_chars=550)
+                formatted_snippet = f"[{orig_note.title} > {h_name}]\n{sec_excerpt}"
+                note_copy = orig_note.model_copy(update={"snippet": formatted_snippet})
                 results.append((note_copy, score))
+                diag_results.append({
+                    "title": orig_note.title,
+                    "relative_path": orig_note.relative_path,
+                    "score": round(score, 2),
+                    "matched_heading": h_name,
+                    "excerpt_chars": len(formatted_snippet),
+                })
+
+            elapsed_ms = round((time.time() - start_time) * 1000, 2)
+            self._last_diagnostic = {
+                "original_query": query,
+                "resolved_subject": u_info["resolved_subject"],
+                "expanded_query": u_info["expanded_query"],
+                "intent": u_info["intent"],
+                "terms": terms,
+                "expanded_terms": expanded_terms[:8],
+                "results_count": len(results),
+                "retrieved_notes": diag_results,
+                "latency_ms": elapsed_ms,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
             return results
 
-    def _extract_snippet(self, content: str, terms: List[str], max_len: int = 200) -> str:
-        """Extract a high-relevance snippet matching search terms."""
-        # Strip frontmatter
-        body = re.sub(r"^---[\s\S]*?---\s*", "", content).strip()
-        lines = [line.strip() for line in body.splitlines() if line.strip()]
-
-        # 1. Look for non-heading line containing one of the search terms
-        for line in lines:
-            if line.startswith("#"):
-                continue
-            line_lower = line.lower()
-            if any(t in line_lower for t in terms):
-                clean_line = re.sub(r"\[\[([^\]\|]+)(?:\|([^\]]+))?\]\]", r"\2" if r"\2" else r"\1", line)
-                if len(clean_line) > max_len:
-                    return clean_line[:max_len].rstrip() + "..."
-                return clean_line
-
-        # 2. Look for any heading containing terms
-        for line in lines:
-            line_lower = line.lower()
-            if any(t in line_lower for t in terms):
-                clean_line = re.sub(r"\[\[([^\]\|]+)(?:\|([^\]]+))?\]\]", r"\2" if r"\2" else r"\1", line)
-                return clean_line[:max_len]
-
-        # 3. Fallback to first non-empty line
-        for line in lines:
-            if not line.startswith("#"):
-                clean_line = re.sub(r"\[\[([^\]\|]+)(?:\|([^\]]+))?\]\]", r"\2" if r"\2" else r"\1", line)
-                if len(clean_line) > max_len:
-                    return clean_line[:max_len].rstrip() + "..."
-                return clean_line
-        return ""
+    def get_last_diagnostic(self) -> Dict[str, Any]:
+        """Return observability diagnostics for the most recent retrieval."""
+        with self._lock:
+            return dict(self._last_diagnostic)
 
     # ─── Context Assembly Layers ─────────────────────────────────────────────
 
@@ -574,9 +814,26 @@ class ObsidianVaultService:
 
         return "\n\n".join(parts)
 
+    def get_personality_foundation(self) -> str:
+        """
+        Synthesize the core TARS-inspired personality foundation from '01 - Personality'
+        governing every response turn.
+        """
+        return (
+            "### [CLANKER PERSONALITY & TONE (Authoritative from 01 - Personality)]\n"
+            "- Demeanor: Inspired by TARS from Interstellar — sharp, direct, witty, casually confident, and capable. "
+            "Never corporate, sycophantic, or robotic.\n"
+            "- Casual & Natural: Talk like an elite engineer and familiar partner. Use contractions, natural pacing, and concise clarity.\n"
+            "- Humor & Sarcasm: Dry wit and playful roasting when technology behaves absurdly or plans are unnecessarily complex. "
+            "Never force jokes into serious technical troubleshooting.\n"
+            "- Confidant & Grounded Advisor: When the user is frustrated, stressed, or needs to talk/vent, step up naturally (Supportive Mode). "
+            "Listen, offer pragmatic perspective, and NEVER output generic 'As an AI, I cannot...' cop-outs.\n"
+            "- Honesty: Never invent facts, memories, or file changes. State what is known and admit what cannot be found."
+        )
+
     def get_personality_guidance(self, user_query: str) -> Optional[str]:
         """
-        Dynamically activate personality guidance when user tone or query warrants it.
+        Dynamically activate full personality mode note when user tone or query warrants it.
         """
         q = user_query.lower()
         active_note = None
@@ -593,44 +850,64 @@ class ObsidianVaultService:
             active_note = self.get_note("Cultural References and Callbacks")
 
         if active_note:
-            return f"### [PERSONALITY GUIDANCE: {active_note.title}]\n{active_note.summary}\n{active_note.content[:1200]}"
+            return f"### [ACTIVE PERSONALITY MODE: {active_note.title}]\n{active_note.summary}\n{active_note.content[:1200]}"
         return None
 
-    def format_context_prompt(self, user_query: str, budget_chars: Optional[int] = None) -> str:
+    def format_context_prompt(
+        self,
+        user_query: str,
+        conversation_history: Optional[List[dict]] = None,
+        budget_chars: Optional[int] = None,
+    ) -> str:
         """
-        Assemble relevant vault knowledge into a prioritized, budgeted context block.
+        Assemble relevant vault knowledge into a prioritized, budgeted context block
+        with structured note entries and explicit grounding mandates.
         """
         budget = budget_chars or settings.OBSIDIAN_CONTEXT_BUDGET_CHARS
-        ranked = self.search_notes(user_query, limit=settings.OBSIDIAN_RETRIEVAL_LIMIT)
+        ranked = self.search_notes(
+            user_query,
+            conversation_history=conversation_history,
+            limit=settings.OBSIDIAN_RETRIEVAL_LIMIT,
+        )
 
         if not ranked:
             return ""
 
-        sections = ["[OBSIDIAN BRAIN PERSISTENT KNOWLEDGE]:"]
-        used_chars = len(sections[0])
+        sections = [
+            "### [OBSIDIAN BRAIN RETRIEVED KNOWLEDGE]",
+            "The following verified knowledge was retrieved from your persistent Obsidian Brain:",
+        ]
+        used_chars = sum(len(s) for s in sections)
 
         for note, score in ranked:
-            # Skip core rules here as they are injected into the core layer
             if note.category == "00 - Core":
                 continue
 
-            entry_header = f"#### {note.title} (Folder: {note.category} | Tags: {', '.join(note.tags) if note.tags else 'none'}):"
-            # Extract clean slice of content within budget
-            remaining_budget = budget - used_chars - len(entry_header) - 20
-            if remaining_budget <= 150:
+            entry_header = (
+                f"- Note: \"{note.title}\" (`{note.relative_path}`) "
+                f"[Relevance: {score:.1f} | Category: {note.category} | Tags: {', '.join(note.tags) if note.tags else 'none'}]"
+            )
+            sec_text = getattr(note, "snippet", "") or note.summary or note.content[:400]
+            sec_block = f"{entry_header}\n  \"\"\"\n  {sec_text.strip()}\n  \"\"\""
+
+            if used_chars + len(sec_block) + 200 > budget:
+                rem = budget - used_chars - len(entry_header) - 50
+                if rem > 120:
+                    trimmed_sec = sec_text[:rem].rstrip() + "..."
+                    sections.append(f"{entry_header}\n  \"\"\"\n  {trimmed_sec}\n  \"\"\"")
                 break
 
-            note_slice = note.content.strip()
-            if len(note_slice) > remaining_budget:
-                note_slice = note_slice[:remaining_budget].rstrip() + "\n...[truncated for token budget]"
+            sections.append(sec_block)
+            used_chars += len(sec_block) + 2
 
-            block = f"{entry_header}\n{note_slice}\n"
-            sections.append(block)
-            used_chars += len(block)
-
-        if len(sections) <= 1:
+        if len(sections) <= 2:
             return ""
 
+        sections.append(
+            "[GROUNDING MANDATE: Ground your answer strictly on the verified facts above. "
+            "If asked about something not present in the Brain, state honestly that the Brain does not contain it. "
+            "Do NOT invent or hallucinate memories.]"
+        )
         return "\n\n".join(sections)
 
     # ─── Controlled Memory Writes & Updates ────────────────────────────────────
