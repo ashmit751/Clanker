@@ -266,7 +266,7 @@ def build_messages(
     Build the full message list to send to Ollama.
     System message + conversation history + new user message.
     """
-    system_content = build_system_message(db, user_query)
+    system_content = build_system_message(db, user_query, conversation_history=conversation_messages)
     messages = [{"role": "system", "content": system_content}]
 
     # Add conversation history (last N messages to keep context window manageable)
