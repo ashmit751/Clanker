@@ -803,17 +803,20 @@ class ObsidianVaultService:
 
     def get_core_rules(self) -> str:
         """
-        Retrieve authoritative behavioral and safety rules from '00 - Core/Clanker Rules.md'
-        and '00 - Core/Identity.md'.
+        Retrieve authoritative behavioral and safety rules from '00 - Core/Clanker Rules.md',
+        '00 - Core/Identity.md', and '00 - Core/Autonomous Execution Directive.md'.
         """
         rules_note = self.get_note("Clanker Rules") or self.get_note("00 - Core/Clanker Rules.md")
         identity_note = self.get_note("Identity") or self.get_note("00 - Core/Identity.md")
+        directive_note = self.get_note("Autonomous Execution Directive") or self.get_note("00 - Core/Autonomous Execution Directive.md")
 
         parts = []
         if rules_note:
             parts.append(f"### [CORE RULES (Authoritative: {rules_note.title})]\n{rules_note.content.strip()}")
         if identity_note:
             parts.append(f"### [CORE IDENTITY (Authoritative: {identity_note.title})]\n{identity_note.content.strip()}")
+        if directive_note:
+            parts.append(f"### [AUTONOMOUS EXECUTION DIRECTIVE (Authoritative: {directive_note.title})]\n{directive_note.content.strip()}")
 
         return "\n\n".join(parts)
 

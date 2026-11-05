@@ -219,12 +219,12 @@ async def chat_stream(
         ollama_messages[-1]["content"] += host_directive
     elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
         action_directive = (
-            "\n\n[WORKSPACE ACTION PROTOCOL:\n"
-            "You are working in the active workspace. Execute the requested changes using your tools:\n"
-            "- Inspect existing files before editing: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
-            "- Modify files with exact search-and-replace: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
-            "- Run commands or tests: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
-            "Output your tool call now.]"
+            "\n\n[AUTONOMOUS EXECUTION PROTOCOL (Default to DO, not TELL):\n"
+            "You are working in the active workspace. Execute the requested changes directly using your tools:\n"
+            "1. Inspect before editing: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
+            "2. Modify files with targeted surgical edits: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
+            "3. Verify changes with terminal commands or tests: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
+            "NEVER output passive instructions like 'Open this file' or 'Run this manually'. Perform the actual tool execution now.]"
         )
         ollama_messages[-1]["content"] += action_directive
     elif is_inspect_request and ollama_messages and ollama_messages[-1]["role"] == "user":
