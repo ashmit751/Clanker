@@ -166,7 +166,7 @@ class TestIdeAcceptance(unittest.TestCase):
             cwd=str(self.sandbox_dir)
         )
         self.assertIsNotNone(diag.category)
-        self.assertTrue(len(diag.suggested_fixes) > 0)
+        self.assertTrue(len(diag.root_cause) > 0)
 
     def test_F_project_isolation(self):
         """TEST F — Operations in disposable project do not contaminate Sandbox."""
@@ -192,7 +192,7 @@ class TestIdeAcceptance(unittest.TestCase):
         self.assertEqual(status_res.status_code, 200)
         data = status_res.json()
         self.assertIn("branch", data)
-        self.assertIn("dirty", data)
+        self.assertIn("clean", data)
 
         diff_res = self.client.get(f"/api/workspace/git/diff?folder_path={urllib.parse.quote(str(self.sandbox_dir))}")
         self.assertEqual(diff_res.status_code, 200)
