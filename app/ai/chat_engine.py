@@ -16,6 +16,15 @@ logger = get_logger(__name__)
 TOOL_RESULT_PREFIX = "[Tool result]"
 
 
+def _get_model_service(model_name: Optional[str]):
+    """Route requests to BonsaiService if Bonsai is selected, else OllamaService."""
+    m = (model_name or settings.OLLAMA_MODEL or "").lower()
+    if "bonsai" in m:
+        from app.services.bonsai_service import bonsai_service
+        return bonsai_service
+    return ollama_service
+
+
 async def chat_stream(
     db: Session,
     conversation_id: int,
@@ -267,8 +276,9 @@ async def chat_stream(
         })
 
         agent1_response = ""
+        agent_svc = _get_model_service(model)
         try:
-            async for chunk_type, chunk in ollama_service.chat_stream(model, agent1_messages):
+            async for chunk_type, chunk in agent_svc.chat_stream(model, agent1_messages):
                 if chunk_type == "content":
                     agent1_response += chunk
                 elif chunk_type == "thinking":
@@ -313,7 +323,7 @@ async def chat_stream(
             },
         ]
         try:
-            peer_critique = await ollama_service.chat_complete(model, critic_messages)
+            peer_critique = await agent_svc.chat_complete(model, critic_messages)
         except Exception as e:
             logger.warning(f"Peer critic failed: {e}")
             peer_critique = "Proposal is functionally sound. Ensure clean edge case handling."
@@ -336,7 +346,7 @@ async def chat_stream(
 
         final_response = ""
         try:
-            async for c_type, c_chunk in ollama_service.chat_stream(model, consensus_messages):
+            async for c_type, c_chunk in agent_svc.chat_stream(model, consensus_messages):
                 if c_type == "content":
                     final_response += c_chunk
                 yield (c_type, c_chunk)
@@ -380,8 +390,9 @@ async def chat_stream(
         buffered_content = ""
         yielded_turn_content = ""
 
+        chat_svc = _get_model_service(model)
         try:
-            async for chunk_type, chunk in ollama_service.chat_stream(model, current_messages):
+            async for chunk_type, chunk in chat_svc.chat_stream(model, current_messages):
                 if chunk_type == "thinking":
                     yield ("thinking", chunk)
                     continue
@@ -826,7 +837,8 @@ async def _auto_title(conversation_id: int, messages: list, model: str) -> None:
             },
         ]
 
-        raw = await ollama_service.chat_complete(
+        title_svc = _get_model_service(model)
+        raw = await title_svc.chat_complete(
             model,
             titling_messages,
             options={"num_predict": 12, "temperature": 0.2},

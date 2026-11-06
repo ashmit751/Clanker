@@ -995,6 +995,22 @@
                     <button class="btn btn-secondary" onclick="refreshIntegrationStatus()" style="font-size:10px;padding:4px 8px">🔄 REFRESH STATUS</button>
                   </div>
                 </div>
+
+                <!-- Bonsai 2 27B Local Inference (PrismML) -->
+                <div style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:14px" id="bonsai-engine-card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <span style="font-weight:600;color:var(--cyan);letter-spacing:1px;font-size:12px">🌱 BONSAI 2 27B (PrismML)</span>
+                    <span class="badge" id="bonsai-engine-badge">DETECTING...</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px" id="bonsai-engine-desc">27B Ternary LLM (PQ2_0 · CUDA 13.3)</div>
+                  <div style="font-size:10px;font-family:var(--font-mono);margin-bottom:4px" id="bonsai-gpu-info">VRAM: Checking...</div>
+                  <div style="font-size:10px;font-family:var(--font-mono);margin-bottom:12px" id="bonsai-ctx-info">Context: 8192 tokens · Port: 8080</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-secondary" id="bonsai-toggle-btn" onclick="toggleBonsaiServer()" style="font-size:10px;padding:4px 8px">START SERVER</button>
+                    <button class="btn btn-secondary" onclick="activateBonsaiModel()" style="font-size:10px;padding:4px 8px">SET AS ACTIVE</button>
+                    <button class="btn btn-secondary" onclick="refreshBonsaiStatus()" style="font-size:10px;padding:4px 8px">🔄 REFRESH</button>
+                  </div>
+                </div>
               </div>
               <div id="integration-log-output" style="display:none;background:var(--bg-primary);border:1px solid var(--border-color);border-radius:4px;padding:10px;font-family:var(--font-mono);font-size:11px;max-height:160px;overflow-y:auto;white-space:pre-wrap"></div>
             </div>

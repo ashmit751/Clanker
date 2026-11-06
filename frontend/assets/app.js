@@ -8066,11 +8066,99 @@ async function refreshIntegrationStatus() {
       }
     }
 
+    // 4. Update Bonsai Engine Badge & Info
+    await refreshBonsaiStatus();
+
   } catch (e) {
     console.warn("Failed to refresh integrations status:", e);
   } finally {
     integrationsState.isRefreshing = false;
   }
+}
+
+async function refreshBonsaiStatus() {
+  try {
+    const res = await fetch("/api/bonsai/status");
+    if (!res.ok) return;
+    const data = await res.json();
+    const badge = document.getElementById("bonsai-engine-badge");
+    const desc = document.getElementById("bonsai-engine-desc");
+    const gpuInfo = document.getElementById("bonsai-gpu-info");
+    const ctxInfo = document.getElementById("bonsai-ctx-info");
+    const btn = document.getElementById("bonsai-toggle-btn");
+
+    if (badge) {
+      if (data.running) {
+        badge.className = "badge badge-success";
+        badge.textContent = "ONLINE (:8080)";
+      } else if (data.installed) {
+        badge.className = "badge badge-warning";
+        badge.textContent = "STANDBY";
+      } else {
+        badge.className = "badge badge-error";
+        badge.textContent = "NOT INSTALLED";
+      }
+    }
+    if (desc) {
+      desc.textContent = `${data.parameter_count} ${data.format} · ${data.runtime}`;
+    }
+    if (gpuInfo && data.gpu && data.gpu.vram_used_mb) {
+      gpuInfo.textContent = `VRAM: ${data.gpu.vram_used_mb}MB / ${data.gpu.vram_total_mb}MB (${data.gpu.gpu_util_pct || 0}% GPU)`;
+    }
+    if (ctxInfo) {
+      ctxInfo.textContent = `Context: ${data.context_window} tokens · ${data.host}`;
+    }
+    if (btn) {
+      if (data.running) {
+        btn.textContent = "⏹ STOP SERVER";
+        btn.onclick = stopBonsaiServer;
+      } else {
+        btn.textContent = "▶ START SERVER";
+        btn.onclick = startBonsaiServer;
+      }
+    }
+  } catch (e) {
+    console.warn("Could not refresh Bonsai status:", e);
+  }
+}
+
+async function startBonsaiServer() {
+  toast("Starting Bonsai 2 27B llama-server...", "info");
+  try {
+    const res = await fetch("/api/bonsai/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ context_length: 8192, port: 8080 })
+    });
+    const d = await res.json();
+    if (d.success) {
+      toast("Bonsai 2 server started! Initializing CUDA weights...", "success");
+      setTimeout(refreshBonsaiStatus, 3000);
+      setTimeout(loadModels, 5000);
+    } else {
+      toast("Failed to start Bonsai server", "error");
+    }
+  } catch (e) {
+    toast(`Bonsai startup error: ${e.message}`, "error");
+  }
+}
+
+async function stopBonsaiServer() {
+  toast("Stopping Bonsai 2 llama-server...", "info");
+  try {
+    const res = await fetch("/api/bonsai/stop", { method: "POST" });
+    const d = await res.json();
+    toast("Bonsai 2 server stopped and VRAM released.", "info");
+    refreshBonsaiStatus();
+    loadModels();
+  } catch (e) {
+    toast(`Bonsai stop error: ${e.message}`, "error");
+  }
+}
+
+async function activateBonsaiModel() {
+  await selectModel("Bonsai-2-27B");
+  toast("Bonsai 2 27B is now the active conversational & reasoning model!", "success");
 }
 
 async function startN8nDaemon() {

@@ -24,24 +24,33 @@ async def health_check():
 @router.get("/models")
 async def list_models():
     """List all locally installed Ollama models, with active and coder model metadata."""
+    from app.services.bonsai_service import bonsai_service
+    models = []
     try:
         models = await ollama_service.list_models()
-        if not models:
-            models = [{"name": settings.OLLAMA_MODEL}]
-        return {
-            "models": models,
-            "current": settings.OLLAMA_MODEL,
-            "coder_model": getattr(settings, "OLLAMA_CODER_MODEL", "qwen2.5-coder:7b"),
-            "host": settings.OLLAMA_HOST,
-        }
     except Exception as e:
-        return {
-            "models": [{"name": settings.OLLAMA_MODEL}],
-            "current": settings.OLLAMA_MODEL,
-            "coder_model": getattr(settings, "OLLAMA_CODER_MODEL", "qwen2.5-coder:7b"),
-            "host": settings.OLLAMA_HOST,
-            "error": str(e),
-        }
+        models = [{"name": settings.OLLAMA_MODEL}]
+
+    # Include Bonsai 2 27B if enabled or installed
+    if getattr(settings, "BONSAI_ENABLED", True):
+        bonsai_status = bonsai_service.get_status()
+        models.append({
+            "name": getattr(settings, "BONSAI_MODEL", "Bonsai-2-27B"),
+            "provider": "bonsai",
+            "running": bonsai_status.get("running", False),
+            "details": {
+                "parameter_size": "27B",
+                "quantization_level": "PQ2_0 (ternary)",
+                "runtime": "llama.cpp (PrismML CUDA 13.3)"
+            }
+        })
+
+    return {
+        "models": models,
+        "current": settings.OLLAMA_MODEL,
+        "coder_model": getattr(settings, "OLLAMA_CODER_MODEL", "qwen2.5-coder:7b"),
+        "host": settings.OLLAMA_HOST,
+    }
 
 
 @router.post("/model")

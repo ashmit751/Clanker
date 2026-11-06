@@ -21,6 +21,13 @@ class Settings(BaseSettings):
     OLLAMA_NUM_CTX: int = 8192
     OLLAMA_KEEP_ALIVE: str = "24h"
 
+    # Bonsai 2 Local AI Integration (PrismML)
+    BONSAI_HOST: str = "http://127.0.0.1:8080"
+    BONSAI_MODEL: str = "Bonsai-2-27B"
+    BONSAI_ENABLED: bool = True
+    BONSAI_CTX: int = 8192
+    BONSAI_TIMEOUT: int = 180
+
     # Application
     APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 7842
