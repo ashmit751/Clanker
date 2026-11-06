@@ -74,9 +74,33 @@ class AIWorkflowGenerateRequest(BaseModel):
 
 @router.get("", response_model=List[Dict[str, Any]])
 def list_workflows(db: Session = Depends(get_db)):
-    """List all saved automation workflows."""
+    """List all saved automation workflows, including local DB and synced n8n workflows."""
     items = db.query(Workflow).order_by(Workflow.updated_at.desc()).all()
-    return [w.to_dict() for w in items]
+    results = [w.to_dict() for w in items]
+
+    try:
+        from app.services.n8n_service import n8n_service
+        n8n_wfs = n8n_service.list_workflows()
+        for wf in n8n_wfs:
+            results.append({
+                "id": f"n8n_{wf['id']}",
+                "name": f"⚡ {wf['name']} (n8n)",
+                "description": wf.get("description") or f"n8n Workflow ID: {wf['id']}",
+                "schema_version": 1,
+                "is_active": wf.get("is_active", False),
+                "tags": ["n8n", "automation"],
+                "nodes": wf.get("nodes", []),
+                "edges": [],
+                "settings": wf.get("settings", {}),
+                "created_at": str(wf.get("created_at") or ""),
+                "updated_at": str(wf.get("updated_at") or ""),
+                "is_n8n": True,
+                "n8n_id": wf["id"],
+            })
+    except Exception as e:
+        logger.warning(f"Failed to bridge n8n workflows into workflow list: {e}")
+
+    return results
 
 
 @router.post("", status_code=201)
