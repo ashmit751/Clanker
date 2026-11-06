@@ -293,7 +293,7 @@ class BonsaiService:
             creation_flags = 0x08000000  # CREATE_NO_WINDOW
             self._server_proc = subprocess.Popen(
                 cmd,
-                cwd=str(self.demo_dir),
+                cwd=str(bin_dir),
                 env=env,
                 stdout=log_file,
                 stderr=log_file,
