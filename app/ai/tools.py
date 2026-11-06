@@ -39,6 +39,8 @@ CODING_TOOLS = {
     "create_vault_note",
     "append_vault_note",
     "update_vault_note",
+    "delegate_to_codex",
+    "trigger_n8n_workflow",
 }
 
 GENERAL_TOOLS = {
@@ -49,6 +51,8 @@ GENERAL_TOOLS = {
     "create_vault_note",
     "append_vault_note",
     "update_vault_note",
+    "delegate_to_codex",
+    "trigger_n8n_workflow",
     "create_task",
     "list_tasks",
     "update_task_status",
@@ -2045,6 +2049,63 @@ def import_project_blueprint(
         )
     except Exception as e:
         return {"error": f"Failed to import blueprint '{blueprint_id}': {e}"}
+
+
+@registry.register(
+    "delegate_to_codex",
+    "Delegate complex repository software engineering, refactoring, or multi-file coding tasks to the OpenAI Codex CLI operating directly in the active project root.",
+    {
+        "instruction": "string (required) — specific engineering instructions or prompt for Codex CLI",
+        "model": "string (optional) — Ollama coder model, default: qwen2.5-coder:7b",
+        "timeout_seconds": "integer (optional, default: 180) — timeout in seconds",
+    },
+)
+def delegate_to_codex_tool(
+    db: Session,
+    instruction: str,
+    model: str = "",
+    timeout_seconds: int = 180,
+) -> dict:
+    import asyncio
+    import concurrent.futures
+    from app.services.codex_service import codex_service
+    from app.services.workspace_service import workspace_service
+
+    active = workspace_service.get_active_workspace()
+    if not active or not active.exists():
+        return {"error": "No active workspace is open. Please open a project first."}
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            return pool.submit(
+                asyncio.run,
+                codex_service.execute_task(
+                    workspace_path=str(active),
+                    instruction=instruction,
+                    model=model or None,
+                    timeout_seconds=timeout_seconds,
+                ),
+            ).result()
+    except Exception as e:
+        return {"error": f"Failed to delegate to Codex CLI: {e}"}
+
+
+@registry.register(
+    "trigger_n8n_workflow",
+    "Trigger an automation workflow in local n8n and retrieve its execution results.",
+    {
+        "workflow_id": "string (required) — ID of the n8n workflow",
+        "payload": "object (optional) — JSON payload to send to the workflow webhook",
+    },
+)
+def trigger_n8n_workflow_tool(
+    db: Session,
+    workflow_id: str,
+    payload: dict = None,
+) -> dict:
+    from app.services.n8n_service import n8n_service
+    return n8n_service.execute_workflow(workflow_id, payload or {})
+
 
 
 

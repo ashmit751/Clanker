@@ -7784,5 +7784,169 @@ function copySnippetToClipboard(btn, code) {
 }
 
 
+// ─── Open-Source Engines Integration (Codex CLI, n8n, Ollama) ──────────────
+
+let integrationsState = {
+  data: null,
+  isRefreshing: false,
+};
+
+async function refreshIntegrationStatus() {
+  if (integrationsState.isRefreshing) return;
+  integrationsState.isRefreshing = true;
+
+  try {
+    const res = await fetch("/api/integrations/status");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    integrationsState.data = data;
+
+    // 1. Update Codex Badge & Info
+    const codexBadge = document.getElementById("codex-status-badge");
+    const codexDesc = document.getElementById("codex-version-desc");
+    const codexModelInfo = document.getElementById("codex-model-info");
+    if (codexBadge && data.codex) {
+      if (data.codex.installed) {
+        codexBadge.className = "badge badge-success";
+        codexBadge.textContent = `v${data.codex.version || "ACTIVE"}`;
+        if (codexDesc) codexDesc.textContent = `Installed (${data.codex.executable || "PATH"})`;
+        if (codexModelInfo) codexModelInfo.textContent = `Model: ${data.codex.configured_model} (${data.codex.provider})`;
+      } else {
+        codexBadge.className = "badge badge-error";
+        codexBadge.textContent = "NOT FOUND";
+        if (codexDesc) codexDesc.textContent = "Run: npm install -g @openai/codex";
+      }
+    }
+
+    // 2. Update n8n Badge & Info
+    const n8nBadge = document.getElementById("n8n-status-badge");
+    const n8nDesc = document.getElementById("n8n-version-desc");
+    const n8nUrl = document.getElementById("n8n-url-info");
+    const n8nBtn = document.getElementById("n8n-toggle-btn");
+    const n8nHeaderBadge = document.getElementById("n8n-header-badge");
+
+    if (data.n8n) {
+      if (data.n8n.running) {
+        if (n8nBadge) { n8nBadge.className = "badge badge-success"; n8nBadge.textContent = "ONLINE (5678)"; }
+        if (n8nDesc) n8nDesc.textContent = `n8n v${data.n8n.version || "2.46.6"} — ${data.n8n.workflow_count} workflows active`;
+        if (n8nBtn) { n8nBtn.textContent = "⏹ STOP SERVER"; n8nBtn.onclick = stopN8nDaemon; }
+        if (n8nHeaderBadge) n8nHeaderBadge.textContent = `n8n ENGINE ONLINE (:5678 — ${data.n8n.workflow_count} WFs)`;
+      } else if (data.n8n.installed) {
+        if (n8nBadge) { n8nBadge.className = "badge badge-warning"; n8nBadge.textContent = "STANDBY"; }
+        if (n8nDesc) n8nDesc.textContent = `n8n v${data.n8n.version || "installed"} (stopped)`;
+        if (n8nBtn) { n8nBtn.textContent = "▶ START SERVER"; n8nBtn.onclick = startN8nDaemon; }
+        if (n8nHeaderBadge) n8nHeaderBadge.textContent = "n8n ENGINE STANDBY";
+      } else {
+        if (n8nBadge) { n8nBadge.className = "badge badge-error"; n8nBadge.textContent = "NOT INSTALLED"; }
+        if (n8nDesc) n8nDesc.textContent = "Run: npm install -g n8n";
+      }
+    }
+
+    // 3. Update Ollama Engine Badge & Info
+    const ollamaBadge = document.getElementById("ollama-engine-badge");
+    const ollamaDesc = document.getElementById("ollama-engine-desc");
+    const ollamaModels = document.getElementById("ollama-models-count");
+    if (data.ollama) {
+      if (data.ollama.running) {
+        if (ollamaBadge) { ollamaBadge.className = "badge badge-success"; ollamaBadge.textContent = "ONLINE (11434)"; }
+        if (ollamaDesc) ollamaDesc.textContent = "Local GPU/CUDA inference engine active";
+        if (ollamaModels) ollamaModels.textContent = `Models (${data.ollama.model_count}): ${(data.ollama.models || []).slice(0, 3).join(", ")}`;
+      } else {
+        if (ollamaBadge) { ollamaBadge.className = "badge badge-error"; ollamaBadge.textContent = "OFFLINE"; }
+        if (ollamaDesc) ollamaDesc.textContent = "Ollama is not responding at " + (data.ollama.host || "127.0.0.1:11434");
+      }
+    }
+
+  } catch (e) {
+    console.warn("Failed to refresh integrations status:", e);
+  } finally {
+    integrationsState.isRefreshing = false;
+  }
+}
+
+async function startN8nDaemon() {
+  toast("Starting n8n workflow engine...", "info");
+  try {
+    const res = await fetch("/api/integrations/n8n/start", { method: "POST" });
+    const data = await res.json();
+    if (data.success) {
+      toast("n8n workflow engine started!", "success");
+      setTimeout(refreshIntegrationStatus, 1500);
+    } else {
+      toast("Could not start n8n", "error");
+    }
+  } catch (err) {
+    toast(`Failed to start n8n: ${err.message}`, "error");
+  }
+}
+
+async function stopN8nDaemon() {
+  toast("Stopping n8n engine...", "info");
+  try {
+    const res = await fetch("/api/integrations/n8n/stop", { method: "POST" });
+    const data = await res.json();
+    toast("n8n engine stopped", "info");
+    setTimeout(refreshIntegrationStatus, 1000);
+  } catch (err) {
+    toast(`Failed to stop n8n: ${err.message}`, "error");
+  }
+}
+
+function openN8nEditor() {
+  window.open("http://127.0.0.1:5678", "_blank");
+}
+
+async function testCodexCliTask() {
+  const logEl = document.getElementById("integration-log-output");
+  if (logEl) {
+    logEl.style.display = "block";
+    logEl.textContent = "Executing test session via Codex CLI on active workspace...\n";
+  }
+  toast("Running Codex CLI task...", "info");
+
+  try {
+    const res = await fetch("/api/integrations/codex/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        instruction: "Inspect the repository structure and list top files",
+        timeout_seconds: 60,
+      }),
+    });
+    const result = await res.json();
+    if (logEl) {
+      logEl.textContent = `[CODEX CLI RESULT]:\nSuccess: ${result.success}\nModel: ${result.model}\nWorkspace: ${result.workspace}\nCommands: ${(result.commands || []).join(", ") || "None"}\n\nSummary:\n${result.summary || result.error || "Completed"}`;
+    }
+    if (result.success) {
+      toast("Codex CLI execution verified!", "success");
+    } else {
+      toast(`Codex: ${result.error || "Check output"}`, "warning");
+    }
+  } catch (err) {
+    if (logEl) logEl.textContent += `\nError: ${err.message}`;
+    toast(`Codex task failed: ${err.message}`, "error");
+  }
+}
+
+function openCodexConfigModal() {
+  const currentModel = integrationsState.data?.codex?.configured_model || "qwen2.5-coder:7b";
+  const newModel = prompt("Configure Codex CLI Ollama Model (e.g. qwen2.5-coder:7b, qwen3:8b):", currentModel);
+  if (newModel && newModel.trim()) {
+    fetch("/api/integrations/codex/configure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: newModel.trim() }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        toast(`Codex model configured to: ${newModel.trim()}`, "success");
+        refreshIntegrationStatus();
+      })
+      .catch((err) => toast("Failed to configure Codex model", "error"));
+  }
+}
+
+
 init();
+setTimeout(refreshIntegrationStatus, 1000);
 

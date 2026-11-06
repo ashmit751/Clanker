@@ -911,6 +911,56 @@
             </div>
           </div>
 
+          <!-- Open-Source Engines Integration -->
+          <div class="settings-section">
+            <div class="settings-section-title">:: OPEN-SOURCE ENGINES (CODEX CLI + n8n + OLLAMA)</div>
+            <div class="settings-card" id="integrations-engines-card">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:16px;margin-bottom:16px">
+                <!-- Codex CLI Engine -->
+                <div style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:14px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <span style="font-weight:600;color:var(--cyan);letter-spacing:1px;font-size:12px">⌨ OPENAI CODEX CLI</span>
+                    <span class="badge" id="codex-status-badge">DETECTING...</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px" id="codex-version-desc">Autonomous software engineering agent</div>
+                  <div style="font-size:10px;font-family:var(--font-mono);margin-bottom:12px" id="codex-model-info">Model: qwen2.5-coder:7b (Ollama local)</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-secondary" onclick="testCodexCliTask()" style="font-size:10px;padding:4px 8px">▶ TEST SESSION</button>
+                    <button class="btn btn-secondary" onclick="openCodexConfigModal()" style="font-size:10px;padding:4px 8px">⚙ CONFIG MODEL</button>
+                  </div>
+                </div>
+
+                <!-- n8n Automation Engine -->
+                <div style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:14px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <span style="font-weight:600;color:var(--cyan);letter-spacing:1px;font-size:12px">⚡ n8n WORKFLOW ENGINE</span>
+                    <span class="badge" id="n8n-status-badge">DETECTING...</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px" id="n8n-version-desc">Local DAG automation & integration server</div>
+                  <div style="font-size:10px;font-family:var(--font-mono);margin-bottom:12px" id="n8n-url-info">URL: http://127.0.0.1:5678 (Localhost)</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-secondary" onclick="openN8nEditor()" style="font-size:10px;padding:4px 8px">🔗 OPEN n8n CANVAS</button>
+                    <button class="btn btn-secondary" id="n8n-toggle-btn" onclick="toggleN8nDaemon()" style="font-size:10px;padding:4px 8px">START SERVER</button>
+                  </div>
+                </div>
+
+                <!-- Ollama Local Inference -->
+                <div style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:14px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <span style="font-weight:600;color:var(--cyan);letter-spacing:1px;font-size:12px">🧠 OLLAMA LOCAL INFERENCE</span>
+                    <span class="badge" id="ollama-engine-badge">DETECTING...</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px" id="ollama-engine-desc">Hardware-accelerated local model runner</div>
+                  <div style="font-size:10px;font-family:var(--font-mono);margin-bottom:12px" id="ollama-models-count">Models: Loaded</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-secondary" onclick="refreshIntegrationStatus()" style="font-size:10px;padding:4px 8px">🔄 REFRESH STATUS</button>
+                  </div>
+                </div>
+              </div>
+              <div id="integration-log-output" style="display:none;background:var(--bg-primary);border:1px solid var(--border-color);border-radius:4px;padding:10px;font-family:var(--font-mono);font-size:11px;max-height:160px;overflow-y:auto;white-space:pre-wrap"></div>
+            </div>
+          </div>
+
           <!-- System Prompt -->
           <div class="settings-section">
             <div class="settings-section-title">ASSISTANT PERSONALITY MATRIX</div>
@@ -1000,10 +1050,10 @@
                     <span>⚡</span> CANVAS
                   </button>
                 </div>
-                <div class="status-pill connected" style="padding:4px 10px;font-size:10px">
+                <a href="http://127.0.0.1:5678" target="_blank" class="status-pill connected" style="padding:4px 10px;font-size:10px;text-decoration:none;cursor:pointer" title="Open live n8n Canvas">
                   <div class="status-dot"></div>
-                  <span>RUNTIME ONLINE (PORT 7842)</span>
-                </div>
+                  <span id="n8n-header-badge">n8n ENGINE ONLINE (:5678)</span>
+                </a>
               </div>
             </div>
 
