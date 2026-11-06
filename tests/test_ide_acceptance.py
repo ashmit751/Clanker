@@ -166,7 +166,8 @@ class TestIdeAcceptance(unittest.TestCase):
             cwd=str(self.sandbox_dir)
         )
         self.assertIsNotNone(diag.category)
-        self.assertTrue(len(diag.root_cause) > 0)
+        self.assertTrue(len(diag.likely_cause) > 0)
+        self.assertTrue(len(diag.recommended_action) > 0)
 
     def test_F_project_isolation(self):
         """TEST F — Operations in disposable project do not contaminate Sandbox."""

@@ -1398,9 +1398,10 @@ class ProjectAdapterService:
             return {"success": res.get("success", False), "stopped_pids": [pid] if res.get("success") else []}
 
         if folder_path:
-            p = str(Path(folder_path).resolve())
+            p = Path(folder_path).resolve()
             for proc in workspace_service.list_background_processes():
-                if proc.get("cwd") == p:
+                proc_cwd = Path(proc.get("cwd", "")).resolve() if proc.get("cwd") else None
+                if proc_cwd and proc_cwd == p:
                     res = workspace_service.stop_background_process(proc["pid"])
                     if res.get("success"):
                         stopped.append(proc["pid"])

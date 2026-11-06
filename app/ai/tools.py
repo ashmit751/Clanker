@@ -1436,7 +1436,7 @@ def stop_background_process_tool(db: Session, pid: int) -> dict:
 
 @registry.register(
     "host_project",
-    "Host, run, or preview the active project locally (starts a managed background dev server or static web server, detects URL and port, opens preview). ALWAYS invoke this tool when the user asks to host, run, preview, or serve the project locally.",
+    "Host or preview the active project locally (starts a background dev server or static server, detects URL and port, opens preview).",
     {
         "folder_path": "string (optional) — directory to host; defaults to active workspace",
         "port": "integer (optional) — optional custom port",
@@ -2053,9 +2053,9 @@ def import_project_blueprint(
 
 @registry.register(
     "delegate_to_codex",
-    "Delegate complex repository software engineering, refactoring, or multi-file coding tasks to the OpenAI Codex CLI operating directly in the active project root.",
+    "Delegate engineering, refactoring, or multi-file coding to Codex CLI in the active project root.",
     {
-        "instruction": "string (required) — specific engineering instructions or prompt for Codex CLI",
+        "instruction": "string (required) — prompt or task description for Codex CLI",
         "model": "string (optional) — Ollama coder model, default: qwen2.5-coder:7b",
         "timeout_seconds": "integer (optional, default: 180) — timeout in seconds",
     },
@@ -2092,10 +2092,10 @@ def delegate_to_codex_tool(
 
 @registry.register(
     "trigger_n8n_workflow",
-    "Trigger an automation workflow in local n8n and retrieve its execution results.",
+    "Trigger an n8n workflow and return execution results.",
     {
         "workflow_id": "string (required) — ID of the n8n workflow",
-        "payload": "object (optional) — JSON payload to send to the workflow webhook",
+        "payload": "object (optional) — JSON payload for workflow webhook",
     },
 )
 def trigger_n8n_workflow_tool(
