@@ -1489,6 +1489,37 @@ async function saveSystemPrompt() {
 function openModal(id)  { document.getElementById(id).classList.add("open"); }
 function closeModal(id) { document.getElementById(id).classList.remove("open"); }
 
+let _activeFileConflict = null;
+
+function showConflictModal(tab, diskContent) {
+  _activeFileConflict = { tab, diskContent };
+  const filenameEl = document.getElementById("conflict-filename");
+  if (filenameEl) filenameEl.textContent = tab.name;
+  openModal("modal-ide-conflict");
+}
+
+function resolveFileConflict(action) {
+  if (!_activeFileConflict) {
+    closeModal("modal-ide-conflict");
+    return;
+  }
+  const { tab, diskContent } = _activeFileConflict;
+  if (action === "reload") {
+    tab.content = diskContent;
+    tab.originalContent = diskContent;
+    tab.isDirty = false;
+    if (ideState.activeTabPath === tab.path && ideState.monacoEditor) {
+      ideState.monacoEditor.setValue(diskContent);
+    }
+    renderIdeTabs();
+    toast(`Reloaded '${tab.name}' from disk`, "info");
+  } else {
+    toast(`Preserved your edits in '${tab.name}'.`, "warn");
+  }
+  _activeFileConflict = null;
+  closeModal("modal-ide-conflict");
+}
+
 document.querySelectorAll(".modal-overlay").forEach(overlay => {
   overlay.addEventListener("click", e => {
     if (e.target === overlay) overlay.classList.remove("open");
@@ -3125,7 +3156,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 function switchDrawerTab(tabName) {
-  const tabs = ["output", "search", "git", "commits", "checkpoints", "diagnostics", "references"];
+  const tabs = ["output", "preview", "search", "git", "commits", "checkpoints", "diagnostics", "references"];
   tabs.forEach((t) => {
     const tabEl = document.getElementById(`drawer-tab-${t}`);
     const viewEl = document.getElementById(`drawer-view-${t}`);
@@ -3141,6 +3172,11 @@ function switchDrawerTab(tabName) {
   }
   if (tabName === "output") {
     setTimeout(fitActiveTerminal, 100);
+  } else if (tabName === "preview") {
+    const urlInput = document.getElementById("ide-preview-url-input");
+    if (urlInput && ideState.previewUrl && !urlInput.value) {
+      urlInput.value = ideState.previewUrl;
+    }
   } else if (tabName === "search") {
     setTimeout(() => document.getElementById("ide-global-search-input")?.focus(), 80);
   } else if (tabName === "git") {
@@ -4418,17 +4454,81 @@ async function submitCloneGitRepository() {
 
 // ─── Localhost Project Server ───────────────────────────────────────────────
 
-function openPreviewDrawerTab(url = null) {
-  // Preview drawer removed per user preference; open directly in browser
-  if (url) window.open(url, "_blank");
+function openOrTogglePreview() {
+  const drw = document.getElementById("ide-bottom-drawer");
+  if (drw && drw.classList.contains("collapsed")) {
+    toggleIdePanel("terminal");
+  }
+  switchDrawerTab("preview");
 }
 
-function refreshPreviewFrame() {}
-function loadPreviewUrl() {}
-function handlePreviewUrlKey(e) {}
-function setPreviewViewport(mode) {}
+function openPreviewDrawerTab(url = null) {
+  if (url) {
+    ideState.previewUrl = url;
+    const input = document.getElementById("ide-preview-url-input");
+    if (input) input.value = url;
+  }
+  openOrTogglePreview();
+}
+
+function refreshPreviewFrame() {
+  const frame = document.getElementById("ide-preview-frame");
+  if (frame && frame.src) {
+    frame.src = frame.src;
+    toast("Preview reloaded", "info");
+  } else {
+    loadPreviewUrl();
+  }
+}
+
+function loadPreviewUrl() {
+  const input = document.getElementById("ide-preview-url-input");
+  let url = input ? input.value.trim() : "";
+  if (!url) url = ideState.previewUrl || "http://localhost:3000";
+  if (!/^https?:\/\//i.test(url)) url = "http://" + url;
+
+  ideState.previewUrl = url;
+  if (input) input.value = url;
+
+  const frame = document.getElementById("ide-preview-frame");
+  const emptyState = document.getElementById("ide-preview-empty-state");
+  const stopBtn = document.getElementById("ide-preview-stop-btn");
+  const statusDot = document.getElementById("ide-preview-status-dot");
+  const statusText = document.getElementById("ide-preview-status-text");
+
+  if (frame) {
+    frame.src = url;
+    frame.style.display = "block";
+  }
+  if (emptyState) emptyState.style.display = "none";
+  if (stopBtn) stopBtn.style.display = "inline-flex";
+  if (statusDot) statusDot.style.background = "var(--green)";
+  if (statusText) statusText.textContent = "CONNECTED";
+}
+
+function handlePreviewUrlKey(e) {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    loadPreviewUrl();
+  }
+}
+
+function setPreviewViewport(mode) {
+  const frame = document.getElementById("ide-preview-frame");
+  if (!frame) return;
+  frame.classList.remove("vp-tablet", "vp-mobile");
+  ["desktop", "tablet", "mobile"].forEach((m) => {
+    const b = document.getElementById(`btn-vp-${m}`);
+    if (b) b.classList.toggle("active", m === mode);
+  });
+  if (mode === "tablet") frame.classList.add("vp-tablet");
+  else if (mode === "mobile") frame.classList.add("vp-mobile");
+}
+
 function openPreviewExternal() {
-  if (ideState.previewUrl) window.open(ideState.previewUrl, "_blank");
+  const input = document.getElementById("ide-preview-url-input");
+  const url = input?.value || ideState.previewUrl;
+  if (url) window.open(url, "_blank", "noopener,noreferrer");
 }
 
 async function hostActiveWorkspace() {
@@ -4458,6 +4558,27 @@ async function hostActiveWorkspace() {
         hostBtn.onclick = () => stopActiveDevServer();
         hostBtn.title = `Server live at ${res.url} (Click to stop)`;
       }
+
+      // Sync preview pane elements
+      const previewInput = document.getElementById("ide-preview-url-input");
+      if (previewInput) previewInput.value = res.url;
+      const frame = document.getElementById("ide-preview-frame");
+      const emptyState = document.getElementById("ide-preview-empty-state");
+      const stopBtn = document.getElementById("ide-preview-stop-btn");
+      const statusDot = document.getElementById("ide-preview-status-dot");
+      const statusText = document.getElementById("ide-preview-status-text");
+
+      if (frame) {
+        frame.src = res.url;
+        frame.style.display = "block";
+      }
+      if (emptyState) emptyState.style.display = "none";
+      if (stopBtn) stopBtn.style.display = "inline-flex";
+      if (statusDot) statusDot.style.background = "var(--green)";
+      if (statusText) statusText.textContent = `LIVE: ${res.port || "ONLINE"}`;
+
+      // Automatically switch to the preview drawer tab
+      switchDrawerTab("preview");
 
       // Log to interactive terminal
       const log = document.getElementById("ide-terminal-log");
@@ -4500,6 +4621,8 @@ async function stopActiveDevServer() {
         toast("No active managed dev servers are running.", "info");
       }
     }
+
+    // Reset host button
     const hostBtn = document.getElementById("ide-host-btn");
     const hostBtnLabel = document.getElementById("ide-host-btn-label");
     if (hostBtnLabel) hostBtnLabel.textContent = "HOST PROJECT";
@@ -4509,6 +4632,18 @@ async function stopActiveDevServer() {
       hostBtn.onclick = () => hostActiveWorkspace();
       hostBtn.title = "Host Project Locally on Localhost";
     }
+
+    // Reset preview elements
+    const statusDot = document.getElementById("ide-preview-status-dot");
+    const statusText = document.getElementById("ide-preview-status-text");
+    if (statusDot) statusDot.style.background = "var(--text-muted)";
+    if (statusText) statusText.textContent = "OFFLINE";
+    const stopBtn = document.getElementById("ide-preview-stop-btn");
+    if (stopBtn) stopBtn.style.display = "none";
+    const frame = document.getElementById("ide-preview-frame");
+    const emptyState = document.getElementById("ide-preview-empty-state");
+    if (frame) frame.style.display = "none";
+    if (emptyState) emptyState.style.display = "flex";
   } catch (err) {
     toast(`Failed to stop server: ${err.message}`, "error");
   }
@@ -5050,6 +5185,26 @@ async function sendIdeMessage() {
               }
             })
             .catch(() => {});
+        } else if (currentActive && currentActive.isDirty) {
+          API.get(`/api/workspace/file?file_path=${encodeURIComponent(currentActive.path)}`)
+            .then((fresh) => {
+              if (fresh && fresh.content && fresh.content !== currentActive.originalContent) {
+                showConflictModal(currentActive, fresh.content);
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
+      // Auto-refresh live preview if frame is mounted
+      if (ideState.previewUrl) {
+        const pFrame = document.getElementById("ide-preview-frame");
+        if (pFrame && pFrame.src) {
+          try {
+            pFrame.contentWindow.location.reload();
+          } catch (_) {
+            pFrame.src = pFrame.src;
+          }
         }
       }
     }
@@ -5625,6 +5780,60 @@ async function loadProjectInfo(folderPath) {
       badge.textContent = `⚡ ${techType.toUpperCase()}${testCmd}`;
       badge.title = `Project Stack: ${techType} (${info.tech?.language || "Plaintext"})\nClick to view full architecture & instructions`;
     }
+
+    // Check if a dev server is already live for this project
+    try {
+      const procs = await API.get("/api/workspace/processes");
+      const normPath = folderPath.replace(/\\/g, "/").toLowerCase();
+      const liveProc = Array.isArray(procs) ? procs.find((p) => (p.cwd || "").replace(/\\/g, "/").toLowerCase() === normPath) : null;
+      const hostBtn = document.getElementById("ide-host-btn");
+      const hostBtnLabel = document.getElementById("ide-host-btn-label");
+
+      if (liveProc) {
+        const liveUrl = liveProc.url || `http://localhost:${liveProc.port || 3000}`;
+        ideState.previewUrl = liveUrl;
+        if (hostBtnLabel) hostBtnLabel.textContent = `LIVE: ${liveProc.port || "ONLINE"}`;
+        if (hostBtn) {
+          hostBtn.style.borderColor = "var(--green)";
+          hostBtn.style.color = "var(--green)";
+          hostBtn.onclick = () => stopActiveDevServer();
+          hostBtn.title = `Server live at ${liveUrl} (Click to stop)`;
+        }
+        const previewInput = document.getElementById("ide-preview-url-input");
+        if (previewInput) previewInput.value = liveUrl;
+        const frame = document.getElementById("ide-preview-frame");
+        const emptyState = document.getElementById("ide-preview-empty-state");
+        const stopBtn = document.getElementById("ide-preview-stop-btn");
+        const statusDot = document.getElementById("ide-preview-status-dot");
+        const statusText = document.getElementById("ide-preview-status-text");
+        if (frame) {
+          frame.src = liveUrl;
+          frame.style.display = "block";
+        }
+        if (emptyState) emptyState.style.display = "none";
+        if (stopBtn) stopBtn.style.display = "inline-flex";
+        if (statusDot) statusDot.style.background = "var(--green)";
+        if (statusText) statusText.textContent = `LIVE: ${liveProc.port || "ONLINE"}`;
+      } else {
+        if (hostBtnLabel) hostBtnLabel.textContent = "HOST PROJECT";
+        if (hostBtn) {
+          hostBtn.style.borderColor = "";
+          hostBtn.style.color = "";
+          hostBtn.onclick = () => hostActiveWorkspace();
+          hostBtn.title = "Host Project Locally on Localhost";
+        }
+        const statusDot = document.getElementById("ide-preview-status-dot");
+        const statusText = document.getElementById("ide-preview-status-text");
+        if (statusDot) statusDot.style.background = "var(--text-muted)";
+        if (statusText) statusText.textContent = "OFFLINE";
+        const stopBtn = document.getElementById("ide-preview-stop-btn");
+        if (stopBtn) stopBtn.style.display = "none";
+        const frame = document.getElementById("ide-preview-frame");
+        const emptyState = document.getElementById("ide-preview-empty-state");
+        if (frame) frame.style.display = "none";
+        if (emptyState) emptyState.style.display = "flex";
+      }
+    } catch (_) {}
   } catch (e) {
     if (badge) badge.textContent = "[GENERAL]";
   }

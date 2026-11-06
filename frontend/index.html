@@ -404,6 +404,10 @@
                 <span class="ide-btn-icon">⚡</span>
                 <span class="ide-btn-label" id="ide-host-btn-label">HOST PROJECT</span>
               </button>
+              <button class="ide-tool-btn ide-btn-compact" id="ide-preview-btn" onclick="openOrTogglePreview()" title="Open Live Application Preview (Drawer)">
+                <span class="ide-btn-icon">👁️</span>
+                <span class="ide-btn-label">PREVIEW</span>
+              </button>
 
               <!-- Tools / Utilities Dropdown -->
               <div class="ide-dropdown-wrapper">
@@ -699,6 +703,7 @@
             <div class="ide-drawer-header">
               <div class="ide-drawer-tabs">
                 <button class="ide-drawer-tab active" id="drawer-tab-output" onclick="switchDrawerTab('output')">⌨ TERMINAL</button>
+                <button class="ide-drawer-tab" id="drawer-tab-preview" onclick="switchDrawerTab('preview')">👁️ PREVIEW</button>
                 <button class="ide-drawer-tab" id="drawer-tab-search" onclick="switchDrawerTab('search')">🔍 SEARCH</button>
                 <button class="ide-drawer-tab" id="drawer-tab-git" onclick="switchDrawerTab('git')">GIT</button>
                 <button class="ide-drawer-tab" id="drawer-tab-commits" onclick="switchDrawerTab('commits')">COMMITS</button>
@@ -750,6 +755,40 @@
                     <button class="ide-cmd-exec-btn" onclick="runIdeTerminalCommand()">RUN</button>
                   </div>
                   <pre class="ide-terminal-log" id="ide-terminal-log">[CLANKER CODE] Agent Execution Log initialized.</pre>
+                </div>
+              </div>
+
+              <!-- Live Web Application Preview Drawer View -->
+              <div class="ide-drawer-view" id="drawer-view-preview" style="display:none;flex-direction:column;height:100%;overflow:hidden">
+                <div class="ide-preview-bar">
+                  <div class="ide-preview-status-pill" id="ide-preview-status-pill" style="display:flex;align-items:center;gap:6px;font-size:11px;font-family:var(--font-mono);padding:2px 8px;border-radius:2px;background:var(--deep);border:1px solid var(--border)">
+                    <span id="ide-preview-status-dot" style="width:7px;height:7px;border-radius:50%;background:var(--text-muted)"></span>
+                    <span id="ide-preview-status-text">OFFLINE</span>
+                  </div>
+                  <div class="ide-preview-url-box">
+                    <span class="preview-url-icon">🌐</span>
+                    <input type="text" class="ide-preview-url-input" id="ide-preview-url-input" placeholder="http://localhost:3000" onkeydown="handlePreviewUrlKey(event)" />
+                  </div>
+                  <button class="ide-mini-btn" id="ide-preview-refresh-btn" onclick="refreshPreviewFrame()" title="Reload Preview Frame">🔄 RELOAD</button>
+                  <div class="ide-preview-viewport-group">
+                    <button class="ide-mini-btn active" id="btn-vp-desktop" onclick="setPreviewViewport('desktop')" title="Desktop View (100%)">🖥️ 100%</button>
+                    <button class="ide-mini-btn" id="btn-vp-tablet" onclick="setPreviewViewport('tablet')" title="Tablet View (768px)">📱 768px</button>
+                    <button class="ide-mini-btn" id="btn-vp-mobile" onclick="setPreviewViewport('mobile')" title="Mobile View (375px)">📲 375px</button>
+                  </div>
+                  <button class="ide-mini-btn" id="ide-preview-external-btn" onclick="openPreviewExternal()" title="Open Preview in External Browser Tab">↗ OPEN</button>
+                  <button class="ide-mini-btn danger" id="ide-preview-stop-btn" onclick="stopActiveDevServer()" title="Stop Local Server" style="display:none">■ STOP</button>
+                </div>
+                <div class="ide-preview-viewport" id="ide-preview-viewport" style="flex:1;position:relative;background:#0d1117">
+                  <div class="ide-preview-empty-state" id="ide-preview-empty-state" style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;width:100%;gap:10px;color:var(--text-muted)">
+                    <div style="font-size:32px">⚡</div>
+                    <div style="font-size:14px;font-weight:700;color:var(--text-bright);letter-spacing:1px">LOCAL APPLICATION PREVIEW</div>
+                    <div style="font-size:12px;max-width:440px;text-align:center">Start the local development server to preview your HTML, Vite, Next.js, React, or Python web application live inside Clanker.</div>
+                    <button class="ide-tool-btn active-green" onclick="hostActiveWorkspace()" style="margin-top:6px">
+                      <span class="ide-btn-icon">⚡</span>
+                      <span>HOST PROJECT LOCALLY</span>
+                    </button>
+                  </div>
+                  <iframe id="ide-preview-frame" style="display:none;width:100%;height:100%;border:none;background:#fff" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
                 </div>
               </div>
 
@@ -1879,6 +1918,29 @@
     <div class="modal-footer" style="justify-content:space-between">
       <div id="ref-modal-status-text" style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">Ready</div>
       <button class="btn btn-ghost" onclick="closeModal('modal-reference-library')">CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<!-- File Concurrent Modification Conflict Modal -->
+<div class="modal-overlay" id="modal-ide-conflict" style="display:none">
+  <div class="modal" style="width:620px;max-width:92vw">
+    <div class="modal-header">
+      <div class="modal-title" style="color:var(--amber)">⚠️ CONCURRENT FILE MODIFICATION DETECTED</div>
+      <button class="modal-close" onclick="closeModal('modal-ide-conflict')">×</button>
+    </div>
+    <div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:12px;font-size:13px">
+      <div id="conflict-modal-msg">
+        The file <strong id="conflict-filename" style="color:var(--cyan)"></strong> was modified on disk by the agent while you have unsaved edits in the editor.
+      </div>
+      <div style="background:var(--deep);border:1px solid var(--border);padding:10px;border-radius:2px;font-family:var(--font-mono);font-size:11px;color:var(--text-muted)">
+        <div><strong>Option A:</strong> Keep your unsaved editor edits (disk changes will be overwritten next time you save).</div>
+        <div style="margin-top:6px"><strong>Option B:</strong> Reload from disk (your unsaved editor edits will be replaced with the agent's updated code).</div>
+      </div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:10px">
+      <button class="btn btn-ghost" onclick="resolveFileConflict('keep')">KEEP MY EDITS</button>
+      <button class="btn btn-primary" onclick="resolveFileConflict('reload')">RELOAD FROM DISK</button>
     </div>
   </div>
 </div>

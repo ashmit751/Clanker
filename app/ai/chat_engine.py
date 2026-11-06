@@ -221,8 +221,8 @@ async def chat_stream(
         action_directive = (
             "\n\n[AUTONOMOUS EXECUTION PROTOCOL (Default to DO, not TELL):\n"
             "You are working in the active workspace. Execute the requested changes directly using your tools:\n"
-            "1. Inspect before editing: <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>\n"
-            "2. Modify files with targeted surgical edits: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
+            "1. For multi-file engineering, refactoring, or automated coding tasks, delegate to Codex CLI: <TOOL_CALL>{\"tool\": \"delegate_to_codex\", \"args\": {\"instruction\": \"...\"}}</TOOL_CALL>\n"
+            "2. Or inspect and apply surgical file modifications: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
             "3. Verify changes with terminal commands or tests: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
             "NEVER output passive instructions like 'Open this file' or 'Run this manually'. Perform the actual tool execution now.]"
         )
@@ -524,6 +524,9 @@ async def chat_stream(
             if tool_name == "web_search":
                 q = tool_args.get("query", "")
                 yield ("thinking", f"Searching the web for: \"{q}\"...\n")
+            elif tool_name == "delegate_to_codex":
+                ins = tool_args.get("instruction", "")
+                yield ("thinking", f"⚡ Codex CLI: delegating engineering task: \"{ins[:60]}...\"\n")
             elif tool_name == "read_webpage":
                 u = tool_args.get("url", "")
                 yield ("thinking", f"Reading webpage: {u[:60]}...\n")

@@ -128,6 +128,7 @@ def build_system_message(
             "4. Test, Debug & Repair Autonomously: After modifying files, verify syntax or run the project's tests with `run_terminal_command`. If errors or test failures occur, diagnose the root cause, fix them autonomously, and rerun tests. Never claim completion without verification evidence.",
             "5. Autonomous Tool Protocol: Output valid `<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>`. When action, inspection, or research is required, execute the tool immediately.",
             "6. Complete the Job: Do not stop after producing a plan or explaining code. Continue until the requested task is implemented, tested, and verified.",
+            "7. Codex Software Engineering Engine: For multi-file software engineering, repository refactoring, or complex coding tasks in the active workspace, delegate execution directly to Codex CLI using <TOOL_CALL>{\"tool\": \"delegate_to_codex\", \"args\": {\"instruction\": \"...\"}}</TOOL_CALL>.",
         ]
 
         # Authoritative Core Rules & Personality Foundation from Obsidian Brain

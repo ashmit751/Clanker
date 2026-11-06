@@ -151,6 +151,24 @@ model_context_window = {context_window}
 
         return p
 
+    def _snapshot_workspace_files(self, root: Path) -> Dict[str, float]:
+        """Capture relative paths and modification timestamps of files in workspace."""
+        ignored = {".git", "node_modules", "venv", ".venv", "__pycache__", ".pytest_cache", "dist", "build", ".gemini"}
+        mtimes: Dict[str, float] = {}
+        try:
+            for item in root.rglob("*"):
+                if item.is_file():
+                    try:
+                        rel = item.relative_to(root)
+                        if any(part in ignored for part in rel.parts):
+                            continue
+                        mtimes[str(rel).replace("\\", "/")] = item.stat().st_mtime
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+        return mtimes
+
     async def execute_task(
         self,
         workspace_path: str,
@@ -175,6 +193,7 @@ model_context_window = {context_window}
 
         target_dir = self.validate_workspace(workspace_path)
         target_model = model or self.get_config().get("model") or settings.OLLAMA_CODER_MODEL or "qwen2.5-coder:7b"
+        before_snapshot = self._snapshot_workspace_files(target_dir)
 
         cmd = [
             bin_path,
@@ -248,6 +267,12 @@ model_context_window = {context_window}
             success = (proc.returncode == 0)
             summary = "\n".join(agent_messages).strip() if agent_messages else stdout_text.strip()
 
+            after_snapshot = self._snapshot_workspace_files(target_dir)
+            files_modified = sorted([
+                f for f, mt in after_snapshot.items()
+                if f not in before_snapshot or mt > before_snapshot[f]
+            ])
+
             return {
                 "success": success,
                 "exit_code": proc.returncode,
@@ -255,6 +280,7 @@ model_context_window = {context_window}
                 "model": target_model,
                 "summary": summary,
                 "commands": commands_run,
+                "files_modified": files_modified,
                 "events_count": len(events),
                 "events": events,
                 "usage": usage,
@@ -302,6 +328,7 @@ model_context_window = {context_window}
 
         target_dir = self.validate_workspace(workspace_path)
         target_model = model or self.get_config().get("model") or settings.OLLAMA_CODER_MODEL or "qwen2.5-coder:7b"
+        before_snapshot = self._snapshot_workspace_files(target_dir)
 
         cmd = [
             bin_path,
@@ -349,10 +376,16 @@ model_context_window = {context_window}
                     yield {"type": "raw", "text": line}
 
             await proc.wait()
+            after_snapshot = self._snapshot_workspace_files(target_dir)
+            files_modified = sorted([
+                f for f, mt in after_snapshot.items()
+                if f not in before_snapshot or mt > before_snapshot[f]
+            ])
             yield {
                 "type": "clanker.complete",
                 "exit_code": proc.returncode,
                 "success": (proc.returncode == 0),
+                "files_modified": files_modified,
             }
 
         except Exception as e:
