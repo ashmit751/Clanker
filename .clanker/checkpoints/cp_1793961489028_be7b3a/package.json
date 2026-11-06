@@ -1,0 +1,32 @@
+{
+  "dependencies": {
+    "chalk": "^6.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "react-scripts": "^0.0.0"
+  },
+  "name": "clanker-my-shot-on-jarvis-",
+  "version": "1.0.0",
+  "description": "> Like Jarvis from Iron Man, but yours. Private, local, and actually useful.",
+  "main": "hello.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ashmit751/Clanker.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/ashmit751/Clanker/issues"
+  },
+  "homepage": "https://github.com/ashmit751/Clanker#readme"
+}
