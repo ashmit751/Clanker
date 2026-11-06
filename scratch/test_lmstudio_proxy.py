@@ -75,3 +75,4 @@ with tempfile.TemporaryDirectory() as tmpdir:
     print("STDERR:", res.stderr[:1000])
 
 httpd.shutdown()
+

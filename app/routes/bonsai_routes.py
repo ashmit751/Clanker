@@ -46,3 +46,4 @@ def stop_bonsai_server():
     """Stop the local llama-server running Bonsai 2."""
     stopped = bonsai_service.stop_server()
     return {"success": stopped, "message": "Bonsai 2 server stopped.", "status": bonsai_service.get_status()}
+

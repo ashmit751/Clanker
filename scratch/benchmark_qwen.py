@@ -93,3 +93,4 @@ for task in TASKS:
 with open("scratch/qwen_results.json", "w", encoding="utf-8") as f:
     json.dump(results, f, indent=2)
 print("\nQwen benchmark saved to scratch/qwen_results.json")
+
