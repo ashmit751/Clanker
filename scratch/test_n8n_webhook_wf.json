@@ -1,0 +1,46 @@
+{
+  "name": "Clanker Webhook Test Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "clanker-test",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-trigger-1",
+      "name": "Clanker Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "clanker-test-hook"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { status: 'success', received: $json, execution_backend: 'n8n', time: new Date().toISOString() } }];"
+      },
+      "id": "code-node-2",
+      "name": "Process Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    }
+  ],
+  "connections": {
+    "Clanker Webhook": {
+      "main": [
+        [
+          {
+            "node": "Process Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
