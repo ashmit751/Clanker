@@ -110,11 +110,6 @@ model = "{target_model}"
 model_provider = "ollama"
 oss_provider = "ollama"
 model_context_window = {context_window}
-
-[model_providers.ollama]
-name = "Ollama"
-base_url = "{base_url}"
-wire_api = "responses"
 """
             self._config_file.write_text(toml_content, encoding="utf-8")
             logger.info(f"Configured Codex CLI for Ollama model '{target_model}'")
@@ -190,7 +185,6 @@ wire_api = "responses"
             "-m", target_model,
             "--cd", str(target_dir),
             "--sandbox", sandbox_policy,
-            "-a", "never",
             "--json",
             instruction,
         ]
@@ -318,7 +312,6 @@ wire_api = "responses"
             "-m", target_model,
             "--cd", str(target_dir),
             "--sandbox", sandbox_policy,
-            "-a", "never",
             "--json",
             instruction,
         ]

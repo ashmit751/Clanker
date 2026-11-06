@@ -30,6 +30,31 @@ class OllamaService:
             timeout=httpx.Timeout(connect=5.0, read=self.timeout, write=30.0, pool=5.0),
         )
 
+    def get_status(self) -> dict:
+        """Synchronously check health and installed models."""
+        import urllib.request
+        import json
+        try:
+            req = urllib.request.Request(f"{self.host}/api/tags", method="GET")
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    models = [m.get("name") for m in data.get("models", [])]
+                    return {
+                        "running": True,
+                        "host": self.host,
+                        "models": models,
+                        "error": None,
+                    }
+        except Exception as e:
+            return {
+                "running": False,
+                "host": self.host,
+                "models": [],
+                "error": str(e),
+            }
+        return {"running": False, "host": self.host, "models": [], "error": "Unknown error"}
+
     async def check_health(self) -> dict:
         """Check if Ollama is running. Returns status dict."""
         try:
