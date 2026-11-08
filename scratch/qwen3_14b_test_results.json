@@ -1,0 +1,12 @@
+{
+  "success": true,
+  "model": "qwen3:14b",
+  "ttft": 42.95,
+  "total_time": 71.04,
+  "chunks": 254,
+  "tps": 9.04,
+  "peak_vram_mb": 6641,
+  "peak_ram_gb": 13.51,
+  "peak_temp_c": 54,
+  "output": "<think>Okay</think>, the user wants me to explain recursion in computer science in two concise sentences. Let me start by recalling what recursion is. It's a method where a function calls itself to solve a problem. But I need to make sure it's clear and concise.\n\nFirst, I should mention the definition: a function calling itself. Then, maybe the key components like base case and recursive case. But the user said two sentences, so I need to be brief. Also, mention that it breaks down problems into smaller subproblems. Maybe something like: Recursion is a programming technique where a function calls itself to solve a problem by breaking it into smaller, similar subproblems. The process continues until a base case is reached, which stops the recursion and prevents infinite loops.\n\nWait, does that cover both parts? The first sentence defines it and explains the approach. The second explains the base case and why it's necessary. That seems good. Let me check if there's any jargon I should avoid. Terms like \"base case\" and \"infinite loops\" are standard, so it should be okay. Also, ensure that the sentences are not too long. Maybe split the first sentence into two parts? But the user asked for two sentences. Alright, that should work"
+}

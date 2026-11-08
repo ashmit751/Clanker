@@ -54,7 +54,7 @@ def run_safe_test(model_name="qwen3:14b", prompt="Explain the concept of recursi
         "options": {
             "num_ctx": 2048,
             "temperature": 0.7,
-            "num_predict": 128
+            "num_predict": 256
         }
     }
     
@@ -83,9 +83,15 @@ def run_safe_test(model_name="qwen3:14b", prompt="Explain the concept of recursi
                 first_token_time = time.time() - t0
                 print(f"Time to first token (including model load): {first_token_time:.2f}s")
             
-            c = chunk.get("message", {}).get("content", "")
-            if c:
-                content.append(c)
+            msg = chunk.get("message", {})
+            thinking_chunk = msg.get("thinking") or ""
+            content_chunk = msg.get("content") or ""
+            
+            if thinking_chunk:
+                content.append(f"<think>{thinking_chunk}</think>" if not content else thinking_chunk)
+                chunks += 1
+            if content_chunk:
+                content.append(content_chunk)
                 chunks += 1
             
             # Sample metrics periodically during generation
