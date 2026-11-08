@@ -55,3 +55,4 @@ sample = '{"name": "exec_command", "arguments": {"cmd": "powershell -Command \\"
 name, args = parse_tool_call_flexible(sample)
 print("Parsed name:", name)
 print("Parsed args:", args)
+
