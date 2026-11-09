@@ -45,11 +45,16 @@ class Settings(BaseSettings):
     OBSIDIAN_WRITE_ENABLED: bool = True
 
     # Engineering Reference Library & Blueprints
-    REFERENCE_LIBRARY_DIR: str = "data/reference_library"
+    REFERENCE_LIBRARY_DIR: str = "E:\\AI\\references" if (Path("E:/AI/references").exists() or Path("E:/").exists()) else "data/reference_library"
     REFERENCE_MAX_SNIPPET_CHARS: int = 4000
     REFERENCE_MAX_SEARCH_RESULTS: int = 6
 
     def get_reference_library_dir(self) -> Path:
+        # Prioritize dedicated E:\AI\references storage
+        e_path = Path("E:/AI/references")
+        if e_path.exists() or Path("E:/").exists():
+            e_path.mkdir(parents=True, exist_ok=True)
+            return e_path.resolve()
         p = Path(self.REFERENCE_LIBRARY_DIR).resolve()
         p.mkdir(parents=True, exist_ok=True)
         return p
