@@ -1,0 +1,444 @@
+/* ==========================================================================
+   CLANKER 2.0 DESIGN SYSTEM
+   Professional Desktop AI Development Environment
+   Built on Apple WWDC Fluid Interface & Physical Motion Principles
+   ========================================================================== */
+
+:root {
+  /* ─── Core Color Identity ─────────────────────────────────────────────── */
+  --bg-root:            #0b0f19;
+  --bg-surface:         #151b2d;
+  --bg-surface-elevated:#1b2238;
+  --bg-surface-subtle:  #222b45;
+  --bg-input:           #0f1422;
+
+  --primary:            #4d8bff;
+  --primary-hover:      #609aff;
+  --primary-accent:     #395cd0;
+  --primary-glow:       rgba(77, 139, 255, 0.25);
+  --accent-cyan:        #00f0ff;
+  --accent-cyan-dim:    rgba(0, 240, 255, 0.15);
+
+  --text-primary:       #ffffff;
+  --text-secondary:     #94a3b8;
+  --text-tertiary:      #64748b;
+  --text-muted:         #475569;
+
+  --border-subtle:      rgba(255, 255, 255, 0.08);
+  --border-default:     rgba(255, 255, 255, 0.12);
+  --border-hover:       rgba(255, 255, 255, 0.22);
+  --border-focus:       #4d8bff;
+
+  --status-success:     #10b981;
+  --status-success-dim: rgba(16, 185, 129, 0.15);
+  --status-warning:     #f59e0b;
+  --status-warning-dim: rgba(245, 158, 11, 0.15);
+  --status-error:       #ef4444;
+  --status-error-dim:   rgba(239, 68, 68, 0.15);
+  --status-info:        #4d8bff;
+
+  /* ─── Typography & Scale ──────────────────────────────────────────────── */
+  --font-system:        -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --font-display:       -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+  --font-mono:          "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Code", "Courier New", monospace;
+
+  /* ─── Border Radii ────────────────────────────────────────────────────── */
+  --radius-xs:          4px;
+  --radius-sm:          6px;
+  --radius-md:          8px;
+  --radius-lg:          12px;
+  --radius-xl:          16px;
+  --radius-full:        9999px;
+
+  /* ─── Layered Elevations & Shadows ────────────────────────────────────── */
+  --shadow-sm:          0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md:          0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-lg:          0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-floating:    0 24px 64px rgba(0, 0, 0, 0.7);
+
+  /* ─── Materials & Translucency ────────────────────────────────────────── */
+  --material-nav:       rgba(15, 21, 37, 0.82);
+  --material-card:      rgba(21, 27, 45, 0.92);
+  --material-elevated:  rgba(27, 34, 56, 0.94);
+  --blur-nav:           blur(20px) saturate(180%);
+  --blur-card:          blur(16px);
+  --blur-modal:         blur(28px);
+
+  /* ─── Motion & Spring Parameters ──────────────────────────────────────── */
+  --ease-spring:        cubic-bezier(0.2, 0.85, 0.25, 1);
+  --ease-spring-bounce: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --duration-instant:   90ms;
+  --duration-fast:      180ms;
+  --duration-normal:    260ms;
+}
+
+/* ─── Global Reset & Typography Polish ───────────────────────────────────── */
+body {
+  background-color: var(--bg-root) !important;
+  color: var(--text-primary) !important;
+  font-family: var(--font-system) !important;
+  letter-spacing: -0.01em;
+}
+
+/* Remove retro CRT grid lines if they distract from clarity */
+body::before, body::after {
+  display: none !important;
+}
+
+/* ─── Sidebar Chrome: Apple-Style Translucent Rail ───────────────────────── */
+.sidebar {
+  background: var(--material-nav) !important;
+  backdrop-filter: var(--blur-nav) !important;
+  -webkit-backdrop-filter: var(--blur-nav) !important;
+  border-right: 1px solid var(--border-subtle) !important;
+  box-shadow: 2px 0 12px rgba(0, 0, 0, 0.25);
+  transition: width var(--duration-normal) var(--ease-spring);
+}
+
+.sidebar-header {
+  border-bottom: 1px solid var(--border-subtle) !important;
+  padding: 16px 18px !important;
+}
+
+.logo-row .logo-hex {
+  background: linear-gradient(135deg, var(--primary), var(--primary-accent)) !important;
+  border-radius: var(--radius-md) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  box-shadow: 0 4px 12px var(--primary-glow);
+}
+
+.logo-name {
+  font-family: var(--font-display) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  font-size: 15px !important;
+  color: var(--text-primary) !important;
+}
+
+.logo-sub {
+  color: var(--text-secondary) !important;
+  font-weight: 500 !important;
+  font-size: 10px !important;
+  letter-spacing: 0.05em !important;
+}
+
+/* Navigation Items: Spring feedback & instant response */
+.sidebar-nav .nav-item {
+  border-radius: var(--radius-md) !important;
+  margin: 2px 8px !important;
+  padding: 8px 12px !important;
+  font-weight: 500 !important;
+  color: var(--text-secondary) !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease, transform var(--duration-instant) ease !important;
+}
+
+.sidebar-nav .nav-item:hover {
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: var(--text-primary) !important;
+}
+
+.sidebar-nav .nav-item:active {
+  transform: scale(0.97) !important;
+}
+
+.sidebar-nav .nav-item.active {
+  background: var(--bg-surface-elevated) !important;
+  color: var(--primary) !important;
+  border: 1px solid rgba(77, 139, 255, 0.25) !important;
+  box-shadow: var(--shadow-sm);
+  font-weight: 600 !important;
+}
+
+.sidebar-nav .nav-item.active .nav-icon {
+  color: var(--primary) !important;
+}
+
+/* ─── Topbar: Floating Frosted Glass ─────────────────────────────────────── */
+.topbar {
+  background: var(--material-nav) !important;
+  backdrop-filter: var(--blur-nav) !important;
+  -webkit-backdrop-filter: var(--blur-nav) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  height: 52px !important;
+  padding: 0 20px !important;
+  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.2);
+}
+
+.topbar-label {
+  font-family: var(--font-display) !important;
+  font-weight: 600 !important;
+  font-size: 13px !important;
+  letter-spacing: -0.01em !important;
+  color: var(--text-primary) !important;
+}
+
+.topbar-sub {
+  color: var(--text-secondary) !important;
+  font-size: 11px !important;
+  font-weight: 400 !important;
+}
+
+/* Status Pill: Telemetry with breathing dot */
+.status-pill {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: var(--radius-full) !important;
+  padding: 4px 12px !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  box-shadow: var(--shadow-sm);
+}
+
+.model-selector {
+  background: var(--bg-surface-elevated) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+  border-radius: var(--radius-md) !important;
+  padding: 5px 12px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  outline: none;
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.model-selector:focus {
+  border-color: var(--border-focus) !important;
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+
+/* ─── Buttons: Immediate Response & Micro-Spring Feedback ─────────────────── */
+.btn, .icon-btn, .new-chat-btn {
+  border-radius: var(--radius-md) !important;
+  font-family: var(--font-system) !important;
+  font-weight: 500 !important;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease, transform var(--duration-instant) ease, box-shadow var(--duration-fast) ease !important;
+}
+
+.btn:active, .icon-btn:active, .new-chat-btn:active {
+  transform: scale(0.97) !important;
+}
+
+.btn-primary, .btn.btn-primary {
+  background: var(--primary) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  box-shadow: 0 2px 8px var(--primary-glow);
+}
+
+.btn-primary:hover, .btn.btn-primary:hover {
+  background: var(--primary-hover) !important;
+  box-shadow: 0 4px 14px var(--primary-glow);
+}
+
+.btn-secondary, .btn.btn-secondary {
+  background: var(--bg-surface-elevated) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-default) !important;
+}
+
+.btn-secondary:hover, .btn.btn-secondary:hover {
+  background: var(--bg-surface-subtle) !important;
+  border-color: var(--border-hover) !important;
+}
+
+.new-chat-btn {
+  background: linear-gradient(135deg, rgba(77, 139, 255, 0.15), rgba(57, 92, 208, 0.15)) !important;
+  border: 1px solid rgba(77, 139, 255, 0.3) !important;
+  color: var(--primary-hover) !important;
+  border-radius: var(--radius-md) !important;
+  font-weight: 600 !important;
+  box-shadow: var(--shadow-sm);
+}
+
+.new-chat-btn:hover {
+  background: linear-gradient(135deg, rgba(77, 139, 255, 0.25), rgba(57, 92, 208, 0.25)) !important;
+  border-color: var(--primary) !important;
+}
+
+/* ─── Cards & Surfaces ───────────────────────────────────────────────────── */
+.hud-card, .card, .project-card, .capability-card, .feature-card {
+  background: var(--material-card) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, transform var(--duration-fast) var(--ease-spring) !important;
+}
+
+.hud-card:hover, .card:hover, .project-card:hover {
+  border-color: var(--border-hover) !important;
+  box-shadow: var(--shadow-md);
+}
+
+.card-header {
+  border-bottom: 1px solid var(--border-subtle) !important;
+  padding: 12px 16px !important;
+}
+
+.card-title {
+  font-family: var(--font-display) !important;
+  font-weight: 600 !important;
+  font-size: 13px !important;
+  letter-spacing: -0.01em !important;
+  color: var(--text-primary) !important;
+}
+
+/* ─── Modals: Anchored Entry with Translucent Blur ───────────────────────── */
+.modal-overlay {
+  background: rgba(0, 0, 0, 0.65) !important;
+  backdrop-filter: var(--blur-card) !important;
+  -webkit-backdrop-filter: var(--blur-card) !important;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.modal-content, .modal-dialog {
+  background: var(--material-elevated) !important;
+  backdrop-filter: var(--blur-modal) !important;
+  border: 1px solid var(--border-default) !important;
+  border-radius: var(--radius-xl) !important;
+  box-shadow: var(--shadow-floating) !important;
+  animation: modalEnter var(--duration-normal) var(--ease-spring);
+}
+
+@keyframes modalEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* ─── Inputs & Form Controls ─────────────────────────────────────────────── */
+input[type="text"], input[type="search"], textarea, select {
+  background: var(--bg-input) !important;
+  border: 1px solid var(--border-default) !important;
+  color: var(--text-primary) !important;
+  border-radius: var(--radius-md) !important;
+  font-family: var(--font-system) !important;
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+input[type="text"]:focus, input[type="search"]:focus, textarea:focus, select:focus {
+  border-color: var(--border-focus) !important;
+  box-shadow: 0 0 0 3px var(--primary-glow) !important;
+  outline: none !important;
+}
+
+/* ─── IDE Panels: Clean Professional Developer Experience ────────────────── */
+.ide-panel {
+  background: var(--bg-surface) !important;
+  border-color: var(--border-subtle) !important;
+}
+
+.ide-explorer-panel {
+  border-right: 1px solid var(--border-subtle) !important;
+}
+
+.ide-editor-panel {
+  background: var(--bg-root) !important;
+}
+
+.ide-assistant-panel {
+  background: var(--bg-surface) !important;
+  border-left: 1px solid var(--border-subtle) !important;
+}
+
+.ide-terminal-panel {
+  background: #070a12 !important;
+  border-top: 1px solid var(--border-subtle) !important;
+}
+
+.ide-preview-panel {
+  background: #ffffff;
+  border-left: 1px solid var(--border-subtle) !important;
+}
+
+.ide-resizer {
+  background: transparent !important;
+  transition: background var(--duration-fast) ease;
+}
+
+.ide-resizer:hover, .ide-resizer.resizing {
+  background: var(--primary) !important;
+}
+
+/* ─── Chat Messages: Professional AI Communication Hierarchy ─────────────── */
+.chat-message {
+  border-radius: var(--radius-lg) !important;
+  padding: 12px 16px !important;
+  margin-bottom: 12px !important;
+  line-height: 1.55 !important;
+  max-width: 86% !important;
+  box-shadow: var(--shadow-sm);
+  animation: messageEnter var(--duration-fast) var(--ease-spring);
+}
+
+@keyframes messageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.chat-message.user {
+  background: var(--bg-surface-elevated) !important;
+  border: 1px solid var(--border-default) !important;
+  margin-left: auto !important;
+  color: #ffffff !important;
+}
+
+.chat-message.assistant {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-subtle) !important;
+  margin-right: auto !important;
+}
+
+/* Tool execution callouts */
+.tool-call-card {
+  background: rgba(15, 21, 37, 0.7) !important;
+  border: 1px solid rgba(77, 139, 255, 0.25) !important;
+  border-radius: var(--radius-md) !important;
+  padding: 10px 14px !important;
+  margin: 8px 0 !important;
+  font-family: var(--font-mono) !important;
+  font-size: 12px !important;
+}
+
+/* ─── Accessibility & Reduced Motion ─────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .modal-content, .modal-dialog, .chat-message {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .sidebar, .topbar, .modal-overlay, .modal-content {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--bg-surface) !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border-subtle:  rgba(255, 255, 255, 0.25);
+    --border-default: rgba(255, 255, 255, 0.45);
+    --text-secondary: #cbd5e1;
+  }
+}
