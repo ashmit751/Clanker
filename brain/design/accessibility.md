@@ -17,3 +17,4 @@
 ## 3. Contrast Ratios
 - Text on surfaces meets minimum WCAG AA contrast ratio of 4.5:1.
 - Status indicators combine both distinct color hue and iconography / text labels to prevent color-only dependency.
+

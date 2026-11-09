@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/references", tags=["references"])
 class AddRepoRequest(BaseModel):
     git_url: str
     custom_name: Optional[str] = None
+    category: Optional[str] = None
 
 
 class ImportBlueprintRequest(BaseModel):
@@ -65,17 +66,53 @@ def list_repositories() -> List[Dict[str, Any]]:
 
 @router.post("/repos/add")
 def add_repository(req: AddRepoRequest) -> Dict[str, Any]:
-    """Clone and index a public GitHub repository into the isolated reference library."""
+    """Clone and index a public GitHub repository into the isolated reference library on E:\AI\references."""
     try:
         return reference_library_service.add_repository_by_url(
-            git_url=req.git_url,
+            url=req.git_url,
             custom_name=req.custom_name,
+            category=req.category,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to clone repository {req.git_url}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Cloning failed: {e}")
+
+
+@router.get("/search")
+def search_references(
+    q: str = Query(..., description="Keywords, UI patterns, or component names"),
+    category: Optional[str] = Query(None),
+    language: Optional[str] = Query(None),
+    framework: Optional[str] = Query(None),
+    limit: int = Query(5, ge=1, le=20),
+) -> List[Dict[str, Any]]:
+    """Search code patterns, components, and architectural conventions in the reference library."""
+    try:
+        return reference_library_service.search_references(
+            query=q,
+            category=category,
+            language=language,
+            framework=framework,
+            limit=limit,
+        )
+    except Exception as e:
+        logger.error(f"Failed to search references: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/context")
+def get_reference_context(query: str = Query(...)) -> Dict[str, Any]:
+    """Generate architectural and design reference context for coding tasks."""
+    try:
+        context = reference_library_service.get_reference_context_for_task(query)
+        return {"query": query, "context": context}
+    except Exception as e:
+        logger.error(f"Failed to generate reference context: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/repos/{repo_id}")

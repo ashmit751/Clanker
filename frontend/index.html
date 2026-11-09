@@ -1898,15 +1898,26 @@
       <div id="ref-view-repos" style="display:none">
         <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:12px;margin-bottom:16px">
           <div style="font-size:12px;font-weight:600;margin-bottom:8px;color:var(--cyan)">CLONE PUBLIC REPOSITORY BY URL</div>
-          <div style="display:flex;gap:8px">
-            <input type="text" class="form-input" id="ref-clone-url-input" placeholder="https://github.com/owner/repository.git" style="flex:1" />
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input type="text" class="form-input" id="ref-clone-url-input" placeholder="https://github.com/owner/repository.git" style="flex:1;min-width:260px" />
+            <select class="form-input" id="ref-clone-category-select" style="width:160px">
+              <option value="websites">Websites</option>
+              <option value="saas">SaaS</option>
+              <option value="dashboards">Dashboards</option>
+              <option value="mobile">Mobile</option>
+              <option value="landing-pages">Landing Pages</option>
+              <option value="components">Components</option>
+              <option value="animations">Animations</option>
+              <option value="developer-tools">Developer Tools</option>
+              <option value="ui-kits">UI Kits</option>
+            </select>
             <input type="text" class="form-input" id="ref-clone-name-input" placeholder="Custom name (optional)" style="width:180px" />
             <button class="btn btn-secondary active-cyan" onclick="submitCloneReferenceRepo()" id="btn-ref-clone">
               ⬇ CLONE & INDEX
             </button>
           </div>
           <div style="font-size:10px;color:var(--text-muted);margin-top:6px">
-            Cloned references are isolated in <code>data/reference_library/</code> and never modified by agent workspace tools. Licenses (SPDX) and attribution are strictly preserved.
+            Cloned references are isolated in <code>E:\AI\references\&lt;category&gt;\</code> and indexed in Clanker Brain. Licenses (SPDX) and attribution are strictly preserved.
           </div>
         </div>
 

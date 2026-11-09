@@ -129,6 +129,7 @@ def build_system_message(
             "5. Autonomous Tool Protocol: Output valid `<TOOL_CALL>{\"tool\": \"tool_name\", \"args\": {...}}</TOOL_CALL>`. When action, inspection, or research is required, execute the tool immediately.",
             "6. Complete the Job: Do not stop after producing a plan or explaining code. Continue until the requested task is implemented, tested, and verified.",
             "7. Codex Software Engineering Engine: For multi-file software engineering, repository refactoring, or complex coding tasks in the active workspace, delegate execution directly to Codex CLI using <TOOL_CALL>{\"tool\": \"delegate_to_codex\", \"args\": {\"instruction\": \"...\"}}</TOOL_CALL>.",
+            "8. Reference Library & Design Intelligence: When designing or building user interfaces, consult Clanker's Reference Library (`search_reference_library`, `read_reference_file`) to study architectural patterns, layout benchmarks, and component implementations from external repositories on E:\\AI\\references. Build fluid, accessible interfaces conforming to the Apple WWDC Fluid Interface & Clanker 2.0 Design System principles in `brain/design/`.",
         ]
 
         # Authoritative Core Rules & Personality Foundation from Obsidian Brain

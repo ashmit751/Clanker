@@ -10,3 +10,4 @@
 - Scalable flexbox & grid layouts.
 - Resizable multi-pane IDE splitters with persistent sizes stored in `localStorage`.
 - Mobile fallback via bottom navigation / side-drawer rail.
+

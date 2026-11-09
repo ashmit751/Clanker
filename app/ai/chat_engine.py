@@ -555,6 +555,15 @@ async def chat_stream(
                 yield ("thinking", f"✏️ Modifying workspace file: {fp}...\n")
             elif tool_name == "host_project":
                 yield ("thinking", "🚀 Hosting project locally...\n")
+            elif tool_name == "search_reference_library":
+                q = tool_args.get("query", "")
+                yield ("thinking", f"📚 Searching Reference Library for architectural patterns: \"{q}\"...\n")
+            elif tool_name == "intake_reference_repository":
+                u = tool_args.get("url", "")
+                yield ("thinking", f"📥 Cloning reference repository into E:\\AI\\references: {u}...\n")
+            elif tool_name == "read_reference_file":
+                rf = tool_args.get("rel_path", "")
+                yield ("thinking", f"🔍 Inspecting reference source pattern: {rf}...\n")
             elif tool_name in ("search_vault", "search_brain"):
                 q = tool_args.get("query", "")
                 yield ("thinking", f"🧠 Searching Obsidian Brain for: \"{q}\"...\n")

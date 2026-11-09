@@ -17,3 +17,4 @@
 ## 4. Direct Manipulation
 - Panes (File Explorer, Editor, Terminal, Live Preview) support direct 1:1 mouse dragging and resizer tracking.
 - Splitters utilize `setPointerCapture` to prevent cursor loss during rapid cursor movements.
+

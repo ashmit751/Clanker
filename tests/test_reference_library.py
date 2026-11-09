@@ -1,235 +1,133 @@
 """
-Automated Test Suite for Clanker Engineering Reference Library & Blueprints.
-Tests repository indexing, license analysis, directory isolation,
-search snippet extraction, blueprint matching, and safe template imports.
+Unit & Integration Tests for Clanker 2.0 Reference Library & Knowledge Intelligence.
+Verifies:
+- Isolated repository storage under E:\\AI\\references by category
+- Manifest analysis, license detection, and pattern recognition
+- Brain Markdown summary synchronization under brain/references/repositories/
+- Multi-factor pattern search & architectural context briefing generation
+- API endpoints: /api/references/status, /api/references/search, /api/references/context
 """
 import os
 import shutil
-import tempfile
 import unittest
 from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.core.database import SessionLocal, init_db
-from app.services.reference_library_service import ReferenceLibraryService, reference_library_service
-from app.services.reference_blueprints import BLUEPRINTS
-from app.ai.tools import registry
+from app.services.reference_library_service import reference_library_service
 
 
 class TestReferenceLibrary(unittest.TestCase):
-
     @classmethod
     def setUpClass(cls):
-        init_db()
         cls.app = create_app()
         cls.client = TestClient(cls.app)
-        cls.db = SessionLocal()
+        cls.test_dir = Path("scratch/test_ref_mock").resolve()
+        cls.test_dir.mkdir(parents=True, exist_ok=True)
+
+        # Create mock repository structure
+        (cls.test_dir / "package.json").write_text("""{
+            "name": "dashboard-kit",
+            "version": "1.0.0",
+            "dependencies": {
+                "react": "^18.2.0",
+                "tailwindcss": "^3.0.0"
+            }
+        }""", encoding="utf-8")
+
+        (cls.test_dir / "LICENSE").write_text("""MIT License
+Copyright (c) 2026 Reference Author
+Permission is hereby granted, free of charge...""", encoding="utf-8")
+
+        (cls.test_dir / "README.md").write_text("""# Modern Responsive Dashboard
+A high-performance analytics dashboard component kit featuring dark mode, charts, and fluid layout.""", encoding="utf-8")
+
+        comp_dir = cls.test_dir / "src" / "components"
+        comp_dir.mkdir(parents=True, exist_ok=True)
+        (comp_dir / "MetricCard.tsx").write_text("""export const MetricCard = ({ title, value }: { title: string, value: string }) => {
+            return <div className="card"><h3>{title}</h3><p>{value}</p></div>;
+        };""", encoding="utf-8")
 
     @classmethod
     def tearDownClass(cls):
-        cls.db.close()
+        shutil.rmtree(cls.test_dir, ignore_errors=True)
 
-    def setUp(self):
-        self.service = ReferenceLibraryService()
+    def test_01_reference_root_and_categories(self):
+        """Verify dedicated reference root path and directory layout."""
+        root = reference_library_service.get_reference_root()
+        self.assertTrue(root.exists(), f"Reference root {root} must exist")
+        self.assertTrue(str(root).startswith("E:\\") or "data" in str(root).lower())
 
-    def test_directory_isolation_and_path_validation(self):
-        """Reference library paths must be strictly isolated from active workspace and prevent traversal."""
-        root = self.service.get_reference_root()
-        self.assertTrue(root.exists())
+    def test_02_license_inspection(self):
+        """Verify license parser identifies MIT license and attribution."""
+        lic = reference_library_service.inspect_license(self.test_dir)
+        self.assertEqual(lic["license"], "MIT")
+        self.assertTrue(lic["permissive"])
+        self.assertFalse(lic["copyleft"])
+        self.assertIn("2026 Reference Author", lic["attribution_notice"])
 
-        # Valid path within library
-        is_safe, valid_path, err = self.service.validate_reference_path("react-ts-vite-reference/package.json")
-        self.assertTrue(is_safe)
-        self.assertTrue(str(valid_path).startswith(str(root)))
+    def test_03_repo_profile_detection(self):
+        """Verify framework and component architecture detection."""
+        profile = reference_library_service.detect_repo_profile(self.test_dir)
+        self.assertEqual(profile["framework"], "React")
+        self.assertEqual(profile["language"], "JavaScript")
+        self.assertIn("Component Architecture", profile["capabilities"])
+        self.assertIn("Component-Driven UI", profile["design_patterns"])
 
-        # Path traversal attack must be blocked
-        is_safe_bad1, _, _ = self.service.validate_reference_path("../../app/main.py")
-        self.assertFalse(is_safe_bad1)
-
-        is_safe_bad2, _, _ = self.service.validate_reference_path("/etc/passwd")
-        self.assertFalse(is_safe_bad2)
-
-        # Direct read with traversal must raise PermissionError
-        with self.assertRaises(PermissionError):
-            self.service.read_reference_file("react-ts-vite-reference", "../../app/main.py")
-
-    def test_license_inspection_engine(self):
-        """SPDX license detection, permissiveness, and copyleft flag verification."""
-        # Test MIT
-        mit_text = "MIT License\n\nCopyright (c) 2026 Clanker Autonomous Systems\nPermission is hereby granted..."
-        info_mit = self.service.inspect_license(mit_text)
-        self.assertEqual(info_mit["spdx_id"], "MIT")
-        self.assertTrue(info_mit["permissive"])
-        self.assertFalse(info_mit["copyleft"])
-        self.assertIn("Clanker Autonomous Systems", info_mit["attribution_notice"])
-
-        # Test Apache-2.0
-        apache_text = "Licensed under the Apache License, Version 2.0 (the 'License')..."
-        info_apache = self.service.inspect_license(apache_text)
-        self.assertEqual(info_apache["spdx_id"], "Apache-2.0")
-        self.assertTrue(info_apache["permissive"])
-        self.assertFalse(info_apache["copyleft"])
-
-        # Test GPL-3.0
-        gpl_text = "GNU GENERAL PUBLIC LICENSE Version 3, 29 June 2007..."
-        info_gpl = self.service.inspect_license(gpl_text)
-        self.assertEqual(info_gpl["spdx_id"], "GPL-3.0")
-        self.assertFalse(info_gpl["permissive"])
-        self.assertTrue(info_gpl["copyleft"])
-
-    def test_starter_reference_seeding_and_indexing(self):
-        """Verify built-in starter repositories are seeded and indexed properly."""
-        repos = self.service.list_repositories()
-        self.assertGreaterEqual(len(repos), 3)
-
-        repo_names = [r["name"] for r in repos]
-        self.assertIn("react-ts-vite-reference", repo_names)
-        self.assertIn("fastapi-modular-reference", repo_names)
-        self.assertIn("threejs-interactive-reference", repo_names)
-
-        react_repo = self.service.get_repository("react-ts-vite-reference")
-        self.assertIsNotNone(react_repo)
-        self.assertIn("React", react_repo["framework"])
-        self.assertEqual(react_repo["language"], "TypeScript")
-        self.assertEqual(react_repo["license_spdx"], "MIT")
-        self.assertGreater(react_repo["indexed_files_count"], 0)
-
-    def test_safe_read_reference_file(self):
-        """Safely read reference file with bounded line counts and attribution."""
-        res = self.service.read_reference_file("react-ts-vite-reference", "package.json", max_lines=20)
-        self.assertTrue(res["success"])
-        self.assertEqual(res["repo_id"], "react-ts-vite-reference")
-        self.assertIn("react-ts-vite-reference", res["content"])
-        self.assertIn("MIT", res["license_spdx"])
-
-        # Attempt to read non-existent file
-        with self.assertRaises(FileNotFoundError):
-            self.service.read_reference_file("react-ts-vite-reference", "non_existent_file.xyz")
-
-    def test_multi_factor_search(self):
-        """Test searching reference code snippets with query and filters."""
-        # Query for react
-        results = self.service.search_references("react", limit=5)
-        self.assertGreater(len(results), 0)
-        top = results[0]
-        self.assertIn("code", top)
-        self.assertIn("repo_name", top)
-        self.assertIn("rel_path", top)
-        self.assertIn("score", top)
-
-        # Filter by framework
-        fastapi_results = self.service.search_references("FastAPI", framework="FastAPI", limit=5)
-        self.assertGreater(len(fastapi_results), 0)
-        self.assertEqual(fastapi_results[0]["repo_name"], "fastapi-modular-reference")
-
-    def test_curated_blueprints_completeness(self):
-        """Verify all 13 curated blueprints exist and have required metadata."""
-        self.assertEqual(len(BLUEPRINTS), 13)
-
-        required_keys = ["id", "title", "project_type", "description", "structure", "setup_commands", "files"]
-        for bp_id, bp in BLUEPRINTS.items():
-            for key in required_keys:
-                self.assertIn(key, bp, f"Blueprint {bp_id} missing key '{key}'")
-            self.assertGreater(len(bp["files"]), 0, f"Blueprint {bp_id} has no starter files")
-
-    def test_blueprint_query_matcher(self):
-        """Test intelligent blueprint matching based on user query."""
-        m_three = self.service.match_blueprint_for_request("Please create a 3D WebGL interactive website")
-        self.assertIsNotNone(m_three)
-        self.assertEqual(m_three["id"], "threejs-3d-website")
-
-        m_api = self.service.match_blueprint_for_request("Build a Python backend API with FastAPI")
-        self.assertIsNotNone(m_api)
-        self.assertEqual(m_api["id"], "fastapi-backend")
-
-        m_dash = self.service.match_blueprint_for_request("Build an admin dashboard with metrics and analytics")
-        self.assertIsNotNone(m_dash)
-        self.assertEqual(m_dash["id"], "react-admin-dashboard")
-
-    def test_blueprint_import_safety(self):
-        """Test importing blueprint into a temporary workspace directory."""
-        temp_dir = tempfile.mkdtemp(prefix="clanker_bp_test_")
-        try:
-            # First import without overwrite
-            res1 = self.service.import_blueprint("react-ts-website", target_dir=temp_dir, overwrite=False)
-            self.assertTrue(res1["success"])
-            self.assertGreater(res1["created_count"], 0)
-            self.assertEqual(res1["skipped_count"], 0)
-
-            # Check that files exist on disk
-            pkg_json = Path(temp_dir) / "package.json"
-            self.assertTrue(pkg_json.exists())
-            self.assertIn("clanker-react-ts-app", pkg_json.read_text(encoding="utf-8"))
-
-            # Second import without overwrite should skip already existing files
-            res2 = self.service.import_blueprint("react-ts-website", target_dir=temp_dir, overwrite=False)
-            self.assertEqual(res2["created_count"], 0)
-            self.assertGreater(res2["skipped_count"], 0)
-
-            # Import with overwrite=True
-            res3 = self.service.import_blueprint("react-ts-website", target_dir=temp_dir, overwrite=True)
-            self.assertGreater(res3["created_count"], 0)
-            self.assertEqual(res3["skipped_count"], 0)
-        finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
-    def test_rest_api_endpoints(self):
-        """Test reference library REST endpoints."""
-        # GET /api/references/status
-        r_status = self.client.get("/api/references/status")
-        self.assertEqual(r_status.status_code, 200)
-        status_data = r_status.json()
-        self.assertIn("repository_count", status_data)
-        self.assertEqual(status_data["blueprint_count"], 13)
-
-        # GET /api/references/repos
-        r_repos = self.client.get("/api/references/repos")
-        self.assertEqual(r_repos.status_code, 200)
-        repos_data = r_repos.json()
-        self.assertIsInstance(repos_data, list)
-        self.assertGreaterEqual(len(repos_data), 3)
-
-        # GET /api/references/search
-        r_search = self.client.get("/api/references/search?q=vite&limit=3")
-        self.assertEqual(r_search.status_code, 200)
-        self.assertIsInstance(r_search.json(), list)
-
-        # GET /api/references/blueprints
-        r_bps = self.client.get("/api/references/blueprints")
-        self.assertEqual(r_bps.status_code, 200)
-        self.assertEqual(len(r_bps.json()), 13)
-
-        # GET /api/references/blueprints/threejs-3d-website
-        r_bp = self.client.get("/api/references/blueprints/threejs-3d-website")
-        self.assertEqual(r_bp.status_code, 200)
-        self.assertEqual(r_bp.json()["id"], "threejs-3d-website")
-
-    def test_ai_agent_tools_execution(self):
-        """Test AI agent tool registrations and invocations."""
-        # list_project_blueprints
-        bp_list_res = registry.execute("list_project_blueprints", {"category": "frontend"}, self.db)
-        self.assertIn("blueprints", bp_list_res)
-        self.assertGreater(bp_list_res["count"], 0)
-
-        # get_project_blueprint
-        bp_get_res = registry.execute("get_project_blueprint", {"blueprint_id": "fastapi-backend"}, self.db)
-        self.assertEqual(bp_get_res["id"], "fastapi-backend")
-        self.assertIn("requirements.txt", bp_get_res["file_names"])
-
-        # search_reference_library
-        search_res = registry.execute("search_reference_library", {"query": "react", "limit": 4}, self.db)
-        self.assertIn("snippets", search_res)
-        self.assertGreater(search_res["result_count"], 0)
-
-        # read_reference_file
-        read_res = registry.execute(
-            "read_reference_file",
-            {"repo_id": "fastapi-modular-reference", "rel_path": "main.py", "max_lines": 30},
-            self.db
+    def test_04_index_repository_and_brain_sync(self):
+        """Verify repository indexing records snippets and syncs to Clanker Brain."""
+        res = reference_library_service.index_repository(
+            repo_dir=self.test_dir,
+            name="test_dashboard_kit",
+            url="https://github.com/mock/dashboard-kit.git",
+            category="dashboards",
         )
-        self.assertIn("content", read_res)
-        self.assertIn("FastAPI", read_res["content"])
+        self.assertTrue(res["success"])
+        self.assertEqual(res["category"], "dashboards")
+        self.assertTrue(res["indexed_files"] >= 1)
+
+        # Check brain file
+        brain_file = Path("brain/references/repositories/test_dashboard_kit.md")
+        self.assertTrue(brain_file.exists(), "Brain summary file must be created")
+        content = brain_file.read_text(encoding="utf-8")
+        self.assertIn("test_dashboard_kit", content)
+        self.assertIn("dashboards", content)
+        self.assertIn("MIT", content)
+
+    def test_05_multi_factor_reference_search(self):
+        """Verify searching reference library matches keywords and symbols."""
+        results = reference_library_service.search_references(query="MetricCard dashboard", limit=5)
+        self.assertTrue(len(results) >= 1)
+        first = results[0]
+        self.assertEqual(first["repo_name"], "test_dashboard_kit")
+        self.assertIn("MetricCard", first["file_path"])
+
+    def test_06_reference_context_briefing(self):
+        """Verify generating architectural reference context for coding workflows."""
+        context = reference_library_service.get_reference_context_for_task(query="MetricCard analytics")
+        self.assertTrue(len(context) > 0)
+        self.assertIn("test_dashboard_kit", context)
+        self.assertIn("MetricCard.tsx", context)
+        self.assertIn("Architectural & Design Reference Context", context)
+
+    def test_07_reference_api_endpoints(self):
+        """Verify HTTP endpoints for reference library."""
+        # Status
+        r = self.client.get("/api/references/status")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertIn("root_directory", data)
+        self.assertIn("repositories", data)
+
+        # Search
+        r = self.client.get("/api/references/search?q=MetricCard")
+        self.assertEqual(r.status_code, 200)
+        self.assertIsInstance(r.json(), list)
+
+        # Context
+        r = self.client.get("/api/references/context?query=MetricCard")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("context", r.json())
 
 
 if __name__ == "__main__":

@@ -7836,11 +7836,13 @@ async function loadReferenceRepos() {
 async function submitCloneReferenceRepo() {
   const urlInput = document.getElementById("ref-clone-url-input");
   const nameInput = document.getElementById("ref-clone-name-input");
+  const categorySelect = document.getElementById("ref-clone-category-select");
   const btn = document.getElementById("btn-ref-clone");
   const statusEl = document.getElementById("ref-modal-status-text");
 
   const url = (urlInput?.value || "").trim();
   const customName = (nameInput?.value || "").trim();
+  const category = (categorySelect?.value || "").trim() || undefined;
 
   if (!url) {
     toast("Please enter a valid GitHub repository URL", "warning");
@@ -7857,7 +7859,7 @@ async function submitCloneReferenceRepo() {
     const res = await fetch("/api/references/repos/add", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ git_url: url, custom_name: customName || undefined }),
+      body: JSON.stringify({ git_url: url, custom_name: customName || undefined, category }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || JSON.stringify(data));

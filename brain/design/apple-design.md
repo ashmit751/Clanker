@@ -99,3 +99,4 @@ Design serves four human needs: **safety/predictability, understanding, achievem
 6. **Simplicity**: Clarity and hierarchy rather than bare minimalism.
 7. **Craft**: Defend every spacing, typography, and animation choice with care.
 8. **Delight**: The natural result of mastering all preceding principles.
+

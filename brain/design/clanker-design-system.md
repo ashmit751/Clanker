@@ -46,3 +46,4 @@ Clanker's design system preserves its signature deep dark-slate visual direction
    - Consistent icon, clear headline, contextual secondary explanation, and primary action CTA.
 4. **Loading States**:
    - Non-blocking skeleton pulses or subtle telemetry spinners, never freezing interaction.
+

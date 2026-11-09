@@ -9,3 +9,4 @@
 - Modern ES6+ syntax without heavy external bundle requirements.
 - Standard CSS custom properties for all colors, radii, shadows, and spacings.
 - No arbitrary inline styles where reusable utility classes or design tokens apply.
+

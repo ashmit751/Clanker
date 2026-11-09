@@ -41,6 +41,9 @@ CODING_TOOLS = {
     "update_vault_note",
     "delegate_to_codex",
     "trigger_n8n_workflow",
+    "search_reference_library",
+    "read_reference_file",
+    "intake_reference_repository",
 }
 
 GENERAL_TOOLS = {
@@ -53,6 +56,9 @@ GENERAL_TOOLS = {
     "update_vault_note",
     "delegate_to_codex",
     "trigger_n8n_workflow",
+    "search_reference_library",
+    "read_reference_file",
+    "intake_reference_repository",
     "create_task",
     "list_tasks",
     "update_task_status",
@@ -1935,6 +1941,34 @@ def search_reference_library(
         "result_count": len(results),
         "snippets": results,
     }
+
+
+@registry.register(
+    "intake_reference_repository",
+    "Clone and index an external GitHub repository into Clanker's isolated reference library on E:\\AI\\references.",
+    {
+        "url": "string (required) — GitHub clone URL (e.g. https://github.com/owner/repo)",
+        "category": "string (optional) — category: websites, saas, dashboards, mobile, landing-pages, components, animations, developer-tools, ui-kits",
+        "custom_name": "string (optional) — custom name for the reference folder",
+    },
+)
+def intake_reference_repository_tool(
+    db: Session,
+    url: str,
+    category: str = "",
+    custom_name: str = "",
+) -> dict:
+    from app.services.reference_library_service import reference_library_service
+
+    try:
+        res = reference_library_service.add_repository_by_url(
+            url=url,
+            custom_name=custom_name or None,
+            category=category or None,
+        )
+        return {"success": True, "details": res}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 
 @registry.register(

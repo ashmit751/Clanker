@@ -10,3 +10,4 @@
 - Explicit prevention of root drive modifications (`C:\`, `E:\`, `/`).
 - Subprocess timeout guards and clean termination handling.
 - Background process tracking with registered PIDs and port listeners.
+

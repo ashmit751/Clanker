@@ -120,6 +120,14 @@ class ReferenceLibraryService:
             cur.execute("CREATE INDEX IF NOT EXISTS idx_repo_name ON reference_snippets(repo_name)")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_snippet_lang ON reference_snippets(language)")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_snippet_cat ON reference_snippets(category)")
+
+            # Ensure schema migrations for Clanker 2.0 reference intelligence
+            for col in ["category TEXT", "commit_hash TEXT", "branch TEXT", "import_date TEXT"]:
+                try:
+                    cur.execute(f"ALTER TABLE reference_repos ADD COLUMN {col}")
+                except Exception:
+                    pass
+
             conn.commit()
             conn.close()
 
@@ -292,8 +300,8 @@ class ReferenceLibraryService:
             project_type = "landing-page"
             capabilities.extend(["Responsive Design", "Semantic Markup"])
 
-        # Detect design patterns from directory structure
-        dirs = [p.name.lower() for p in repo_dir.iterdir() if p.is_dir() and p.name not in IGNORED_INDEX_DIRS]
+        # Detect design patterns from directory structure (recursive check)
+        dirs = {p.name.lower() for p in repo_dir.rglob("*") if p.is_dir() and not any(ign in p.parts for ign in IGNORED_INDEX_DIRS)}
         if "components" in dirs:
             design_patterns.append("Component-Driven UI")
         if "routers" in dirs or "routes" in dirs:
@@ -315,13 +323,56 @@ class ReferenceLibraryService:
 
     # ─── Indexing Engine ─────────────────────────────────────────────────────
 
-    def index_repository(self, repo_dir: Path, name: str, url: str) -> Dict[str, Any]:
+    def index_repository(
+        self,
+        repo_dir: Path,
+        name: str,
+        url: str,
+        category: Optional[str] = None,
+        commit_hash: Optional[str] = None,
+        branch: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Scan repository files, extract high-value code snippets, architecture metadata,
-        and write to SQLite index.
+        record git provenance, write to SQLite index, and publish a structured summary to Clanker Brain.
         """
         lic_info = self.inspect_license(repo_dir)
         profile = self.detect_repo_profile(repo_dir)
+
+        valid_cats = {
+            "websites", "saas", "dashboards", "mobile", "landing-pages",
+            "components", "animations", "developer-tools", "ui-kits"
+        }
+
+        # Auto-deduce category if not explicitly provided
+        if not category or category.lower() not in valid_cats:
+            lower_name = name.lower()
+            pt = profile.get("project_type", "").lower()
+            if any(k in lower_name for k in ("dash", "admin", "analytics")) or "dashboard" in pt:
+                category = "dashboards"
+            elif any(k in lower_name for k in ("comp", "ui", "kit", "radix", "lucide")) or "component" in pt:
+                category = "components"
+            elif any(k in lower_name for k in ("land", "market", "portfolio")) or "landing" in pt:
+                category = "landing-pages"
+            elif any(k in lower_name for k in ("mobile", "ios", "android", "native", "pwa")):
+                category = "mobile"
+            elif any(k in lower_name for k in ("tool", "cli", "editor", "dev", "debug")):
+                category = "developer-tools"
+            elif any(k in lower_name for k in ("anim", "motion", "framer", "three", "canvas", "spring")):
+                category = "animations"
+            elif any(k in lower_name for k in ("saas", "auth", "billing", "app", "cloud")):
+                category = "saas"
+            else:
+                category = "websites"
+
+        # Determine git commit and branch if not passed
+        if not commit_hash or not branch:
+            try:
+                commit_hash = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5).stdout.strip() or "HEAD"
+                branch = subprocess.run(["git", "-C", str(repo_dir), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=5).stdout.strip() or "main"
+            except Exception:
+                commit_hash = commit_hash or "HEAD"
+                branch = branch or "main"
 
         # Read README for description
         desc = "Engineering reference repository."
@@ -348,13 +399,14 @@ class ReferenceLibraryService:
             conn = self._get_connection()
             cur = conn.cursor()
 
-            # Insert or update reference_repos
+            # Insert or update reference_repos with full metadata
             cur.execute("""
                 INSERT INTO reference_repos (
                     name, url, local_path, framework, language, project_type,
                     capabilities, design_patterns, license, license_permissive,
-                    attribution_notice, description, indexed_files_count, indexed_at, last_refresh
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    attribution_notice, description, indexed_files_count, indexed_at, last_refresh,
+                    category, commit_hash, branch, import_date
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET
                     url=excluded.url,
                     local_path=excluded.local_path,
@@ -368,7 +420,11 @@ class ReferenceLibraryService:
                     attribution_notice=excluded.attribution_notice,
                     description=excluded.description,
                     indexed_files_count=excluded.indexed_files_count,
-                    last_refresh=excluded.last_refresh
+                    last_refresh=excluded.last_refresh,
+                    category=excluded.category,
+                    commit_hash=excluded.commit_hash,
+                    branch=excluded.branch,
+                    import_date=excluded.import_date
             """, (
                 name,
                 url,
@@ -384,6 +440,10 @@ class ReferenceLibraryService:
                 desc,
                 0,
                 now_iso,
+                now_iso,
+                category,
+                commit_hash,
+                branch,
                 now_iso,
             ))
 
@@ -423,22 +483,22 @@ class ReferenceLibraryService:
                                 symbols.append(m.group(1))
 
                         # Categorize snippet
-                        category = "source"
+                        snip_cat = "source"
                         if "test" in rel_path.lower():
-                            category = "test"
+                            snip_cat = "test"
                         elif "component" in rel_path.lower():
-                            category = "component"
+                            snip_cat = "component"
                         elif "router" in rel_path.lower() or "route" in rel_path.lower():
-                            category = "route"
+                            snip_cat = "route"
                         elif "model" in rel_path.lower() or "schema" in rel_path.lower():
-                            category = "model"
+                            snip_cat = "model"
                         elif ext in (".css", ".scss"):
-                            category = "style"
+                            snip_cat = "style"
                         elif p.name.lower() in IMPORTANT_FILES:
-                            category = "manifest_config"
+                            snip_cat = "manifest_config"
 
                         # Extract summary
-                        summary = f"{category.capitalize()} file: {p.name}"
+                        summary = f"{snip_cat.capitalize()} file: {p.name}"
                         for line in raw_text.splitlines():
                             l_strip = line.strip().lstrip("#/").strip()
                             if l_strip and len(l_strip) > 10:
@@ -458,7 +518,7 @@ class ReferenceLibraryService:
                             repo_id,
                             name,
                             rel_path,
-                            category,
+                            snip_cat,
                             profile["language"],
                             summary,
                             snippet_content,
@@ -473,22 +533,66 @@ class ReferenceLibraryService:
             conn.commit()
             conn.close()
 
-        logger.info(f"Indexed reference repository '{name}': {snippet_count} files/snippets.")
+        # Publish structured entry to Clanker Brain
+        try:
+            brain_ref_dir = Path("brain/references/repositories")
+            brain_ref_dir.mkdir(parents=True, exist_ok=True)
+            md_file = brain_ref_dir / f"{name}.md"
+            cap_list = "\n".join(f"- {c}" for c in profile.get("capabilities", [])) if profile.get("capabilities") else "- General Architectural Structure"
+            pat_list = "\n".join(f"- {p}" for p in profile.get("design_patterns", [])) if profile.get("design_patterns") else "- Standard Layout Patterns"
+            md_body = f"""# Engineering Reference: {name}
+
+- **Repository URL**: {url}
+- **Category**: {category}
+- **Local Path**: `{repo_dir.resolve()}`
+- **Framework**: {profile.get("framework", "Unknown")}
+- **Language**: {profile.get("language", "Unknown")}
+- **License**: {lic_info.get("license", "Unknown")} (Permissive: {bool(lic_info.get("license_permissive"))})
+- **Branch**: `{branch}`
+- **Commit**: `{commit_hash}`
+- **Import Date**: {now_iso}
+
+## Description
+{desc}
+
+## Architecture & Capabilities
+{cap_list}
+
+## Design Patterns Identified
+{pat_list}
+
+## Reference Summary
+This repository serves as an architectural benchmark and implementation reference for {profile.get("framework")} applications in the '{category}' domain. Clanker and Codex CLI inspect this repository for component hierarchies and styling inspiration without copying code verbatim.
+"""
+            md_file.write_text(md_body, encoding="utf-8")
+        except Exception as ex:
+            logger.warning(f"Could not write brain reference file for {name}: {ex}")
+
+        logger.info(f"Indexed reference repository '{name}': {snippet_count} files/snippets in category '{category}'.")
         return {
             "success": True,
             "repo_id": repo_id,
             "name": name,
+            "category": category,
             "indexed_files": snippet_count,
             "license": lic_info["license"],
             "framework": profile["framework"],
             "language": profile["language"],
+            "commit_hash": commit_hash,
+            "branch": branch,
         }
 
     # ─── Public Repository Management ────────────────────────────────────────
 
-    def add_repository_by_url(self, url: str, custom_name: Optional[str] = None) -> Dict[str, Any]:
+    def add_repository_by_url(
+        self,
+        url: str,
+        custom_name: Optional[str] = None,
+        category: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
-        Clone a public Git repository into the reference library and build its index.
+        Clone a public Git repository into the reference library under E:\AI\references\<category>
+        and build its search index and Brain documentation.
         """
         clean_url = url.strip()
         if not clean_url:
@@ -502,14 +606,22 @@ class ReferenceLibraryService:
             repo_name = clean_part[:-4] if clean_part.endswith(".git") else clean_part
 
         repo_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", repo_name)
-        target_dir = self.get_reference_root() / repo_name
+
+        # Categorize
+        valid_cats = {
+            "websites", "saas", "dashboards", "mobile", "landing-pages",
+            "components", "animations", "developer-tools", "ui-kits"
+        }
+        chosen_cat = category.lower().strip() if (category and category.lower().strip() in valid_cats) else "websites"
+
+        target_dir = self.get_reference_root() / chosen_cat / repo_name
 
         is_safe, resolved, err = self.validate_reference_path(target_dir)
         if not is_safe:
             raise PermissionError(err)
 
         if resolved.exists():
-            raise FileExistsError(f"Reference repository '{repo_name}' already exists locally.")
+            raise FileExistsError(f"Reference repository '{repo_name}' already exists locally in category '{chosen_cat}'.")
 
         logger.info(f"Cloning reference repository from '{clean_url}' into '{resolved}'...")
         # Clone with depth 1 for maximum speed and minimal disk space
@@ -520,11 +632,12 @@ class ReferenceLibraryService:
                 shutil.rmtree(resolved, ignore_errors=True)
             raise RuntimeError(f"Git clone failed: {proc.stderr.strip() or proc.stdout.strip()}")
 
-        # Build index
-        index_res = self.index_repository(resolved, repo_name, clean_url)
+        # Build index and publish to Brain
+        index_res = self.index_repository(resolved, repo_name, clean_url, category=chosen_cat)
         return {
             "success": True,
             "name": repo_name,
+            "category": chosen_cat,
             "path": str(resolved),
             "url": clean_url,
             "details": index_res,
@@ -740,6 +853,37 @@ class ReferenceLibraryService:
             results.append(item)
 
         return results
+
+    def get_reference_context_for_task(self, query: str, limit: int = 3) -> str:
+        """
+        Produce a concise architectural reference briefing from matching repositories
+        to guide Codex CLI and autonomous development without copying code verbatim.
+        """
+        results = self.search_references(query=query, limit=limit)
+        if not results:
+            return ""
+
+        context_lines = [
+            "### Architectural & Design Reference Context (from Clanker Reference Library):",
+            "The following patterns from vetted reference repositories are relevant to this task:\n",
+        ]
+
+        seen_repos = set()
+        for r in results:
+            repo_name = r.get("repo_name")
+            if repo_name in seen_repos:
+                continue
+            seen_repos.add(repo_name)
+
+            context_lines.append(f"**Reference Repository**: `{repo_name}` ({r.get('framework', 'General Stack')})")
+            context_lines.append(f"- License: {r.get('license', 'Unknown')} (Notice: {r.get('attribution_notice', 'Attribution required')})")
+            context_lines.append(f"- Relevant File Pattern: `{r.get('file_path')}` — {r.get('summary')}")
+            if r.get("symbols"):
+                context_lines.append(f"- Key Symbols: `{r.get('symbols')[:120]}`")
+            context_lines.append("")
+
+        context_lines.append("Guideline: Use these references for layout inspiration and structural design patterns. Create an original implementation consistent with project requirements.")
+        return "\n".join(context_lines)
 
     def read_reference_file(
         self,

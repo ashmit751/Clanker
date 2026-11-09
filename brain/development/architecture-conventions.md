@@ -18,3 +18,4 @@
 4. **Reference Library (`E:\AI\references/`)**:
    - Isolated external reference repositories organized by category.
    - Dedicated indexing and metadata storage in SQLite / JSON without polluting Clanker application source.
+

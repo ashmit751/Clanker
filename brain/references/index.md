@@ -21,3 +21,4 @@ The Reference Library enables Clanker to study external GitHub repositories (web
 3. **Metadata Extraction**: Inspect `package.json`, `README.md`, license, commit hash, branch, languages, and dependencies.
 4. **Pattern Analysis**: Identify key layout components, interaction patterns, and architecture structure.
 5. **Indexing**: Record metadata in `reference_registry.json` and generate Markdown entry under `brain/references/repositories/`.
+
