@@ -157,6 +157,15 @@ class CodexOllamaBridgeHandler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(line_str.encode("utf-8"))
                     self.wfile.flush()
 
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            logger.warning(f"[Codex Bridge] HTTP {e.code}: {err_body}")
+            try:
+                self.send_response(e.code)
+                self.end_headers()
+                self.wfile.write(err_body.encode("utf-8"))
+            except Exception:
+                pass
         except Exception as e:
             logger.warning(f"[Codex Bridge] Forward error: {e}")
             try:
