@@ -8012,6 +8012,23 @@ async function refreshIntegrationStatus() {
     const data = await res.json();
     integrationsState.data = data;
 
+    // 0. Update Active Coding Engine Selector
+    const activeEngine = data.active_engine || "codex";
+    const activeDisplay = document.getElementById("active-engine-display");
+    const codexSelectBtn = document.getElementById("select-codex-btn");
+    const minisweSelectBtn = document.getElementById("select-miniswe-btn");
+    if (activeDisplay) {
+      activeDisplay.textContent = activeEngine === "mini-swe" ? "mini-SWE-agent (v2.4.6)" : "OpenAI Codex CLI";
+    }
+    if (codexSelectBtn) {
+      codexSelectBtn.style.background = activeEngine === "codex" ? "var(--cyan-dim, rgba(0, 229, 255, 0.2))" : "";
+      codexSelectBtn.style.borderColor = activeEngine === "codex" ? "var(--cyan)" : "var(--border-color)";
+    }
+    if (minisweSelectBtn) {
+      minisweSelectBtn.style.background = activeEngine === "mini-swe" ? "var(--cyan-dim, rgba(0, 229, 255, 0.2))" : "";
+      minisweSelectBtn.style.borderColor = activeEngine === "mini-swe" ? "var(--cyan)" : "var(--border-color)";
+    }
+
     // 1. Update Codex Badge & Info
     const codexBadge = document.getElementById("codex-status-badge");
     const codexDesc = document.getElementById("codex-version-desc");
@@ -8026,6 +8043,26 @@ async function refreshIntegrationStatus() {
         codexBadge.className = "badge badge-error";
         codexBadge.textContent = "NOT FOUND";
         if (codexDesc) codexDesc.textContent = "Run: npm install -g @openai/codex";
+      }
+    }
+
+    // 1b. Update mini-SWE-agent Badge & Info
+    const minisweBadge = document.getElementById("miniswe-status-badge");
+    const minisweDesc = document.getElementById("miniswe-version-desc");
+    const minisweModelInfo = document.getElementById("miniswe-model-info");
+    if (minisweBadge && data.mini_swe) {
+      if (data.mini_swe.installed) {
+        minisweBadge.className = "badge badge-success";
+        minisweBadge.textContent = `v${data.mini_swe.version || "2.4.6"}`;
+        if (minisweDesc) minisweDesc.textContent = `Isolated venv (${data.mini_swe.python_path || "E:\\downloads\\mini-swe-agent-main\\.venv"})`;
+        if (minisweModelInfo) {
+          const bashStatus = data.mini_swe.git_bash_ready ? "Git Bash: Ready" : "Bash: Missing";
+          minisweModelInfo.textContent = `Model: ${data.mini_swe.configured_model} · ${bashStatus}`;
+        }
+      } else {
+        minisweBadge.className = "badge badge-error";
+        minisweBadge.textContent = "NOT FOUND";
+        if (minisweDesc) minisweDesc.textContent = "mini-SWE-agent venv not detected at E:\\downloads\\mini-swe-agent-main\\.venv";
       }
     }
 
@@ -8242,6 +8279,58 @@ function openCodexConfigModal() {
         refreshIntegrationStatus();
       })
       .catch((err) => toast("Failed to configure Codex model", "error"));
+  }
+}
+
+async function selectCodingEngine(engine) {
+  try {
+    const res = await fetch("/api/integrations/engines/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ engine }),
+    });
+    const data = await res.json();
+    if (data.success) {
+      toast(`Active coding engine set to: ${data.active_engine}`, "success");
+      refreshIntegrationStatus();
+    } else {
+      toast(`Failed to select engine: ${data.detail || "Error"}`, "error");
+    }
+  } catch (err) {
+    toast(`Failed to set engine: ${err.message}`, "error");
+  }
+}
+
+async function testMiniSweTask() {
+  const logEl = document.getElementById("integration-log-output");
+  if (logEl) {
+    logEl.style.display = "block";
+    logEl.textContent = "Executing test session via mini-SWE-agent on active workspace...\n";
+  }
+  toast("Running mini-SWE-agent task...", "info");
+
+  try {
+    const res = await fetch("/api/integrations/mini-swe/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        instruction: "Inspect repository files with ls -la and report top findings",
+        step_limit: 3,
+        timeout_seconds: 90,
+      }),
+    });
+    const result = await res.json();
+    if (logEl) {
+      logEl.textContent = `[MINI-SWE-AGENT RESULT]:\nSuccess: ${result.success}\nExit Status: ${result.exit_status}\nModel: ${result.model}\nWorkspace: ${result.workspace}\nTrajectory: ${result.trajectory_file || "None"}\nCommands: ${(result.commands || []).join(", ") || "None"}\n\nSummary:\n${result.summary || result.error || "Completed"}`;
+    }
+    if (result.success) {
+      toast("mini-SWE-agent execution verified!", "success");
+    } else {
+      toast(`mini-SWE: ${result.error || result.exit_status || "Check output"}`, "warning");
+    }
+  } catch (err) {
+    if (logEl) logEl.textContent += `\nError: ${err.message}`;
+    toast(`mini-SWE task failed: ${err.message}`, "error");
   }
 }
 

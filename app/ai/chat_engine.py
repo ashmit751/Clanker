@@ -227,10 +227,19 @@ async def chat_stream(
         )
         ollama_messages[-1]["content"] += host_directive
     elif is_action_request and ollama_messages and ollama_messages[-1]["role"] == "user":
+        from app.services.integration_manager import integration_manager
+        current_eng = integration_manager.get_active_engine()
+        if current_eng == "mini-swe":
+            engine_call = '<TOOL_CALL>{"tool": "delegate_to_mini_swe", "args": {"instruction": "..."}}</TOOL_CALL>'
+            engine_desc = "delegate to mini-SWE-agent"
+        else:
+            engine_call = '<TOOL_CALL>{"tool": "delegate_to_codex", "args": {"instruction": "..."}}</TOOL_CALL>'
+            engine_desc = "delegate to Codex CLI"
+
         action_directive = (
             "\n\n[AUTONOMOUS EXECUTION PROTOCOL (Default to DO, not TELL):\n"
             "You are working in the active workspace. Execute the requested changes directly using your tools:\n"
-            "1. For multi-file engineering, refactoring, or automated coding tasks, delegate to Codex CLI: <TOOL_CALL>{\"tool\": \"delegate_to_codex\", \"args\": {\"instruction\": \"...\"}}</TOOL_CALL>\n"
+            f"1. For multi-file engineering, refactoring, or automated coding tasks, {engine_desc}: {engine_call}\n"
             "2. Or inspect and apply surgical file modifications: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
             "3. Verify changes with terminal commands or tests: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
             "NEVER output passive instructions like 'Open this file' or 'Run this manually'. Perform the actual tool execution now.]"
@@ -538,6 +547,9 @@ async def chat_stream(
             elif tool_name == "delegate_to_codex":
                 ins = tool_args.get("instruction", "")
                 yield ("thinking", f"⚡ Codex CLI: delegating engineering task: \"{ins[:60]}...\"\n")
+            elif tool_name == "delegate_to_mini_swe":
+                ins = tool_args.get("instruction", "")
+                yield ("thinking", f"⚡ mini-SWE-agent: delegating autonomous coding task: \"{ins[:60]}...\"\n")
             elif tool_name == "read_webpage":
                 u = tool_args.get("url", "")
                 yield ("thinking", f"Reading webpage: {u[:60]}...\n")

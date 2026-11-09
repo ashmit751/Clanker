@@ -1,5 +1,5 @@
 """
-FastAPI router for Open-Source Integrations (Codex CLI, n8n, Ollama).
+FastAPI router for Open-Source Integrations (Codex CLI, mini-SWE-agent, n8n, Ollama).
 """
 import json
 from typing import Dict, Any, Optional, List
@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.services.codex_service import codex_service
+from app.services.mini_swe_service import mini_swe_service
 from app.services.n8n_service import n8n_service
 from app.services.integration_manager import integration_manager
 from app.services.workspace_service import workspace_service
@@ -19,6 +20,10 @@ router = APIRouter(prefix="/api/integrations", tags=["integrations"])
 
 
 # ─── Pydantic Request Models ────────────────────────────────────────────────
+
+class EngineSelectRequest(BaseModel):
+    engine: str = Field(..., description="Engine ID: 'codex' or 'mini-swe'")
+
 
 class CodexConfigureRequest(BaseModel):
     model: Optional[str] = "qwen2.5-coder:7b"
@@ -32,6 +37,14 @@ class CodexExecuteRequest(BaseModel):
     model: Optional[str] = None
     sandbox_policy: Optional[str] = "workspace-write"
     timeout_seconds: Optional[int] = 180
+
+
+class MiniSweExecuteRequest(BaseModel):
+    instruction: str = Field(..., min_length=2)
+    workspace_path: Optional[str] = None
+    model: Optional[str] = None
+    step_limit: Optional[int] = 15
+    timeout_seconds: Optional[int] = 300
 
 
 class N8nWorkflowCreateRequest(BaseModel):
@@ -50,7 +63,7 @@ class N8nWorkflowExecuteRequest(BaseModel):
 
 @router.get("/status")
 def get_integrations_status():
-    """Return aggregated status of Codex CLI, n8n, Ollama, and active project."""
+    """Return aggregated status of Codex CLI, mini-SWE-agent, n8n, Ollama, and active project."""
     return integration_manager.get_all_status()
 
 
@@ -58,6 +71,31 @@ def get_integrations_status():
 def get_setup_wizard():
     """Return setup wizard diagnostic data and health status."""
     return integration_manager.get_setup_wizard_data()
+
+
+# ─── Engine Selection Endpoints ─────────────────────────────────────────────
+
+@router.get("/engines")
+def get_coding_engines():
+    """Return available coding engines and currently active engine."""
+    return {
+        "active_engine": integration_manager.get_active_engine(),
+        "engines": integration_manager.get_available_engines(),
+    }
+
+
+@router.post("/engines/select")
+def select_coding_engine(req: EngineSelectRequest):
+    """Set the active coding engine ('codex' or 'mini-swe')."""
+    try:
+        integration_manager.set_active_engine(req.engine)
+        return {
+            "success": True,
+            "active_engine": integration_manager.get_active_engine(),
+            "engines": integration_manager.get_available_engines(),
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 # ─── Codex CLI Endpoints ───────────────────────────────────────────────────
@@ -126,6 +164,73 @@ async def stream_codex_task(
             workspace_path=ws_path,
             instruction=instruction,
             model=model,
+        ):
+            yield f"data: {json.dumps(ev)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+# ─── mini-SWE-agent Endpoints ──────────────────────────────────────────────
+
+@router.get("/mini-swe/status")
+def get_mini_swe_status():
+    """Return runtime connection and configuration status of mini-SWE-agent."""
+    return mini_swe_service.get_status()
+
+
+@router.post("/mini-swe/execute")
+async def execute_mini_swe_task(req: MiniSweExecuteRequest):
+    """
+    Delegate an autonomous coding task to mini-SWE-agent.
+    Enforces strict workspace isolation on the active workspace.
+    """
+    ws_path = req.workspace_path
+    if not ws_path:
+        active = workspace_service.get_active_workspace()
+        if not active or not active.exists():
+            raise HTTPException(
+                status_code=400,
+                detail="No active workspace configured. Please open a workspace before invoking mini-SWE-agent.",
+            )
+        ws_path = str(active)
+
+    try:
+        result = await mini_swe_service.execute_task(
+            workspace_path=ws_path,
+            instruction=req.instruction,
+            model=req.model,
+            step_limit=req.step_limit or 15,
+            timeout_seconds=req.timeout_seconds or 300,
+        )
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"mini-SWE-agent execution failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/mini-swe/stream")
+async def stream_mini_swe_task(
+    instruction: str = Query(...),
+    workspace_path: Optional[str] = Query(None),
+    model: Optional[str] = Query(None),
+    step_limit: int = Query(15, ge=1, le=50),
+):
+    """Stream live events from mini-SWE-agent execution as Server-Sent Events (SSE)."""
+    ws_path = workspace_path
+    if not ws_path:
+        active = workspace_service.get_active_workspace()
+        if not active or not active.exists():
+            raise HTTPException(status_code=400, detail="No active workspace configured.")
+        ws_path = str(active)
+
+    async def event_generator():
+        async for ev in mini_swe_service.execute_task_stream(
+            workspace_path=ws_path,
+            instruction=instruction,
+            model=model,
+            step_limit=step_limit,
         ):
             yield f"data: {json.dumps(ev)}\n\n"
 

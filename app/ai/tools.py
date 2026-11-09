@@ -40,6 +40,7 @@ CODING_TOOLS = {
     "append_vault_note",
     "update_vault_note",
     "delegate_to_codex",
+    "delegate_to_mini_swe",
     "trigger_n8n_workflow",
     "search_reference_library",
     "read_reference_file",
@@ -55,6 +56,7 @@ GENERAL_TOOLS = {
     "append_vault_note",
     "update_vault_note",
     "delegate_to_codex",
+    "delegate_to_mini_swe",
     "trigger_n8n_workflow",
     "search_reference_library",
     "read_reference_file",
@@ -310,7 +312,8 @@ class ToolRegistry:
                         args_list.append(f"{p_name}: {p_type} = opt")
             elif isinstance(schema, dict):
                 for p_name, p_desc in schema.items():
-                    args_list.append(f"{p_name}: {p_desc}")
+                    opt = " = opt" if "optional" in str(p_desc).lower() else ""
+                    args_list.append(f"{p_name}{opt}")
             arg_str = ", ".join(args_list)
             desc = meta.get("description", "").strip()
             lines.append(f"- **{name}({arg_str})**: {desc}")
@@ -2139,6 +2142,49 @@ def trigger_n8n_workflow_tool(
 ) -> dict:
     from app.services.n8n_service import n8n_service
     return n8n_service.execute_workflow(workflow_id, payload or {})
+
+
+@registry.register(
+    "delegate_to_mini_swe",
+    "Delegate an autonomous coding, debugging, or multi-file software engineering task to mini-SWE-agent in the active project root.",
+    {
+        "instruction": "string (required) — prompt or task description for mini-SWE-agent",
+        "model": "string (optional) — LiteLLM model string, default: ollama/qwen2.5-coder:7b",
+        "step_limit": "integer (optional, default: 15) — maximum agent interaction steps",
+        "timeout_seconds": "integer (optional, default: 300) — timeout in seconds",
+    },
+)
+def delegate_to_mini_swe_tool(
+    db: Session,
+    instruction: str,
+    model: str = "",
+    step_limit: int = 15,
+    timeout_seconds: int = 300,
+) -> dict:
+    import asyncio
+    import concurrent.futures
+    from app.services.mini_swe_service import mini_swe_service
+    from app.services.workspace_service import workspace_service
+
+    active = workspace_service.get_active_workspace()
+    if not active or not active.exists():
+        return {"error": "No active workspace is open. Please open a project first."}
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            return pool.submit(
+                asyncio.run,
+                mini_swe_service.execute_task(
+                    workspace_path=str(active),
+                    instruction=instruction,
+                    model=model or None,
+                    step_limit=step_limit,
+                    timeout_seconds=timeout_seconds,
+                ),
+            ).result()
+    except Exception as e:
+        return {"error": f"Failed to delegate to mini-SWE-agent: {e}"}
+
 
 
 

@@ -953,11 +953,23 @@
 
           <!-- Open-Source Engines Integration -->
           <div class="settings-section">
-            <div class="settings-section-title">:: OPEN-SOURCE ENGINES (CODEX CLI + n8n + OLLAMA)</div>
+            <div class="settings-section-title">:: OPEN-SOURCE ENGINES (CODEX CLI + MINI-SWE-AGENT + n8n + OLLAMA)</div>
             <div class="settings-card" id="integrations-engines-card">
+              <!-- Active Coding Engine Selector -->
+              <div style="display:flex;align-items:center;justify-content:space-between;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:4px;padding:10px 14px;margin-bottom:16px">
+                <div>
+                  <span style="font-weight:600;font-size:11px;color:var(--cyan);letter-spacing:1px">ACTIVE CODING ENGINE:</span>
+                  <span id="active-engine-display" style="font-size:11px;font-family:var(--font-mono);font-weight:bold;margin-left:8px;color:var(--text-primary)">OpenAI Codex CLI</span>
+                </div>
+                <div style="display:flex;gap:8px">
+                  <button class="btn btn-secondary" id="select-codex-btn" onclick="selectCodingEngine('codex')" style="font-size:10px;padding:4px 10px;border-color:var(--cyan)">⌨ CODEX CLI</button>
+                  <button class="btn btn-secondary" id="select-miniswe-btn" onclick="selectCodingEngine('mini-swe')" style="font-size:10px;padding:4px 10px">🤖 MINI-SWE-AGENT</button>
+                </div>
+              </div>
+
               <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:16px;margin-bottom:16px">
                 <!-- Codex CLI Engine -->
-                <div style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:14px">
+                <div style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:14px" id="codex-engine-card">
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
                     <span style="font-weight:600;color:var(--cyan);letter-spacing:1px;font-size:12px">⌨ OPENAI CODEX CLI</span>
                     <span class="badge" id="codex-status-badge">DETECTING...</span>
@@ -967,6 +979,20 @@
                   <div style="display:flex;gap:6px;flex-wrap:wrap">
                     <button class="btn btn-secondary" onclick="testCodexCliTask()" style="font-size:10px;padding:4px 8px">▶ TEST SESSION</button>
                     <button class="btn btn-secondary" onclick="openCodexConfigModal()" style="font-size:10px;padding:4px 8px">⚙ CONFIG MODEL</button>
+                  </div>
+                </div>
+
+                <!-- mini-SWE-agent Engine -->
+                <div style="background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:4px;padding:14px" id="miniswe-engine-card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                    <span style="font-weight:600;color:var(--cyan);letter-spacing:1px;font-size:12px">🤖 MINI-SWE-AGENT</span>
+                    <span class="badge" id="miniswe-status-badge">DETECTING...</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px" id="miniswe-version-desc">Autonomous SWE agent with Git Bash & LiteLLM</div>
+                  <div style="font-size:10px;font-family:var(--font-mono);margin-bottom:12px" id="miniswe-model-info">Model: ollama/qwen2.5-coder:7b · Bash: Ready</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-secondary" onclick="testMiniSweTask()" style="font-size:10px;padding:4px 8px">▶ TEST SESSION</button>
+                    <button class="btn btn-secondary" onclick="selectCodingEngine('mini-swe')" style="font-size:10px;padding:4px 8px">SET AS ACTIVE</button>
                   </div>
                 </div>
 
