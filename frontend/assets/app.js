@@ -8335,6 +8335,40 @@ async function testMiniSweTask() {
 }
 
 
+function initSystemEventListener() {
+  if (window._clankerEventSource) return;
+  try {
+    const es = new EventSource("/api/integrations/events/stream");
+    window._clankerEventSource = es;
+    es.onmessage = (e) => {
+      if (!e.data) return;
+      try {
+        const ev = JSON.parse(e.data);
+        if (ev.type === "project_switched") {
+          toast(`Active Project: ${ev.data?.name || "Switched"}`, "info");
+          if (typeof loadWorkspaceTree === "function" && ev.data?.folder_path) {
+            loadWorkspaceTree(ev.data.folder_path);
+          }
+          refreshIntegrationStatus();
+        } else if (ev.type === "execution_completed" || ev.type === "task_completed") {
+          toast(`Task Completed: ${ev.data?.summary || ev.data?.task_id || ""}`, "success");
+          if (typeof loadWorkspaceTree === "function") {
+            const activePath = integrationsState.data?.active_workspace?.path;
+            if (activePath) loadWorkspaceTree(activePath);
+          }
+        } else if (ev.type === "agent_selected") {
+          refreshIntegrationStatus();
+        }
+      } catch (err) {
+        // ignore parse error
+      }
+    };
+  } catch (err) {
+    console.debug("SSE EventSource error:", err);
+  }
+}
+
 init();
 setTimeout(refreshIntegrationStatus, 1000);
+setTimeout(initSystemEventListener, 1500);
 

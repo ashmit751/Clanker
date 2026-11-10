@@ -68,19 +68,25 @@ class SetActiveWorkspaceRequest(BaseModel):
 
 @router.post("/active")
 @router.post("/set-active")
-def set_active_workspace(req: SetActiveWorkspaceRequest):
-    """Explicitly set the active workspace repository and synchronize all active terminals to match."""
+def set_active_workspace(req: SetActiveWorkspaceRequest, db: Session = Depends(get_db)):
+    """Explicitly set the active workspace repository, synchronize terminals, and update Brain context."""
     p = Path(req.folder_path).resolve()
     if not p.exists() or not p.is_dir():
         raise HTTPException(status_code=400, detail=f"Directory '{req.folder_path}' does not exist.")
-    workspace_service.set_active_workspace(str(p))
+    from app.services.project_manager_service import project_manager_service
+    from app.services.brain_lifecycle_service import brain_lifecycle_service
+    proj, canonical = project_manager_service.set_active_workspace(str(p), db=db)
+    brain_summary = brain_lifecycle_service.on_project_opened(str(canonical), db=db)
     nav_count = 0
     if req.navigate_terminals:
-        nav_count = terminal_service.navigate_all_sessions(str(p))
+        nav_count = terminal_service.navigate_all_sessions(str(canonical))
     return {
         "success": True,
-        "active_workspace": str(p),
+        "active_workspace": str(canonical),
+        "project_name": proj.name if proj else canonical.name,
+        "project_id": proj.id if proj else None,
         "terminals_navigated": nav_count,
+        "brain_summary": brain_summary,
     }
 
 

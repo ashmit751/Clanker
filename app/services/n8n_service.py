@@ -337,6 +337,9 @@ class N8nService:
         if not wf:
             return {"success": False, "error": f"Workflow '{workflow_id}' not found."}
 
+        from app.services.event_service import event_service
+        event_service.publish("workflow_triggered", {"workflow_id": workflow_id, "name": wf.get("name")})
+
         webhook_paths = wf.get("webhook_paths", [])
         if webhook_paths and self.is_running():
             path = webhook_paths[0]

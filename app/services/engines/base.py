@@ -69,3 +69,4 @@ class ExecutionEngine(ABC):
     def cancel_task(self, task_id: str) -> bool:
         """Signal cancellation for a running task if supported."""
         return False
+

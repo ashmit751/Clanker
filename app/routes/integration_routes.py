@@ -3,14 +3,20 @@ FastAPI router for Open-Source Integrations (Codex CLI, mini-SWE-agent, n8n, Oll
 """
 import json
 from typing import Dict, Any, Optional, List
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, HTTPException, Query, Body, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from app.core.database import get_db
 from app.services.codex_service import codex_service
 from app.services.mini_swe_service import mini_swe_service
 from app.services.n8n_service import n8n_service
 from app.services.integration_manager import integration_manager
+from app.services.execution_manager import execution_manager
+from app.services.project_manager_service import project_manager_service
+from app.services.brain_lifecycle_service import brain_lifecycle_service
+from app.services.event_service import event_service
 from app.services.workspace_service import workspace_service
 from app.core.logging import get_logger
 
@@ -20,6 +26,14 @@ router = APIRouter(prefix="/api/integrations", tags=["integrations"])
 
 
 # ─── Pydantic Request Models ────────────────────────────────────────────────
+
+class UnifiedExecuteRequest(BaseModel):
+    instruction: str = Field(..., min_length=2)
+    workspace_path: Optional[str] = None
+    engine: Optional[str] = None
+    model: Optional[str] = None
+    timeout_seconds: Optional[int] = 240
+    conversation_id: Optional[int] = None
 
 class EngineSelectRequest(BaseModel):
     engine: str = Field(..., description="Engine ID: 'codex' or 'mini-swe'")
@@ -73,6 +87,57 @@ def get_setup_wizard():
     return integration_manager.get_setup_wizard_data()
 
 
+# ─── Unified Execution Endpoints ───────────────────────────────────────────
+
+@router.post("/execute")
+async def execute_unified_task(req: UnifiedExecuteRequest, db: Session = Depends(get_db)):
+    """
+    Unified entry point executing an autonomous coding task via active/selected engine.
+    Ensures SSOT workspace containment, persistent task audit trails, and Brain synchronization.
+    """
+    try:
+        result = await execution_manager.execute_task(
+            instruction=req.instruction,
+            workspace_path=req.workspace_path,
+            engine_id=req.engine,
+            model=req.model,
+            timeout_seconds=req.timeout_seconds or 240,
+            conversation_id=req.conversation_id,
+            db=db,
+        )
+        # Update Brain context note
+        if result.get("success"):
+            brain_lifecycle_service.on_task_completed(
+                task_id=result.get("task_id", ""),
+                summary=result.get("summary", "Task completed"),
+                files_modified=result.get("files_modified", []),
+                db=db,
+                conversation_id=req.conversation_id,
+            )
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Task execution failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/events/stream")
+async def stream_system_events():
+    """Stream system-wide events (SSE) for real-time UI synchronization."""
+    async def event_generator():
+        async for ev in event_service.stream_events():
+            yield f"data: {json.dumps(ev)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.get("/events/history")
+def get_event_history(limit: int = Query(50, ge=1, le=200)):
+    """Retrieve recent event history from the in-memory ring-buffer."""
+    return {"events": event_service.get_history(limit=limit)}
+
+
 # ─── Engine Selection Endpoints ─────────────────────────────────────────────
 
 @router.get("/engines")
@@ -114,7 +179,7 @@ def configure_codex(req: CodexConfigureRequest):
 
 
 @router.post("/codex/execute")
-async def execute_codex_task(req: CodexExecuteRequest):
+async def execute_codex_task(req: CodexExecuteRequest, db: Session = Depends(get_db)):
     """
     Delegate a software engineering task to the Codex CLI.
     Enforces strict workspace isolation on the active workspace.
@@ -137,6 +202,13 @@ async def execute_codex_task(req: CodexExecuteRequest):
             sandbox_policy=req.sandbox_policy or "workspace-write",
             timeout_seconds=req.timeout_seconds or 180,
         )
+        if result.get("success"):
+            brain_lifecycle_service.on_task_completed(
+                task_id=result.get("task_id", "codex_task"),
+                summary=result.get("summary", "Codex execution completed"),
+                files_modified=result.get("files_modified", []),
+                db=db,
+            )
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -179,7 +251,7 @@ def get_mini_swe_status():
 
 
 @router.post("/mini-swe/execute")
-async def execute_mini_swe_task(req: MiniSweExecuteRequest):
+async def execute_mini_swe_task(req: MiniSweExecuteRequest, db: Session = Depends(get_db)):
     """
     Delegate an autonomous coding task to mini-SWE-agent.
     Enforces strict workspace isolation on the active workspace.
@@ -202,6 +274,13 @@ async def execute_mini_swe_task(req: MiniSweExecuteRequest):
             step_limit=req.step_limit or 15,
             timeout_seconds=req.timeout_seconds or 300,
         )
+        if result.get("success"):
+            brain_lifecycle_service.on_task_completed(
+                task_id=result.get("task_id", "mini_swe_task"),
+                summary=result.get("summary", "mini-SWE-agent execution completed"),
+                files_modified=result.get("files_modified", []),
+                db=db,
+            )
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

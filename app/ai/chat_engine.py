@@ -815,6 +815,26 @@ async def chat_stream(
     clean_final = clean_final or "Task complete."
     conversation_service.add_message(db, conversation_id, "assistant", clean_final)
 
+    # ── Brain & Session Synchronization Hook ──────────────────────────────────
+    if executed_tools_history:
+        try:
+            from app.services.brain_lifecycle_service import brain_lifecycle_service
+            mod_files = [
+                t.get("args", {}).get("file_path", "")
+                for t in executed_tools_history
+                if t.get("tool") in ("edit_workspace_file", "write_workspace_file")
+            ]
+            mod_files = [f for f in mod_files if f]
+            brain_lifecycle_service.on_task_completed(
+                task_id=f"chat_{conversation_id}_{len(all_messages) if 'all_messages' in locals() else 1}",
+                summary=clean_final[:200],
+                files_modified=mod_files,
+                db=db,
+                conversation_id=conversation_id,
+            )
+        except Exception as e:
+            logger.debug(f"Brain post-turn synchronization skipped: {e}")
+
     # ── Auto-title ────────────────────────────────────────────────────────────
     # Refresh message count after saving
     all_messages = conversation_service.get_messages(db, conversation_id)

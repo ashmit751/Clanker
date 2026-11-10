@@ -116,8 +116,8 @@ class ModelManagerService:
 
     def check_hardware_fit(self, model_tag: str) -> Dict[str, Any]:
         """Validate whether a model comfortably fits in the detected GPU/System memory."""
-        hw = hardware_service.detect_hardware()
-        vram_gb = hw.get("gpu", {}).get("vram_gb", 0.0)
+        hw = hardware_service.get_system_summary()
+        vram_gb = hw.get("gpu", {}).get("total_vram_gb", 0.0)
         sys_ram_gb = hw.get("ram", {}).get("total_gb", 0.0)
 
         # Lookup in catalogue
