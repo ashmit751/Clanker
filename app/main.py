@@ -90,10 +90,13 @@ def create_app() -> FastAPI:
         init_db()
         scheduler_service.start()
 
-        # Warm up Ollama model in GPU VRAM asynchronously so the first user query has 0s load latency
+        # Warm up Ollama model in GPU VRAM asynchronously with a brief delay so startup health checks complete first
         import asyncio
         from app.services.ollama_service import ollama_service
-        asyncio.create_task(ollama_service.preload_model())
+        async def _warmup():
+            await asyncio.sleep(2.0)
+            await ollama_service.preload_model()
+        asyncio.create_task(_warmup())
 
         logger.info(f"Clanker started — http://{settings.APP_HOST}:{settings.APP_PORT}")
 

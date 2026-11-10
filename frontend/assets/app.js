@@ -9,9 +9,15 @@
 
 const API = {
   async get(path) {
-    const r = await fetch(path);
-    if (!r.ok) throw new Error((await r.json().catch(() => ({detail: r.statusText}))).detail || r.statusText);
-    return r.json();
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
+    try {
+      const r = await fetch(path, controller ? { signal: controller.signal } : undefined);
+      if (!r.ok) throw new Error((await r.json().catch(() => ({detail: r.statusText}))).detail || r.statusText);
+      return r.json();
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
   },
   async post(path, body) {
     const r = await fetch(path, {
@@ -1729,10 +1735,22 @@ async function init() {
     }
   }, 200);
 
-  await Promise.all([loadModels(), checkOllamaStatus(), loadConversations(), loadVoices()]);
-  clearInterval(bootInterval);
+  try {
+    await Promise.allSettled([loadModels(), checkOllamaStatus(), loadConversations(), loadVoices()]);
+  } catch (err) {
+    console.warn("Startup initialization warning:", err);
+  } finally {
+    clearInterval(bootInterval);
+    if (sidebarText && (sidebarText.textContent.startsWith("BOOTING") || sidebarText.textContent.startsWith("INITIALIZING") || sidebarText.textContent.startsWith("CONNECTING") || sidebarText.textContent.startsWith("LOADING"))) {
+      sidebarText.textContent = "SYSTEM ACTIVE";
+    }
+  }
 
-  loadDashboard();
+  try {
+    loadDashboard();
+  } catch (err) {
+    console.warn("Dashboard load warning:", err);
+  }
 
   // Restore deliberation button state
   const delibBtn = document.getElementById("deliberation-btn");
@@ -5359,7 +5377,6 @@ async function sendIdeMessage() {
         .catch(() => {});
     }
   }
-}
 
 async function loadIdeConversationForWorkspace(folderPath) {
   if (!folderPath) return;
