@@ -65,6 +65,13 @@ class UndoToMessageRequest(BaseModel):
     delete_target: bool = False
 
 
+@router.get("/diagnostics")
+def get_chat_diagnostics():
+    """Get live generation performance metrics and diagnostics."""
+    from app.services.telemetry_service import telemetry_service
+    return telemetry_service.get_diagnostics()
+
+
 @router.get("/conversations")
 def list_conversations(db: Session = Depends(get_db)):
     convs = conversation_service.list_conversations(db)

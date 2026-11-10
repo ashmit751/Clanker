@@ -162,9 +162,9 @@ async def chat_stream(
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
     # Smart model selection:
-    # Use specialized coder model when user explicitly asks for code modification / workspace action.
-    # For conversation, questions, brainstorming, and web browsing, use the versatile general model (qwen3:8b).
-    if not model or model in (settings.OLLAMA_MODEL, settings.OLLAMA_CODER_MODEL):
+    # If no model specified by caller, use specialized coder model for code modification / workspace action,
+    # and versatile general model (qwen3:8b) for conversation, inquiries, and browsing.
+    if not model:
         if has_active_workspace and is_action_request:
             model = settings.OLLAMA_CODER_MODEL or settings.OLLAMA_MODEL
         else:
@@ -393,15 +393,21 @@ async def chat_stream(
             return True
         return False
 
+    import time
     for turn_idx in range(MAX_TOOL_TURNS):
         full_response = ""
         is_tool_mode = False
         buffered_content = ""
         yielded_turn_content = ""
+        turn_start_time = time.time()
+        first_token_time = None
 
         chat_svc = _get_model_service(model)
         try:
             async for chunk_type, chunk in chat_svc.chat_stream(model, current_messages):
+                if first_token_time is None:
+                    first_token_time = time.time()
+
                 if chunk_type == "thinking":
                     yield ("thinking", chunk)
                     continue
@@ -420,9 +426,13 @@ async def chat_stream(
                     yield ("thinking", "Executing system directive...")
                     continue
 
-                # Buffer ambiguous trailing characters that could be the start of a tool block
+                # Buffer ambiguous trailing characters strictly matching prospective tool prefixes
                 tail = (buffered_content + chunk)
-                if any(tail.endswith(m) for m in ("<", "<T", "<TO", "<TOO", "<TOOL", "<TOOL_", "<TOOL_C", "{", '{"', '{"t', '`', '``', '```')):
+                is_potential_tool = (
+                    any(tail.endswith(m) for m in ("<", "<T", "<TO", "<TOO", "<TOOL", "<TOOL_", "<TOOL_C", "<TOOL_CA", "<TOOL_CAL", "<TOOL_CALL", '{"tool', '{"tool":'))
+                    and len(buffered_content) < 30
+                )
+                if is_potential_tool:
                     buffered_content += chunk
                     continue
 

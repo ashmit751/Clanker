@@ -134,6 +134,9 @@ class ObsidianVaultService:
         self._notes_by_title: Dict[str, VaultNote] = {}
         self._last_index_time: float = 0.0
         self._index_ttl_seconds: float = 60.0  # Refresh index every 60s or on file changes
+        self._core_rules_cache: Optional[str] = None
+        self._core_rules_cache_time: float = 0.0
+        self._core_rules_ttl: float = 300.0  # In-memory cache for static core rules
         self._initialized = False
         self._fts_conn: Optional[sqlite3.Connection] = None
         self._last_diagnostic: Dict[str, Any] = {}
@@ -165,6 +168,8 @@ class ObsidianVaultService:
                 self._notes_by_path.clear()
                 self._notes_by_title.clear()
                 self._last_index_time = 0.0
+                self._core_rules_cache = None
+                self._core_rules_cache_time = 0.0
                 self._initialized = False
             self.refresh_index()
             logger.info(f"Obsidian vault path set to: {p}")
@@ -805,7 +810,13 @@ class ObsidianVaultService:
         """
         Retrieve authoritative behavioral and safety rules from '00 - Core/Clanker Rules.md',
         '00 - Core/Identity.md', and '00 - Core/Autonomous Execution Directive.md'.
+        Cached in memory to eliminate repeated disk I/O on prompt assembly.
         """
+        now = time.time()
+        with self._lock:
+            if self._core_rules_cache is not None and (now - self._core_rules_cache_time < self._core_rules_ttl):
+                return self._core_rules_cache
+
         rules_note = self.get_note("Clanker Rules") or self.get_note("00 - Core/Clanker Rules.md")
         identity_note = self.get_note("Identity") or self.get_note("00 - Core/Identity.md")
         directive_note = self.get_note("Autonomous Execution Directive") or self.get_note("00 - Core/Autonomous Execution Directive.md")
@@ -818,7 +829,11 @@ class ObsidianVaultService:
         if directive_note:
             parts.append(f"### [AUTONOMOUS EXECUTION DIRECTIVE (Authoritative: {directive_note.title})]\n{directive_note.content.strip()}")
 
-        return "\n\n".join(parts)
+        result = "\n\n".join(parts)
+        with self._lock:
+            self._core_rules_cache = result
+            self._core_rules_cache_time = now
+        return result
 
     def get_personality_foundation(self) -> str:
         """

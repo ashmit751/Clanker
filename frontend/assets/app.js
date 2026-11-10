@@ -640,6 +640,62 @@ async function executeChatStream(url, payload) {
     const decoder = new TextDecoder();
     let buffer    = "";
     let thinkingText = "";
+    let stageMsg = "";
+    let hasStage = false;
+
+    // High-performance streaming render queue via requestAnimationFrame (avoids UI freeze and layout thrashing)
+    let renderRafId = null;
+    let lastRenderTime = 0;
+    const RENDER_INTERVAL_MS = 32; // ~30fps max markdown re-parsing during rapid token arrivals
+
+    const flushContentRender = () => {
+      renderRafId = null;
+      lastRenderTime = performance.now();
+      if (!contentEl) return;
+      let html = "";
+      if (hasStage && stageMsg) {
+        html += `
+          <div class="thinking-box" style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);opacity:0.95;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.08);border-left:3px solid var(--cyan);">
+            <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
+            <strong>${escHtml(stageMsg)}</strong>
+          </div>
+        `;
+      }
+      if (thinkingText) {
+        const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
+        html += `
+          <div class="thinking-box" style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);opacity:0.8;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.05);border-left:2px solid var(--cyan);">
+            <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
+            ANALYZING: ${escHtml(snippet)}...
+          </div>
+        `;
+      }
+      if (fullText) {
+        html += renderMarkdown(fullText) + '<span class="cursor-blink" style="display:inline-block;width:2px;height:1em;background:var(--cyan);vertical-align:text-bottom;margin-left:2px;animation:blink 1s infinite">▍</span>';
+      }
+      contentEl.innerHTML = html;
+      scrollToBottom(true, true);
+    };
+
+    const scheduleContentRender = (force = false) => {
+      if (force) {
+        if (renderRafId) {
+          cancelAnimationFrame(renderRafId);
+          renderRafId = null;
+        }
+        flushContentRender();
+        return;
+      }
+      if (renderRafId) return;
+      const now = performance.now();
+      if (now - lastRenderTime >= RENDER_INTERVAL_MS) {
+        renderRafId = requestAnimationFrame(flushContentRender);
+      } else {
+        renderRafId = setTimeout(() => {
+          renderRafId = requestAnimationFrame(flushContentRender);
+        }, RENDER_INTERVAL_MS - (now - lastRenderTime));
+      }
+    };
 
     let streamDone = false;
     while (true) {
@@ -673,8 +729,7 @@ async function executeChatStream(url, payload) {
             break;
           }
           fullText += rawData.replace(/\\n/g, "\n");
-          contentEl.innerHTML = renderMarkdown(fullText);
-          scrollToBottom();
+          scheduleContentRender();
           continue;
         }
 
@@ -683,35 +738,21 @@ async function executeChatStream(url, payload) {
           streamDone = true;
           break;
         } else if (payloadData.type === "stage") {
-          const stageMsg = payloadData.text || payloadData.content || "";
-          contentEl.innerHTML = `
-            <div class="thinking-box" style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);opacity:0.95;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.08);border-left:3px solid var(--cyan);">
-              <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
-              <strong>${escHtml(stageMsg)}</strong>
-            </div>
-            ${fullText ? renderMarkdown(fullText) : ""}
-          `;
-          scrollToBottom();
+          stageMsg = payloadData.text || payloadData.content || "";
+          hasStage = true;
+          scheduleContentRender();
         } else if (payloadData.type === "thinking") {
           thinkingText += payloadData.text;
-          const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
-          contentEl.innerHTML = `
-            <div class="thinking-box" style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);opacity:0.8;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.05);border-left:2px solid var(--cyan);">
-              <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
-              ANALYZING: ${escHtml(snippet)}...
-            </div>
-            ${fullText ? renderMarkdown(fullText) : ""}
-          `;
-          scrollToBottom();
+          scheduleContentRender();
         } else if (payloadData.type === "content") {
           fullText += payloadData.text;
-          contentEl.innerHTML = renderMarkdown(fullText);
-          scrollToBottom();
+          scheduleContentRender();
         }
       }
 
       if (streamDone) break;
     }
+    scheduleContentRender(true);
     try { await reader.cancel(); } catch (_) {}
   } catch (e) {
     if (e.name === "AbortError") {
@@ -976,15 +1017,26 @@ function autoResizeTextarea(el) {
   el.style.height = Math.min(el.scrollHeight, 180) + "px";
 }
 
-function scrollToBottom(instant = false) {
+let _scrollRafId = null;
+function scrollToBottom(instant = false, duringStream = false) {
   const c = document.getElementById("messages-container");
   if (!c) return;
+  if (duringStream) {
+    if (!_scrollRafId) {
+      _scrollRafId = requestAnimationFrame(() => {
+        c.scrollTop = c.scrollHeight;
+        _scrollRafId = null;
+      });
+    }
+    return;
+  }
   const doScroll = () => {
     c.scrollTop = c.scrollHeight;
+    if (instant) return;
     const lastMsg = c.querySelector(".message:last-of-type, .message:last-child");
     if (lastMsg) {
       try {
-        lastMsg.scrollIntoView({ behavior: instant ? "auto" : "smooth", block: "end" });
+        lastMsg.scrollIntoView({ behavior: "smooth", block: "end" });
       } catch (_) {
         c.scrollTop = c.scrollHeight;
       }
@@ -992,8 +1044,6 @@ function scrollToBottom(instant = false) {
   };
   doScroll();
   requestAnimationFrame(doScroll);
-  setTimeout(doScroll, 40);
-  setTimeout(doScroll, 150);
 }
 
 // ─── Dashboard ─────────────────────────────────────────────────────────────
@@ -5053,6 +5103,35 @@ async function sendIdeMessage() {
     let accumulatedContent = "";
     let thinkingText = "";
 
+    // Throttled RAF render scheduler for IDE streaming
+    let ideRenderRafId = null;
+    let lastIdeRenderTime = 0;
+    const scheduleIdeRender = (force = false) => {
+      const flush = () => {
+        ideRenderRafId = null;
+        lastIdeRenderTime = performance.now();
+        if (bubbleContent) {
+          bubbleContent.innerHTML = renderMarkdown(accumulatedContent) + (force ? '' : '<span class="cursor-blink" style="display:inline-block;width:2px;height:1em;background:var(--cyan);vertical-align:text-bottom;margin-left:2px;animation:blink 1s infinite">▍</span>');
+        }
+        const s = document.getElementById("ide-chat-stream");
+        if (s) s.scrollTop = s.scrollHeight;
+      };
+      if (force) {
+        if (ideRenderRafId) { cancelAnimationFrame(ideRenderRafId); ideRenderRafId = null; }
+        flush();
+        return;
+      }
+      if (ideRenderRafId) return;
+      const now = performance.now();
+      if (now - lastIdeRenderTime >= 35) {
+        ideRenderRafId = requestAnimationFrame(flush);
+      } else {
+        ideRenderRafId = setTimeout(() => {
+          ideRenderRafId = requestAnimationFrame(flush);
+        }, 35 - (now - lastIdeRenderTime));
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -5085,7 +5164,8 @@ async function sendIdeMessage() {
             if (agentBadge) agentBadge.textContent = "CODEX ACTIVE";
             thinkingContainer.style.display = "flex";
             thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>Codex CLI started [Session: ${(ideState.codexSessionId || "active").slice(0, 8)}...]</strong>`;
-            document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+            const s = document.getElementById("ide-chat-stream");
+            if (s) s.scrollTop = s.scrollHeight;
 
           } else if (data.type === "turn.started") {
             if (agentBadge) agentBadge.textContent = "EXECUTING";
@@ -5117,8 +5197,7 @@ async function sendIdeMessage() {
               const msgText = item.text || "";
               if (msgText.trim()) {
                 accumulatedContent += (accumulatedContent ? "\n\n" : "") + msgText;
-                bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
-                document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+                scheduleIdeRender();
               }
             } else if (item.type === "error") {
               thinkingContainer.style.display = "flex";
@@ -5132,7 +5211,7 @@ async function sendIdeMessage() {
             if (data.files_modified && data.files_modified.length > 0) {
               const modChips = data.files_modified.map((f) => `<span class="ide-mod-chip" style="display:inline-block;padding:2px 6px;margin:2px;font-family:var(--font-mono);font-size:10px;background:rgba(0,255,180,0.1);border:1px solid rgba(0,255,180,0.3);border-radius:2px;color:var(--cyan)">📝 ${escHtml(f)}</span>`).join(" ");
               accumulatedContent += `\n\n**Files Modified:**\n${modChips}`;
-              bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
+              scheduleIdeRender(true);
 
               // Auto-refresh file explorer and git status
               refreshFileTree().catch(() => {});
@@ -5174,11 +5253,12 @@ async function sendIdeMessage() {
         } catch (e) {
           if (rawData && !rawData.startsWith("[DONE]")) {
             accumulatedContent += rawData;
-            bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
+            scheduleIdeRender();
           }
         }
       }
     }
+    scheduleIdeRender(true);
 
     if (!accumulatedContent.trim()) {
       bubbleContent.innerHTML = '<span style="color:var(--text-muted);font-style:italic">// CODEX EXECUTION COMPLETED</span>';

@@ -115,6 +115,7 @@ def build_system_message(
     is_coding = (category == "coding") or (category == "auto" and active_root and active_root.exists())
 
     if is_coding:
+        # ── 1. STATIC PREFIX (Cacheable across turns) ──────────────────────────
         # High-signal, autonomous engineering & companion prompt
         parts = [
             "You are Clanker, Ashmit's sharp, direct, witty, and autonomous AI partner and senior software engineer (inspired by TARS from Interstellar).",
@@ -140,13 +141,16 @@ def build_system_message(
             pers_foundation = obsidian_vault_service.get_personality_foundation()
             if pers_foundation:
                 parts.append(f"\n{pers_foundation}")
-            if user_query:
-                pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
-                if pers_guide:
-                    parts.append(f"\n{pers_guide}")
 
-        now = datetime.now()
-        parts.append(f"\nDate/Time: {now.strftime('%Y-%m-%d %H:%M')}")
+        # Coding tool descriptions (static prefix layer)
+        parts.append("\n## Tools\n" + registry.get_tool_descriptions_text(category="coding"))
+
+        # ── 2. DYNAMIC SUFFIX (Query and turn specific) ────────────────────────
+        # Dynamic personality mode if triggered by query
+        if obsidian_vault_service.is_available() and user_query:
+            pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
+            if pers_guide:
+                parts.append(f"\n{pers_guide}")
 
         # Active project context layer
         proj_context = get_active_project_context(db)
@@ -169,18 +173,17 @@ def build_system_message(
             if structured_context:
                 parts.append(f"\n{structured_context}")
 
-        # Coding tool descriptions (compact: ~1,800 chars instead of 18,600 chars)
-        parts.append("\n## Tools\n" + registry.get_tool_descriptions_text(category="coding"))
+        # Dynamic timestamp at the very end of system prompt (preserves prefix KV-cache)
+        now = datetime.now()
+        parts.append(f"\nDate/Time: {now.strftime('%Y-%m-%d %H:%M')}")
         return "\n".join(parts)
 
     # ── General Desktop Mode (when no active workspace is selected) ──────────
+    # ── 1. STATIC PREFIX (Cacheable across turns) ──────────────────────────────
     base_prompt = settings.get_system_prompt()
     parts = [base_prompt]
 
-    now = datetime.now()
-    parts.append(f"\n## Current Context\nDate/Time: {now.strftime('%A, %B %d, %Y — %H:%M')}")
-
-    # Layer 1 & 2: Core Behavioral Rules, Identity & Personality from Obsidian Brain
+    # Authoritative Core Rules & Personality Foundation from Obsidian Brain
     if obsidian_vault_service.is_available():
         core_rules = obsidian_vault_service.get_core_rules()
         if core_rules:
@@ -190,19 +193,22 @@ def build_system_message(
         if pers_foundation:
             parts.append(f"\n{pers_foundation}")
 
-        if user_query:
-            pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
-            if pers_guide:
-                parts.append(f"\n## Active Personality Mode\n{pers_guide}")
+    # Compact General Tool descriptions (static prefix layer)
+    parts.append("\n## Tools\n" + registry.get_tool_descriptions_text(category="general"))
 
-        if user_query:
-            vault_context = obsidian_vault_service.format_context_prompt(
-                user_query,
-                conversation_history=conversation_history,
-                budget_chars=settings.OBSIDIAN_CONTEXT_BUDGET_CHARS,
-            )
-            if vault_context:
-                parts.append(f"\n{vault_context}")
+    # ── 2. DYNAMIC SUFFIX (Query and turn specific) ────────────────────────────
+    if obsidian_vault_service.is_available() and user_query:
+        pers_guide = obsidian_vault_service.get_personality_guidance(user_query)
+        if pers_guide:
+            parts.append(f"\n## Active Personality Mode\n{pers_guide}")
+
+        vault_context = obsidian_vault_service.format_context_prompt(
+            user_query,
+            conversation_history=conversation_history,
+            budget_chars=settings.OBSIDIAN_CONTEXT_BUDGET_CHARS,
+        )
+        if vault_context:
+            parts.append(f"\n{vault_context}")
 
     # Layer 4: Operational Memories & Preferences from SQLite
     if user_query:
@@ -255,8 +261,9 @@ def build_system_message(
                 t_str = f" due {r.target_time.strftime('%Y-%m-%d %H:%M')}" if r.target_time else ""
                 parts.append(f"- [SPECIFIC{t_str}] {r.title}")
 
-    # Compact General Tool descriptions
-    parts.append("\n## Tools\n" + registry.get_tool_descriptions_text(category="general"))
+    # Dynamic timestamp at the very end of system prompt
+    now = datetime.now()
+    parts.append(f"\n## Current Context\nDate/Time: {now.strftime('%A, %B %d, %Y — %H:%M')}")
     return "\n".join(parts)
 
 
