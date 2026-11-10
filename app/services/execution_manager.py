@@ -93,13 +93,21 @@ class ExecutionManager:
         return True
 
     def cancel_task(self, task_id: str) -> bool:
-        """Cancel a running execution task."""
+        """Cancel a running execution task and terminate its process tree."""
+        cancelled = False
         if task_id in self._active_tasks:
             self._active_tasks[task_id] = False
-            event_service.publish("execution_cancelled", {"task_id": task_id})
-            logger.info(f"Cancellation registered for task {task_id}")
-            return True
-        return False
+            cancelled = True
+        for eng in self._engines.values():
+            if hasattr(eng, "cancel_task"):
+                try:
+                    if eng.cancel_task(task_id):
+                        cancelled = True
+                except Exception:
+                    pass
+        event_service.publish("execution_cancelled", {"task_id": task_id})
+        logger.info(f"Cancellation processed for task {task_id} (success: {cancelled})")
+        return cancelled
 
     async def execute_task(
         self,
@@ -166,6 +174,7 @@ class ExecutionManager:
         )
 
         try:
+            kwargs["task_id"] = task_id
             result = await engine.execute_task(
                 workspace_path=str(target_dir),
                 instruction=instruction,
@@ -250,6 +259,7 @@ class ExecutionManager:
         )
 
         try:
+            kwargs["task_id"] = task_id
             async for ev in engine.execute_task_stream(
                 workspace_path=str(target_dir),
                 instruction=instruction,

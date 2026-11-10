@@ -43,6 +43,9 @@ class CodexEngine(ExecutionEngine):
     def validate_workspace(self, workspace_path: str | Path) -> Path:
         return codex_service.validate_workspace(str(workspace_path))
 
+    def cancel_task(self, task_id: str) -> bool:
+        return codex_service.cancel_task(task_id)
+
     async def execute_task(
         self,
         workspace_path: str,
@@ -52,12 +55,16 @@ class CodexEngine(ExecutionEngine):
         **kwargs,
     ) -> Dict[str, Any]:
         sandbox_policy = kwargs.get("sandbox_policy", "workspace-write")
+        session_id = kwargs.get("session_id")
+        task_id = kwargs.get("task_id")
         res = await codex_service.execute_task(
             workspace_path=workspace_path,
             instruction=instruction,
             model=model,
             sandbox_policy=sandbox_policy,
             timeout_seconds=timeout_seconds,
+            session_id=session_id,
+            task_id=task_id,
         )
         res["engine"] = self.engine_id
         return res
@@ -71,12 +78,16 @@ class CodexEngine(ExecutionEngine):
     ) -> AsyncIterator[Dict[str, Any]]:
         sandbox_policy = kwargs.get("sandbox_policy", "workspace-write")
         timeout_seconds = kwargs.get("timeout_seconds", 240)
+        session_id = kwargs.get("session_id")
+        task_id = kwargs.get("task_id")
         async for ev in codex_service.execute_task_stream(
             workspace_path=workspace_path,
             instruction=instruction,
             model=model,
             sandbox_policy=sandbox_policy,
             timeout_seconds=timeout_seconds,
+            session_id=session_id,
+            task_id=task_id,
         ):
             if isinstance(ev, dict):
                 ev.setdefault("engine", self.engine_id)

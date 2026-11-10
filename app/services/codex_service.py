@@ -296,6 +296,26 @@ class CodexService:
         self._codex_bin: Optional[str] = None
         self._config_dir = Path.home() / ".codex"
         self._config_file = self._config_dir / "config.toml"
+        self._running_processes: Dict[str, asyncio.subprocess.Process] = {}
+
+    def cancel_task(self, task_id: str) -> bool:
+        """Cancel a running Codex CLI task by terminating its process tree."""
+        proc = self._running_processes.get(task_id)
+        if proc:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True,
+                    check=False,
+                )
+                return True
+            except Exception:
+                try:
+                    proc.kill()
+                    return True
+                except Exception:
+                    pass
+        return False
 
     def get_binary_path(self) -> Optional[str]:
         """Locate the codex executable in PATH or standard install locations."""
@@ -444,10 +464,12 @@ model_context_window = {context_window}
         model: Optional[str] = None,
         sandbox_policy: str = "workspace-write",
         timeout_seconds: int = 240,
+        session_id: Optional[str] = None,
+        task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Execute a non-interactive coding task via Codex CLI (`codex exec`).
-        Collects events, tool actions, and final summary.
+        Collects events, tool actions, session tracking, and final summary.
         """
         bin_path = self.get_binary_path()
         if not bin_path:
@@ -466,21 +488,32 @@ model_context_window = {context_window}
         # Ensure translation bridge is running for Ollama wire protocol compatibility
         bridge_url = _bridge_instance.ensure_running(ollama_url="http://127.0.0.1:11434")
 
-        cmd = [
-            bin_path,
-            "exec",
-            "--oss",
-            "--local-provider", "ollama",
-            "-c", "model_provider=ollama",
-            "-m", target_model,
-            "--cd", str(target_dir),
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--skip-git-repo-check",
-            "--json",
-            instruction,
-        ]
+        if session_id:
+            cmd = [
+                bin_path,
+                "exec",
+                "resume",
+                session_id,
+                instruction,
+                "--json",
+                "-m", target_model,
+            ]
+        else:
+            cmd = [
+                bin_path,
+                "exec",
+                "--oss",
+                "--local-provider", "ollama",
+                "-c", "model_provider=ollama",
+                "-m", target_model,
+                "--cd", str(target_dir),
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "--json",
+                instruction,
+            ]
 
-        logger.info(f"Launching Codex CLI in '{target_dir}' with model '{target_model}'")
+        logger.info(f"Launching Codex CLI in '{target_dir}' with model '{target_model}' (session: {session_id or 'new'})")
 
         env = os.environ.copy()
         env["CODEX_OSS_BASE_URL"] = bridge_url
@@ -489,6 +522,7 @@ model_context_window = {context_window}
         commands_run: List[str] = []
         agent_messages: List[str] = []
         usage: Dict[str, Any] = {}
+        captured_session_id = session_id
 
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -498,6 +532,8 @@ model_context_window = {context_window}
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+            if task_id:
+                self._running_processes[task_id] = proc
 
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
                 proc.communicate(),
@@ -517,7 +553,10 @@ model_context_window = {context_window}
                     events.append(ev)
                     ev_type = ev.get("type")
 
-                    if ev_type == "item.completed":
+                    if ev_type == "thread.started":
+                        captured_session_id = ev.get("thread_id") or captured_session_id
+
+                    elif ev_type == "item.completed":
                         item = ev.get("item", {})
                         item_type = item.get("type")
                         if item_type == "command_execution":
@@ -553,6 +592,7 @@ model_context_window = {context_window}
                 "exit_code": proc.returncode,
                 "workspace": str(target_dir),
                 "model": target_model,
+                "session_id": captured_session_id,
                 "summary": summary,
                 "commands": commands_run,
                 "files_modified": files_modified,
@@ -571,6 +611,7 @@ model_context_window = {context_window}
                 "success": False,
                 "error": f"Codex CLI execution timed out after {timeout_seconds} seconds.",
                 "workspace": str(target_dir),
+                "session_id": captured_session_id,
                 "events": events,
                 "commands": commands_run,
             }
@@ -580,9 +621,13 @@ model_context_window = {context_window}
                 "success": False,
                 "error": str(e),
                 "workspace": str(target_dir),
+                "session_id": captured_session_id,
                 "events": events,
                 "commands": commands_run,
             }
+        finally:
+            if task_id:
+                self._running_processes.pop(task_id, None)
 
     async def execute_task_stream(
         self,
@@ -591,6 +636,8 @@ model_context_window = {context_window}
         model: Optional[str] = None,
         sandbox_policy: str = "workspace-write",
         timeout_seconds: int = 240,
+        session_id: Optional[str] = None,
+        task_id: Optional[str] = None,
     ) -> AsyncIterator[Dict[str, Any]]:
         """
         Streaming variant: yields JSONL events in real-time as they are produced
@@ -607,29 +654,42 @@ model_context_window = {context_window}
 
         bridge_url = _bridge_instance.ensure_running(ollama_url="http://127.0.0.1:11434")
 
-        cmd = [
-            bin_path,
-            "exec",
-            "--oss",
-            "--local-provider", "ollama",
-            "-c", "model_provider=ollama",
-            "-m", target_model,
-            "--cd", str(target_dir),
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--skip-git-repo-check",
-            "--json",
-            instruction,
-        ]
+        if session_id:
+            cmd = [
+                bin_path,
+                "exec",
+                "resume",
+                session_id,
+                instruction,
+                "--json",
+                "-m", target_model,
+            ]
+        else:
+            cmd = [
+                bin_path,
+                "exec",
+                "--oss",
+                "--local-provider", "ollama",
+                "-c", "model_provider=ollama",
+                "-m", target_model,
+                "--cd", str(target_dir),
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "--json",
+                instruction,
+            ]
 
         yield {
             "type": "clanker.start",
             "workspace": str(target_dir),
             "model": target_model,
+            "session_id": session_id,
             "instruction": instruction,
         }
 
         env = os.environ.copy()
         env["CODEX_OSS_BASE_URL"] = bridge_url
+        captured_session_id = session_id
 
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -639,6 +699,8 @@ model_context_window = {context_window}
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+            if task_id:
+                self._running_processes[task_id] = proc
 
             assert proc.stdout is not None
             while True:
@@ -651,6 +713,9 @@ model_context_window = {context_window}
                 if line.startswith("{"):
                     try:
                         ev = json.loads(line)
+                        if ev.get("type") == "thread.started":
+                            captured_session_id = ev.get("thread_id") or captured_session_id
+                            yield {"type": "clanker.session", "session_id": captured_session_id}
                         yield ev
                     except json.JSONDecodeError:
                         yield {"type": "raw", "text": line}
@@ -667,11 +732,15 @@ model_context_window = {context_window}
                 "type": "clanker.complete",
                 "exit_code": proc.returncode,
                 "success": (proc.returncode == 0),
+                "session_id": captured_session_id,
                 "files_modified": files_modified,
             }
 
         except Exception as e:
             yield {"type": "error", "message": str(e)}
+        finally:
+            if task_id:
+                self._running_processes.pop(task_id, None)
 
 
 codex_service = CodexService()

@@ -34,6 +34,11 @@ class UnifiedExecuteRequest(BaseModel):
     model: Optional[str] = None
     timeout_seconds: Optional[int] = 240
     conversation_id: Optional[int] = None
+    session_id: Optional[str] = None
+
+
+class CancelExecutionRequest(BaseModel):
+    task_id: str
 
 class EngineSelectRequest(BaseModel):
     engine: str = Field(..., description="Engine ID: 'codex' or 'mini-swe'")
@@ -103,6 +108,7 @@ async def execute_unified_task(req: UnifiedExecuteRequest, db: Session = Depends
             model=req.model,
             timeout_seconds=req.timeout_seconds or 240,
             conversation_id=req.conversation_id,
+            session_id=req.session_id,
             db=db,
         )
         # Update Brain context note
@@ -120,6 +126,35 @@ async def execute_unified_task(req: UnifiedExecuteRequest, db: Session = Depends
     except Exception as e:
         logger.error(f"Task execution failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/execute/stream")
+async def stream_unified_execution(
+    instruction: str = Query(..., min_length=1),
+    workspace_path: Optional[str] = Query(None),
+    engine: Optional[str] = Query("codex"),
+    model: Optional[str] = Query(None),
+    session_id: Optional[str] = Query(None),
+):
+    """Stream live events from the active coding execution engine as Server-Sent Events (SSE)."""
+    async def event_generator():
+        async for ev in execution_manager.execute_task_stream(
+            instruction=instruction,
+            workspace_path=workspace_path,
+            engine_id=engine,
+            model=model,
+            session_id=session_id,
+        ):
+            yield f"data: {json.dumps(ev)}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
+@router.post("/execute/cancel")
+def cancel_execution_route(req: CancelExecutionRequest):
+    """Cancel a running execution task and kill its process tree."""
+    success = execution_manager.cancel_task(req.task_id)
+    return {"success": success, "task_id": req.task_id}
 
 
 @router.get("/events/stream")

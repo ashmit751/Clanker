@@ -2620,6 +2620,7 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
     }
   }
   ideState.activeWorkspace = folderPath;
+  ideState.codexSessionId = null;
   localStorage.setItem("clanker_last_workspace", folderPath);
   ideState.openTabs = [];
   ideState.activeTabPath = null;
@@ -5034,26 +5035,16 @@ async function sendIdeMessage() {
 
   ideState.currentAbortController = new AbortController();
 
-  const shouldDeliberate = Boolean(ideState.deliberation);
-
   try {
-    const resp = await fetch(`/api/chat/conversations/${ideState.conversationId}/send`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+    const streamUrl = `/api/integrations/execute/stream?instruction=${encodeURIComponent(text)}&workspace_path=${encodeURIComponent(ideState.activeWorkspace || "")}&engine=codex&model=${encodeURIComponent(modelChoice)}${ideState.codexSessionId ? `&session_id=${encodeURIComponent(ideState.codexSessionId)}` : ""}`;
+    const resp = await fetch(streamUrl, {
+      method: "GET",
       signal: ideState.currentAbortController.signal,
-      body: JSON.stringify({
-        message: promptPayload,
-        raw_user_message: text,
-        model: modelChoice,
-        deliberate: shouldDeliberate,
-        checkpoint_id: createdCheckpointId,
-        folder_path: ideState.activeWorkspace,
-      }),
     });
 
     if (!resp.ok) {
       const errDetail = await resp.text();
-      throw new Error(`Server error ${resp.status}: ${errDetail}`);
+      throw new Error(`Codex engine error ${resp.status}: ${errDetail}`);
     }
 
     const reader = resp.body.getReader();
@@ -5080,57 +5071,105 @@ async function sendIdeMessage() {
 
         try {
           const data = JSON.parse(rawData);
-          if (data.type === "stage") {
-            const stageText = data.text || data.content || "";
-            if (agentBadge) agentBadge.textContent = stageText.toUpperCase();
+
+          if (data.task_id) {
+            ideState.currentTaskId = data.task_id;
+          }
+
+          if (data.session_id) {
+            ideState.codexSessionId = data.session_id;
+          }
+
+          if (data.type === "thread.started" || data.type === "clanker.start") {
+            if (data.thread_id) ideState.codexSessionId = data.thread_id;
+            if (agentBadge) agentBadge.textContent = "CODEX ACTIVE";
             thinkingContainer.style.display = "flex";
-            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>${escHtml(stageText)}</strong>`;
+            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>Codex CLI started [Session: ${(ideState.codexSessionId || "active").slice(0, 8)}...]</strong>`;
             document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
-          } else if (data.type === "thinking") {
-            const tText = data.text !== undefined ? data.text : (data.content || "");
-            thinkingText += tText;
+
+          } else if (data.type === "turn.started") {
+            if (agentBadge) agentBadge.textContent = "EXECUTING";
             thinkingContainer.style.display = "flex";
-            if (tText.includes("💻 Terminal: executing") || tText.includes("executing `")) {
-              if (agentBadge) agentBadge.textContent = "EXECUTING TERMINAL";
-              const cmdMatch = tText.match(/executing `([^`]+)`/);
-              const executedCmd = cmdMatch ? cmdMatch[1] : tText;
-              const normCmd = normalizeCommandForTerminal(executedCmd);
-              ideState._lastExecutedCommand = executedCmd;
+            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>Codex analyzing and preparing workspace actions...</strong>`;
+
+          } else if (data.type === "item.completed") {
+            const item = data.item || {};
+            if (item.type === "command_execution") {
+              const cmd = item.command || "";
+              if (agentBadge) agentBadge.textContent = "RUNNING COMMAND";
+              thinkingContainer.style.display = "flex";
+              thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>$ ${escHtml(cmd.slice(0, 80))}</strong>`;
               const activeTerm = ideState.terminalSessions.find((s) => s.session_id === ideState.activeTerminalSessionId);
               if (activeTerm && activeTerm.xterm) {
-                activeTerm.xterm.write(`\r\n\x1b[36m[CLANKER AGENT] $ ${normCmd}\x1b[0m\r\n`);
+                activeTerm.xterm.write(`\r\n\x1b[36m[CODEX] $ ${cmd}\x1b[0m\r\n`);
               }
               const termLog = document.getElementById("ide-terminal-log");
               if (termLog) {
-                const timeStr = new Date().toLocaleTimeString();
-                termLog.textContent += `\n[${timeStr}] [CLANKER AGENT] $ ${normCmd}\n`;
+                termLog.textContent += `\n[${new Date().toLocaleTimeString()}] [CODEX] $ ${cmd}\n`;
                 termLog.scrollTop = termLog.scrollHeight;
               }
-            } else if (tText.includes("Executing directive:")) {
-              if (agentBadge) agentBadge.textContent = "EXECUTING DIRECTIVE";
-            } else {
-              if (agentBadge) agentBadge.textContent = "PLANNING";
+            } else if (item.type === "file_change") {
+              const fPath = item.path || "";
+              if (agentBadge) agentBadge.textContent = "MODIFYING FILE";
+              thinkingContainer.style.display = "flex";
+              thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>Modifying: ${escHtml(fPath)}</strong>`;
+            } else if (item.type === "agent_message") {
+              const msgText = item.text || "";
+              if (msgText.trim()) {
+                accumulatedContent += (accumulatedContent ? "\n\n" : "") + msgText;
+                bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
+                document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
+              }
+            } else if (item.type === "error") {
+              thinkingContainer.style.display = "flex";
+              thinkingContainer.innerHTML = `<span style="color:var(--yellow)">⚠ ${escHtml(item.message || "Warning in execution")}</span>`;
             }
-            const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
-            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> ANALYZING: ${escHtml(snippet)}...`;
-            document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
-          } else if (data.type === "content") {
-            const cText = data.text !== undefined ? data.text : (data.content || "");
-            accumulatedContent += cText;
-            if (agentBadge) agentBadge.textContent = "SYNTHESIZING";
-            bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
-            document.getElementById("ide-chat-stream")?.scrollTo({ top: 999999, behavior: "smooth" });
 
-            // Auto-detect local website URLs (e.g. http://localhost:3000, http://127.0.0.1:5173) and open in Preview
-            const urlMatch = accumulatedContent.match(/https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/[^\s)\]]*)?/i);
-            if (urlMatch && !ideState._autoOpenedPreview) {
-              ideState._autoOpenedPreview = true;
-              const detectedUrl = urlMatch[0];
-              openPreviewDrawerTab(detectedUrl);
-              toast(`Dev server active: ${detectedUrl}`, "success");
+          } else if (data.type === "clanker.complete") {
+            if (agentBadge) agentBadge.textContent = data.success ? "COMPLETED" : "FAILED";
+            if (data.session_id) ideState.codexSessionId = data.session_id;
+
+            if (data.files_modified && data.files_modified.length > 0) {
+              const modChips = data.files_modified.map((f) => `<span class="ide-mod-chip" style="display:inline-block;padding:2px 6px;margin:2px;font-family:var(--font-mono);font-size:10px;background:rgba(0,255,180,0.1);border:1px solid rgba(0,255,180,0.3);border-radius:2px;color:var(--cyan)">📝 ${escHtml(f)}</span>`).join(" ");
+              accumulatedContent += `\n\n**Files Modified:**\n${modChips}`;
+              bubbleContent.innerHTML = renderMarkdown(accumulatedContent);
+
+              // Auto-refresh file explorer and git status
+              refreshFileTree().catch(() => {});
+              refreshGitStatus().catch(() => {});
+
+              // Reload currently active editor tab if its file was touched by Codex
+              if (ideState.activeTabPath) {
+                const currentActive = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+                if (currentActive) {
+                  API.get(`/api/workspace/file?file_path=${encodeURIComponent(currentActive.path)}`)
+                    .then((fresh) => {
+                      if (fresh && fresh.content !== undefined) {
+                        currentActive.content = fresh.content;
+                        currentActive.originalContent = fresh.content;
+                        currentActive.isDirty = false;
+                        if (ideState.monacoEditor) {
+                          ideState.monacoEditor.setValue(fresh.content);
+                        } else {
+                          const fb = document.getElementById("fallback-editor-textarea");
+                          if (fb) fb.value = fresh.content;
+                        }
+                        renderIdeTabs();
+                      }
+                    })
+                    .catch(() => {});
+                }
+              }
+
+              // Refresh live preview iframe if web files were touched
+              const hasWebFiles = data.files_modified.some((f) => /\.(html|css|js|jsx|tsx|vue)$/i.test(f));
+              if (hasWebFiles) {
+                setTimeout(() => refreshPreviewFrame(), 500);
+              }
             }
+
           } else if (data.type === "error") {
-            bubbleContent.innerHTML = `<span style="color:var(--red)">⚠ ${escHtml(data.text || data.content || "Error")}</span>`;
+            bubbleContent.innerHTML += `<div style="color:var(--crimson);margin-top:6px">⚠ ${escHtml(data.message || data.error || "Execution error")}</div>`;
           }
         } catch (e) {
           if (rawData && !rawData.startsWith("[DONE]")) {
@@ -5142,22 +5181,23 @@ async function sendIdeMessage() {
     }
 
     if (!accumulatedContent.trim()) {
-      bubbleContent.innerHTML = '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
+      bubbleContent.innerHTML = '<span style="color:var(--text-muted);font-style:italic">// CODEX EXECUTION COMPLETED</span>';
     }
-
-    // Terminal tool calls are executed reliably and safely on the backend via the Claude-Code-style agent loop.
-    // Conversational text and markdown code snippets are never blindly auto-executed in PowerShell.
   } catch (err) {
     if (err.name === "AbortError") {
       bubbleContent.innerHTML += `<div style="color:var(--crimson);font-family:var(--font-mono);font-size:11px;margin-top:6px">[TASK INTERRUPTED BY USER]</div>`;
     } else {
-      bubbleContent.innerHTML = `<span style="color:var(--red)">Error: ${escHtml(err.message)}</span>`;
+      bubbleContent.innerHTML = `<span style="color:var(--red)">Codex error: ${escHtml(err.message)}</span>`;
     }
   } finally {
     ideState.isAssistantBusy = false;
-    ideState._autoOpenedPreview = false;
+    ideState.currentTaskId = null;
     ideState.currentAbortController = null;
     const sendBtn = document.getElementById("ide-send-btn");
+    if (sendBtn) sendBtn.disabled = false;
+    if (abortBtn) abortBtn.style.display = "none";
+    if (agentBadge) agentBadge.textContent = "IDLE";
+  }
     if (sendBtn) sendBtn.disabled = false;
     if (abortBtn) abortBtn.style.display = "none";
     if (agentBadge) {
@@ -5602,12 +5642,15 @@ async function undoWorkspaceToMessage(row) {
 }
 
 function abortIdeTask() {
+  if (ideState.currentTaskId) {
+    API.post("/api/integrations/execute/cancel", { task_id: ideState.currentTaskId }).catch(() => {});
+  }
   if (ideState.currentAbortController) {
     ideState.currentAbortController.abort();
     ideState.currentAbortController = null;
-    toast("AI task generation aborted", "info");
+    toast("Codex execution cancelled", "info");
     const agentBadge = document.getElementById("ide-agent-state");
-    if (agentBadge) agentBadge.textContent = "ABORTED";
+    if (agentBadge) agentBadge.textContent = "CANCELLED";
     ideState.isAssistantBusy = false;
     const sendBtn = document.getElementById("ide-send-btn");
     if (sendBtn) sendBtn.disabled = false;
