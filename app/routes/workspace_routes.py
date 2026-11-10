@@ -677,6 +677,8 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
                 cols = msg.get("cols", 80)
                 rows = msg.get("rows", 24)
                 terminal_service.resize(session_id, cols, rows)
+            elif mtype == "ping":
+                await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
         pass
     except Exception as e:

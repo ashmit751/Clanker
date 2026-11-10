@@ -138,16 +138,30 @@ async def stream_unified_execution(
 ):
     """Stream live events from the active coding execution engine as Server-Sent Events (SSE)."""
     async def event_generator():
-        async for ev in execution_manager.execute_task_stream(
-            instruction=instruction,
-            workspace_path=workspace_path,
-            engine_id=engine,
-            model=model,
-            session_id=session_id,
-        ):
-            yield f"data: {json.dumps(ev)}\n\n"
+        try:
+            async for ev in execution_manager.execute_task_stream(
+                instruction=instruction,
+                workspace_path=workspace_path,
+                engine_id=engine,
+                model=model,
+                session_id=session_id,
+            ):
+                yield f"data: {json.dumps(ev)}\n\n"
+        except Exception as e:
+            logger.error(f"Stream unified execution failed: {e}", exc_info=True)
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+        finally:
+            yield "data: [DONE]\n\n"
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/execute/cancel")

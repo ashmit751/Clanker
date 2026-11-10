@@ -24,6 +24,17 @@ logger = get_logger(__name__)
 
 # ─── 1. Tool Call Parser for Ollama Responses ──────────────────────────────
 
+def is_valid_uuid(val: Any) -> bool:
+    """Check if value is a valid UUID string."""
+    if not val:
+        return False
+    try:
+        uuid.UUID(str(val))
+        return True
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
 def parse_tool_call_flexible(text: str) -> Tuple[Optional[str], Optional[str]]:
     """
     Robustly extract tool name and arguments from a model response string,
@@ -488,17 +499,23 @@ model_context_window = {context_window}
         # Ensure translation bridge is running for Ollama wire protocol compatibility
         bridge_url = _bridge_instance.ensure_running(ollama_url="http://127.0.0.1:11434")
 
-        if session_id:
+        valid_session = is_valid_uuid(session_id)
+        if valid_session:
             cmd = [
                 bin_path,
                 "exec",
                 "resume",
-                session_id,
+                str(session_id),
                 instruction,
                 "--json",
                 "-m", target_model,
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "-c", "model_provider=ollama",
+                "--all",
             ]
         else:
+            session_id = None
             cmd = [
                 bin_path,
                 "exec",
@@ -527,6 +544,7 @@ model_context_window = {context_window}
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
+                cwd=str(target_dir),
                 env=env,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
@@ -654,17 +672,23 @@ model_context_window = {context_window}
 
         bridge_url = _bridge_instance.ensure_running(ollama_url="http://127.0.0.1:11434")
 
-        if session_id:
+        valid_session = is_valid_uuid(session_id)
+        if valid_session:
             cmd = [
                 bin_path,
                 "exec",
                 "resume",
-                session_id,
+                str(session_id),
                 instruction,
                 "--json",
                 "-m", target_model,
+                "--dangerously-bypass-approvals-and-sandbox",
+                "--skip-git-repo-check",
+                "-c", "model_provider=ollama",
+                "--all",
             ]
         else:
+            session_id = None
             cmd = [
                 bin_path,
                 "exec",
@@ -694,6 +718,7 @@ model_context_window = {context_window}
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
+                cwd=str(target_dir),
                 env=env,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
@@ -701,6 +726,17 @@ model_context_window = {context_window}
             )
             if task_id:
                 self._running_processes[task_id] = proc
+
+            async def drain_stderr():
+                try:
+                    if proc.stderr:
+                        data = await proc.stderr.read()
+                        return data.decode("utf-8", errors="replace").strip()
+                except Exception:
+                    return ""
+                return ""
+
+            stderr_task = asyncio.create_task(drain_stderr())
 
             assert proc.stdout is not None
             while True:
@@ -723,6 +759,12 @@ model_context_window = {context_window}
                     yield {"type": "raw", "text": line}
 
             await proc.wait()
+            stderr_out = await stderr_task
+            if proc.returncode != 0:
+                err_msg = stderr_out or f"Codex process exited with status {proc.returncode}"
+                logger.warning(f"Codex process error: {err_msg}")
+                yield {"type": "error", "message": err_msg}
+
             after_snapshot = self._snapshot_workspace_files(target_dir)
             files_modified = sorted([
                 f for f, mt in after_snapshot.items()
@@ -734,6 +776,7 @@ model_context_window = {context_window}
                 "success": (proc.returncode == 0),
                 "session_id": captured_session_id,
                 "files_modified": files_modified,
+                "error": stderr_out if proc.returncode != 0 else None,
             }
 
         except Exception as e:

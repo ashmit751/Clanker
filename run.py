@@ -41,6 +41,17 @@ if __name__ == "__main__":
         "app.main:app",
         host=settings.APP_HOST,
         port=settings.APP_PORT,
-        reload=True,
+        reload=settings.APP_DEBUG,
+        reload_dirs=["app"] if settings.APP_DEBUG else None,
+        reload_excludes=[
+            "data/*",
+            "logs/*",
+            "brain/*",
+            "scratch/*",
+            "*.db*",
+            "*.sqlite*",
+            "*.log",
+            "clanker-agent-sandbox/*",
+        ] if settings.APP_DEBUG else None,
         log_level=settings.APP_LOG_LEVEL.lower(),
     )

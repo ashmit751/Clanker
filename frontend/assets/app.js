@@ -3551,37 +3551,60 @@ function attachInteractiveTerminalSession(sessionInfo) {
   // Setup WebSocket connection
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}/api/workspace/terminal/session/${sessionId}/ws`;
-  const ws = new WebSocket(wsUrl);
+  let ws = null;
+  let heartbeatTimer = null;
+  let isManuallyClosed = false;
 
-  ws.onopen = () => {
-    try {
-      fitAddon.fit();
-      const dims = fitAddon.proposeDimensions();
-      if (dims) {
-        ws.send(JSON.stringify({ type: "resize", cols: dims.cols, rows: dims.rows }));
+  function connectWs() {
+    ws = new WebSocket(wsUrl);
+
+    ws.onopen = () => {
+      try {
+        fitAddon.fit();
+        const dims = fitAddon.proposeDimensions();
+        if (dims) {
+          ws.send(JSON.stringify({ type: "resize", cols: dims.cols, rows: dims.rows }));
+        }
+      } catch (_) {}
+
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      heartbeatTimer = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 15000);
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "output" && msg.data) {
+          term.write(msg.data);
+        } else if (msg.type === "exit") {
+          term.write(`\r\n\x1b[33m[Process exited with code ${msg.code}]\x1b[0m\r\n`);
+        } else if (msg.type === "pong") {
+          // Heartbeat acknowledged
+        }
+      } catch (_) {
+        term.write(event.data);
       }
-    } catch (_) {}
-  };
+    };
 
-  ws.onmessage = (event) => {
-    try {
-      const msg = JSON.parse(event.data);
-      if (msg.type === "output" && msg.data) {
-        term.write(msg.data);
-      } else if (msg.type === "exit") {
-        term.write(`\r\n\x1b[33m[Process exited with code ${msg.code}]\x1b[0m\r\n`);
+    ws.onclose = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
       }
-    } catch (_) {
-      term.write(event.data);
-    }
-  };
+      if (!isManuallyClosed) {
+        term.write("\r\n\x1b[31m[Terminal session disconnected]\x1b[0m\r\n");
+      }
+    };
+  }
 
-  ws.onclose = () => {
-    term.write("\r\n\x1b[31m[Terminal session disconnected]\x1b[0m\r\n");
-  };
+  connectWs();
 
   term.onData((data) => {
-    if (ws.readyState === WebSocket.OPEN) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "input", data }));
     }
   });
@@ -3596,6 +3619,11 @@ function attachInteractiveTerminalSession(sessionInfo) {
     fitAddon: fitAddon,
     ws: ws,
     container: sessionDiv,
+    close: () => {
+      isManuallyClosed = true;
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (ws) ws.close();
+    },
   };
 
   ideState.terminalSessions.push(sessionObj);
@@ -3653,7 +3681,8 @@ async function killTerminalSession(sessionId) {
   if (idx === -1) return;
   const s = ideState.terminalSessions[idx];
   try {
-    if (s.ws) s.ws.close();
+    if (s.close) s.close();
+    else if (s.ws) s.ws.close();
     if (s.xterm) s.xterm.dispose();
     if (s.container) s.container.remove();
     await API.delete(`/api/workspace/terminal/session/${sessionId}`);
@@ -4815,18 +4844,28 @@ async function loadIdeModels() {
     const sel = document.getElementById("ide-assistant-model");
     if (!sel) return;
     sel.innerHTML = "";
+
+    const savedCoder = localStorage.getItem("clanker_ide_coding_model");
+    let defaultCoder = savedCoder;
+    if (!defaultCoder) {
+      const coderModel = models.find(m => m.name === "qwen2.5-coder:7b")
+        || models.find(m => m.name.toLowerCase().includes("coder"))
+        || models[0];
+      defaultCoder = coderModel ? coderModel.name : (models[0] ? models[0].name : "");
+    }
+
     models.forEach((m) => {
       const opt = document.createElement("option");
       opt.value = m.name;
       opt.textContent = m.name;
-      if (m.name.includes("qwen") && !ideState.selectedModel) {
+      if (m.name === defaultCoder) {
         opt.selected = true;
         ideState.selectedModel = m.name;
       }
       sel.appendChild(opt);
     });
     if (!ideState.selectedModel && models.length > 0) {
-      ideState.selectedModel = models[0].name;
+      ideState.selectedModel = defaultCoder || models[0].name;
     }
   } catch (err) {
     console.warn("Failed to load models for IDE assistant:", err);
@@ -5104,7 +5143,9 @@ async function sendIdeMessage() {
   ideState.currentAbortController = new AbortController();
 
   try {
-    const streamUrl = `/api/integrations/execute/stream?instruction=${encodeURIComponent(text)}&workspace_path=${encodeURIComponent(ideState.activeWorkspace || "")}&engine=codex&model=${encodeURIComponent(modelChoice)}${ideState.codexSessionId ? `&session_id=${encodeURIComponent(ideState.codexSessionId)}` : ""}`;
+    const isUuid = ideState.codexSessionId && /^[0-9a-f-]{36}$/i.test(ideState.codexSessionId);
+    const sessionParam = isUuid ? `&session_id=${encodeURIComponent(ideState.codexSessionId)}` : "";
+    const streamUrl = `/api/integrations/execute/stream?instruction=${encodeURIComponent(text)}&workspace_path=${encodeURIComponent(ideState.activeWorkspace || "")}&engine=codex&model=${encodeURIComponent(modelChoice)}${sessionParam}`;
     const resp = await fetch(streamUrl, {
       method: "GET",
       signal: ideState.currentAbortController.signal,
@@ -5173,15 +5214,18 @@ async function sendIdeMessage() {
             ideState.currentTaskId = data.task_id;
           }
 
-          if (data.session_id) {
+          if (data.session_id && /^[0-9a-f-]{36}$/i.test(data.session_id)) {
             ideState.codexSessionId = data.session_id;
           }
 
           if (data.type === "thread.started" || data.type === "clanker.start") {
-            if (data.thread_id) ideState.codexSessionId = data.thread_id;
+            if (data.thread_id && /^[0-9a-f-]{36}$/i.test(data.thread_id)) {
+              ideState.codexSessionId = data.thread_id;
+            }
             if (agentBadge) agentBadge.textContent = "CODEX ACTIVE";
             thinkingContainer.style.display = "flex";
-            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>Codex CLI started [Session: ${(ideState.codexSessionId || "active").slice(0, 8)}...]</strong>`;
+            const sessionDisplay = (ideState.codexSessionId ? ideState.codexSessionId.slice(0, 8) + "..." : "new");
+            thinkingContainer.innerHTML = `<span class="pulse-dot"></span> <strong>Codex CLI started [Session: ${sessionDisplay}]</strong>`;
             const s = document.getElementById("ide-chat-stream");
             if (s) s.scrollTop = s.scrollHeight;
 
@@ -5224,7 +5268,9 @@ async function sendIdeMessage() {
 
           } else if (data.type === "clanker.complete") {
             if (agentBadge) agentBadge.textContent = data.success ? "COMPLETED" : "FAILED";
-            if (data.session_id) ideState.codexSessionId = data.session_id;
+            if (data.session_id && /^[0-9a-f-]{36}$/i.test(data.session_id)) {
+              ideState.codexSessionId = data.session_id;
+            }
 
             if (data.files_modified && data.files_modified.length > 0) {
               const modChips = data.files_modified.map((f) => `<span class="ide-mod-chip" style="display:inline-block;padding:2px 6px;margin:2px;font-family:var(--font-mono);font-size:10px;background:rgba(0,255,180,0.1);border:1px solid rgba(0,255,180,0.3);border-radius:2px;color:var(--cyan)">📝 ${escHtml(f)}</span>`).join(" ");
@@ -5292,10 +5338,6 @@ async function sendIdeMessage() {
     ideState.currentTaskId = null;
     ideState.currentAbortController = null;
     const sendBtn = document.getElementById("ide-send-btn");
-    if (sendBtn) sendBtn.disabled = false;
-    if (abortBtn) abortBtn.style.display = "none";
-    if (agentBadge) agentBadge.textContent = "IDLE";
-  }
     if (sendBtn) sendBtn.disabled = false;
     if (abortBtn) abortBtn.style.display = "none";
     if (agentBadge) {
@@ -5376,6 +5418,7 @@ async function sendIdeMessage() {
         })
         .catch(() => {});
     }
+  }
   }
 
 async function loadIdeConversationForWorkspace(folderPath) {
