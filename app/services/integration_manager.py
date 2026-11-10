@@ -20,51 +20,22 @@ class IntegrationManager:
     """
 
     def __init__(self):
-        self._active_engine: str = "codex"
+        pass
 
     def get_active_engine(self) -> str:
         """Return the currently selected coding execution engine ('codex' or 'mini-swe')."""
-        return self._active_engine
+        from app.services.execution_manager import execution_manager
+        return execution_manager.get_active_engine()
 
     def set_active_engine(self, engine: str) -> bool:
         """Set the active coding engine."""
-        normalized = engine.strip().lower()
-        if normalized in ("codex", "openai-codex", "codex-cli"):
-            self._active_engine = "codex"
-            logger.info("Active coding engine switched to: codex")
-            return True
-        elif normalized in ("mini-swe", "mini-swe-agent", "miniswe", "swe-agent"):
-            self._active_engine = "mini-swe"
-            logger.info("Active coding engine switched to: mini-swe")
-            return True
-        else:
-            raise ValueError(f"Unknown coding engine: '{engine}'. Supported: 'codex', 'mini-swe'")
+        from app.services.execution_manager import execution_manager
+        return execution_manager.set_active_engine(engine)
 
     def get_available_engines(self) -> List[Dict[str, Any]]:
         """List available coding execution engines and their readiness status."""
-        codex_st = codex_service.get_status()
-        mini_swe_st = mini_swe_service.get_status()
-
-        return [
-            {
-                "id": "codex",
-                "name": "OpenAI Codex CLI",
-                "installed": codex_st.get("installed", False),
-                "ready": codex_st.get("ollama_ready", False) and codex_st.get("installed", False),
-                "version": codex_st.get("version"),
-                "configured_model": codex_st.get("configured_model"),
-                "is_active": (self._active_engine == "codex"),
-            },
-            {
-                "id": "mini-swe",
-                "name": "mini-SWE-agent",
-                "installed": mini_swe_st.get("installed", False),
-                "ready": mini_swe_st.get("ready", False),
-                "version": mini_swe_st.get("version"),
-                "configured_model": mini_swe_st.get("configured_model"),
-                "is_active": (self._active_engine == "mini-swe"),
-            },
-        ]
+        from app.services.execution_manager import execution_manager
+        return execution_manager.get_registered_engines()
 
     def get_all_status(self) -> Dict[str, Any]:
         """Aggregate real-time status across all integrated engines."""
@@ -84,7 +55,7 @@ class IntegrationManager:
 
         return {
             "ready": all_ready,
-            "active_engine": self._active_engine,
+            "active_engine": self.get_active_engine(),
             "available_engines": self.get_available_engines(),
             "active_workspace": {
                 "configured": bool(active_ws and active_ws.exists()),

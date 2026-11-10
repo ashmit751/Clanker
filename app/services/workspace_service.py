@@ -227,30 +227,30 @@ class WorkspaceService:
     def set_active_workspace(self, folder_path: str):
         """Set the active workspace path currently open in CLANKER CODE."""
         try:
-            p = Path(folder_path).resolve()
-            if p.exists() and p.is_dir():
-                self.active_workspace_path = str(p)
-                self._persist_active_workspace(str(p))
-                from app.services.workspace_manager import workspace_manager
-                workspace_manager.persist_active_workspace(p)
-                logger.info(f"Set authoritative active workspace to: {p}")
+            from app.services.project_manager_service import project_manager_service
+            _, canonical = project_manager_service.set_active_workspace(folder_path)
+            self.active_workspace_path = str(canonical)
+            logger.info(f"Set authoritative active workspace to: {canonical}")
         except Exception as e:
             logger.warning(f"Failed to set active workspace {folder_path}: {e}")
 
     def get_active_workspace(self) -> Path:
         """Get the active workspace root Path."""
-        if self.active_workspace_path:
-            p = Path(self.active_workspace_path).resolve()
-            if p.exists() and p.is_dir():
-                return p
-        # Check persisted file
-        p_str = self._load_initial_active_workspace()
-        if p_str:
-            p = Path(p_str).resolve()
-            if p.exists() and p.is_dir():
-                self.active_workspace_path = str(p)
-                return p
-        return Path(os.getcwd()).resolve()
+        try:
+            from app.services.project_manager_service import project_manager_service
+            return project_manager_service.get_active_workspace()
+        except Exception:
+            if self.active_workspace_path:
+                p = Path(self.active_workspace_path).resolve()
+                if p.exists() and p.is_dir():
+                    return p
+            p_str = self._load_initial_active_workspace()
+            if p_str:
+                p = Path(p_str).resolve()
+                if p.exists() and p.is_dir():
+                    self.active_workspace_path = str(p)
+                    return p
+            return Path(os.getcwd()).resolve()
 
     def _get_allowed_roots(self, db: Optional[Session] = None) -> List[Path]:
         """Collect all approved roots strictly from active workspace and registered projects."""

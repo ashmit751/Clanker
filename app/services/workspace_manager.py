@@ -68,19 +68,29 @@ class WorkspaceManager:
             logger.warning(f"Failed to persist active workspace: {e}")
 
     def get_active_workspace(self) -> Path:
-        """Get canonical active workspace path."""
-        if self._active_workspace.exists():
-            return self._active_workspace
-        return Path(os.getcwd()).resolve()
+        """Get canonical active workspace path from authoritative project manager."""
+        try:
+            from app.services.project_manager_service import project_manager_service
+            return project_manager_service.get_active_workspace()
+        except Exception:
+            if self._active_workspace.exists():
+                return self._active_workspace
+            return Path(os.getcwd()).resolve()
 
     def set_active_workspace(self, target_path: str | Path) -> Path:
-        """Set and persist the active workspace."""
+        """Set and persist the active workspace via authoritative project manager."""
         p = Path(target_path).resolve()
         if not p.exists():
             p.mkdir(parents=True, exist_ok=True)
-        self.persist_active_workspace(p)
-        logger.info(f"Active workspace set to: {p}")
-        return p
+        try:
+            from app.services.project_manager_service import project_manager_service
+            _, canonical = project_manager_service.set_active_workspace(p)
+            self._active_workspace = canonical
+            return canonical
+        except Exception:
+            self.persist_active_workspace(p)
+            logger.info(f"Active workspace set to: {p}")
+            return p
 
     def get_default_projects_root(self) -> Path:
         """Return the safe default parent directory where new projects are created."""
