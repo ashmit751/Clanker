@@ -27,7 +27,8 @@ logger = get_logger(__name__)
 def parse_tool_call_flexible(text: str) -> Tuple[Optional[str], Optional[str]]:
     """
     Robustly extract tool name and arguments from a model response string,
-    handling markdown blocks, valid JSON, and unescaped quote edge-cases.
+    handling markdown blocks, valid JSON, Windows backslashes, and quote edge-cases.
+    Always guarantees that returned arguments string is strictly valid JSON.
     """
     text = text.strip()
     if text.startswith("```"):
@@ -42,8 +43,18 @@ def parse_tool_call_flexible(text: str) -> Tuple[Optional[str], Optional[str]]:
     try:
         data = json.loads(text)
         if isinstance(data, dict) and "name" in data:
+            name = data["name"]
             args = data.get("arguments", {})
-            return data["name"], json.dumps(args) if isinstance(args, dict) else str(args)
+            if isinstance(args, dict):
+                return name, json.dumps(args)
+            elif isinstance(args, str):
+                try:
+                    parsed = json.loads(args)
+                    if isinstance(parsed, dict):
+                        return name, json.dumps(parsed)
+                except Exception:
+                    pass
+                return name, json.dumps({"cmd": args} if "exec" in name else {"input": args})
     except Exception:
         pass
 
@@ -53,13 +64,23 @@ def parse_tool_call_flexible(text: str) -> Tuple[Optional[str], Optional[str]]:
         return None, None
     name = name_m.group(1)
 
-    args_m = re.search(r'"arguments"\s*:\s*(\{.*\})', text, re.DOTALL)
+    args_m = re.search(r'"arguments"\s*:\s*(\{.*?\}(?=\s*\}|\s*,|\s*$))', text, re.DOTALL)
+    if not args_m:
+        args_m = re.search(r'"arguments"\s*:\s*(\{.*\})', text, re.DOTALL)
+
     if args_m:
         raw_args = args_m.group(1)
         try:
             parsed_args = json.loads(raw_args)
             return name, json.dumps(parsed_args)
         except Exception:
+            # Fix unescaped backslashes in Windows paths
+            fixed_args = re.sub(r'\\(?![/"\\bfnrtu])', r'\\\\', raw_args)
+            try:
+                parsed_args = json.loads(fixed_args)
+                return name, json.dumps(parsed_args)
+            except Exception:
+                pass
             cmd_m = re.search(r'"cmd"\s*:\s*"((?:\\.|[^"\\])*)"', raw_args)
             if cmd_m:
                 return name, json.dumps({"cmd": cmd_m.group(1)})
@@ -67,7 +88,7 @@ def parse_tool_call_flexible(text: str) -> Tuple[Optional[str], Optional[str]]:
             if cmd_m2:
                 cmd_val = cmd_m2.group(1).rstrip('"} \n\r')
                 return name, json.dumps({"cmd": cmd_val})
-            return name, raw_args
+            return name, json.dumps({"cmd": raw_args} if "exec" in name else {"input": raw_args})
 
     return None, None
 
@@ -88,6 +109,27 @@ class CodexOllamaBridgeHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(length)
+
+        try:
+            body_json = json.loads(body.decode("utf-8", errors="replace"))
+            # Check if any messages/items have unescaped or malformed function call arguments
+            for item in body_json.get("input", []):
+                if item.get("type") == "function_call":
+                    args = item.get("arguments", "")
+                    if isinstance(args, str):
+                        try:
+                            json.loads(args)
+                        except Exception:
+                            # Sanitize unescaped Windows backslashes in arguments
+                            sanitized = args.replace("\\", "\\\\")
+                            try:
+                                json.loads(sanitized)
+                                item["arguments"] = sanitized
+                            except Exception:
+                                pass
+            body = json.dumps(body_json).encode("utf-8")
+        except Exception:
+            pass
 
         target_url = f"{self.ollama_base_url.rstrip('/')}{self.path}"
         req = urllib.request.Request(
