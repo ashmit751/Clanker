@@ -96,13 +96,16 @@ async def test_terminal():
         # Test ping/pong keepalive
         await ws.send(json.dumps({"type": "ping"}))
         pong_recv = False
-        try:
-            resp = await asyncio.wait_for(ws.recv(), timeout=2.0)
-            data = json.loads(resp)
-            if data.get("type") == "pong":
-                pong_recv = True
-        except Exception:
-            pass
+        t_pong = time.time()
+        while time.time() - t_pong < 5.0:
+            try:
+                resp = await asyncio.wait_for(ws.recv(), timeout=1.5)
+                data = json.loads(resp)
+                if data.get("type") == "pong":
+                    pong_recv = True
+                    break
+            except Exception:
+                pass
         assert pong_recv, "Heartbeat ping/pong failed!"
         print("  [PASS] Terminal WebSocket heartbeat keepalive verified")
 
