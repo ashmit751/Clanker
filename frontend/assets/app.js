@@ -334,10 +334,14 @@ async function openConversation(id) {
     const conv = await API.get(`/api/chat/conversations/${id}`);
     state.currentConversationId = id;
     renderConversationList();
-    showPage("chat");
+    if (state.uiMode !== "minimal") {
+      showPage("chat");
+    }
     renderMessages(conv.messages);
-    document.getElementById("topbar-title").textContent = `SESSION // ${conv.title.toUpperCase()}`;
+    const topTitle = document.getElementById("topbar-title");
+    if (topTitle) topTitle.textContent = `SESSION // ${conv.title.toUpperCase()}`;
     updateChatActionsPinState(Boolean(conv.is_pinned));
+    if (typeof syncMinimalHeaderState === "function") syncMinimalHeaderState();
     scrollToBottom(true);
   } catch (e) {
     toast(`Could not open session: ${e.message}`, "error");
@@ -631,6 +635,25 @@ async function executeChatStream(url, payload) {
   document.getElementById("messages-container").appendChild(placeholder);
   scrollToBottom();
 
+  // Minimal mode placeholder
+  let minimalPlaceholder = null;
+  let minimalContentEl = null;
+  const minimalList = document.getElementById("minimal-messages-list");
+  if (minimalList) {
+    const minWel = document.getElementById("minimal-welcome-hero");
+    if (minWel) minWel.style.display = "none";
+    minimalPlaceholder = document.createElement("div");
+    minimalPlaceholder.className = "minimal-msg assistant";
+    minimalPlaceholder.id = `min-${assistantMsgId}`;
+    minimalPlaceholder.innerHTML = `
+      <div class="minimal-msg-header">CLANKER</div>
+      <div class="minimal-msg-bubble" id="min-${assistantMsgId}-content"></div>
+    `;
+    minimalList.appendChild(minimalPlaceholder);
+    minimalContentEl = document.getElementById(`min-${assistantMsgId}-content`);
+    scrollMinimalToBottom();
+  }
+
   let fullText = "";
   const contentEl = document.getElementById(`${assistantMsgId}-content`);
 
@@ -686,6 +709,32 @@ async function executeChatStream(url, payload) {
       }
       contentEl.innerHTML = html;
       scrollToBottom(true, true);
+
+      // Stream updates to Minimal Mode UI
+      if (minimalContentEl) {
+        let minHtml = "";
+        if (hasStage && stageMsg) {
+          minHtml += `
+            <div class="minimal-stage-indicator">
+              <span class="stage-spinner"></span>
+              <span>${escHtml(stageMsg)}</span>
+            </div>
+          `;
+        }
+        if (thinkingText) {
+          const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
+          minHtml += `
+            <div class="minimal-thinking-box">
+              <span style="color:#00f0ff">ANALYZING:</span> ${escHtml(snippet)}...
+            </div>
+          `;
+        }
+        if (fullText) {
+          minHtml += renderMarkdown(fullText);
+        }
+        minimalContentEl.innerHTML = minHtml;
+        scrollMinimalToBottom();
+      }
     };
 
     const scheduleContentRender = (force = false) => {
@@ -1791,6 +1840,10 @@ async function init() {
   }
 
   setupAllResizers();
+
+  // Initialize Interface Mode (Minimal Mode is the new default experience)
+  const savedMode = localStorage.getItem("clanker_ui_mode") || "minimal";
+  setInterfaceMode(savedMode);
 
   setInterval(checkOllamaStatus, 30000);
   setInterval(pollNotifications, 10000); // Check scheduled reminders
@@ -8572,4 +8625,311 @@ function initSystemEventListener() {
 init();
 setTimeout(refreshIntegrationStatus, 1000);
 setTimeout(initSystemEventListener, 1500);
+
+// ==========================================================================
+// CLANKER MINIMAL MODE & CONTEXTUAL PREVIEW CONTROLLER
+// ==========================================================================
+
+function setInterfaceMode(mode) {
+  const targetMode = mode === "classic" ? "classic" : "minimal";
+  state.uiMode = targetMode;
+  localStorage.setItem("clanker_ui_mode", targetMode);
+
+  const app = document.getElementById("app");
+  if (app) {
+    app.className = targetMode === "classic" ? "mode-classic" : "mode-minimal";
+  }
+
+  syncMinimalHeaderState();
+
+  if (targetMode === "minimal") {
+    renderMinimalMessages(state.currentMessages || []);
+    const minInput = document.getElementById("minimal-chat-input");
+    if (minInput) minInput.focus();
+  } else {
+    renderMessages(state.currentMessages || []);
+  }
+}
+
+function toggleInterfaceMode() {
+  const current = localStorage.getItem("clanker_ui_mode") || "minimal";
+  setInterfaceMode(current === "minimal" ? "classic" : "minimal");
+}
+
+function syncMinimalHeaderState() {
+  const sessionTitle = document.getElementById("minimal-session-title");
+  if (sessionTitle) {
+    const currConv = state.conversations?.find(c => c.id === state.currentConversationId);
+    sessionTitle.textContent = currConv ? currConv.title : "Current Session";
+  }
+
+  const wsBadge = document.getElementById("minimal-ws-text");
+  if (wsBadge) {
+    const ws = (typeof ideState !== "undefined" && ideState.activeWorkspace) || "";
+    if (ws) {
+      const name = ws.split(/[\\/]/).pop() || ws;
+      wsBadge.textContent = name;
+      wsBadge.parentElement.title = `Active Workspace: ${ws}`;
+    } else {
+      wsBadge.textContent = "No active project";
+      wsBadge.parentElement.title = "No active workspace folder";
+    }
+  }
+
+  const modelPill = document.getElementById("minimal-model-indicator");
+  if (modelPill) {
+    const sel = document.getElementById("model-selector");
+    const m = (sel && sel.value) || state.activeModel || "Ollama";
+    modelPill.textContent = `Model: ${m}`;
+  }
+}
+
+function renderMinimalMessages(messages) {
+  const list = document.getElementById("minimal-messages-list");
+  const welcome = document.getElementById("minimal-welcome-hero");
+  if (!list) return;
+
+  // Clear rendered message nodes while keeping welcome element intact
+  Array.from(list.children).forEach(child => {
+    if (child.id !== "minimal-welcome-hero") child.remove();
+  });
+
+  if (!messages || messages.length === 0) {
+    if (welcome) welcome.style.display = "flex";
+    return;
+  }
+
+  if (welcome) welcome.style.display = "none";
+
+  messages.forEach(m => {
+    const isUser = m.role === "user";
+    const div = document.createElement("div");
+    div.className = `minimal-msg ${isUser ? "user" : "assistant"}`;
+    const time = m.created_at ? new Date(m.created_at).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}) : "";
+    const headerText = isUser ? `YOU • ${time}` : `CLANKER • ${time}`;
+    const contentHtml = isUser ? escHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
+
+    div.innerHTML = `
+      <div class="minimal-msg-header">${headerText}</div>
+      <div class="minimal-msg-bubble">${contentHtml}</div>
+    `;
+    list.appendChild(div);
+  });
+
+  scrollMinimalToBottom();
+}
+
+function scrollMinimalToBottom() {
+  const vp = document.getElementById("minimal-messages-viewport");
+  if (vp) {
+    vp.scrollTop = vp.scrollHeight;
+  }
+}
+
+async function sendMinimalMessage() {
+  unlockAudio();
+  if (state.isGenerating) {
+    stopGeneration();
+    return;
+  }
+
+  const input = document.getElementById("minimal-chat-input");
+  if (!input) return;
+  const text = input.value.trim();
+  if (!text) return;
+
+  if (!state.currentConversationId) {
+    await newConversation();
+  }
+
+  // Clear input field
+  input.value = "";
+  input.style.height = "auto";
+
+  // Hide welcome hero
+  const welcome = document.getElementById("minimal-welcome-hero");
+  if (welcome) welcome.style.display = "none";
+
+  // Append user bubble to Classic Chat
+  appendMessage({role: "user", content: text, created_at: new Date().toISOString()});
+
+  // Append to Minimal Chat list
+  const list = document.getElementById("minimal-messages-list");
+  if (list) {
+    const userDiv = document.createElement("div");
+    userDiv.className = "minimal-msg user";
+    const now = new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+    userDiv.innerHTML = `
+      <div class="minimal-msg-header">YOU • ${now}</div>
+      <div class="minimal-msg-bubble">${escHtml(text).replace(/\n/g, "<br>")}</div>
+    `;
+    list.appendChild(userDiv);
+    scrollMinimalToBottom();
+  }
+
+  const model = document.getElementById("model-selector")?.value || state.activeModel;
+  const folder = (typeof ideState !== "undefined" && ideState.activeWorkspace) || null;
+
+  await executeChatStream(
+    `/api/chat/conversations/${state.currentConversationId}/send`,
+    {
+      message: text,
+      model,
+      deliberate: Boolean(state.deliberationMode),
+      folder_path: folder,
+    }
+  );
+
+  syncMinimalHeaderState();
+}
+
+function applyExamplePrompt(text) {
+  const input = document.getElementById("minimal-chat-input");
+  if (input) {
+    input.value = text;
+    autoResizeMinimalInput(input);
+    input.focus();
+  }
+}
+
+function handleMinimalInputKeydown(e) {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMinimalMessage();
+  }
+}
+
+function autoResizeMinimalInput(textarea) {
+  textarea.style.height = "auto";
+  textarea.style.height = Math.min(textarea.scrollHeight, 180) + "px";
+}
+
+async function newMinimalConversation() {
+  await newConversation();
+  syncMinimalHeaderState();
+  renderMinimalMessages([]);
+  const input = document.getElementById("minimal-chat-input");
+  if (input) input.focus();
+}
+
+function triggerMinimalAttachment() {
+  const fi = document.getElementById("minimal-file-input");
+  if (fi) fi.click();
+}
+
+function handleMinimalFileAttached(input) {
+  if (input.files && input.files[0]) {
+    const file = input.files[0];
+    const chatIn = document.getElementById("minimal-chat-input");
+    if (chatIn) {
+      chatIn.value += (chatIn.value ? "\n" : "") + `[Attached: ${file.name}] `;
+      chatIn.focus();
+      autoResizeMinimalInput(chatIn);
+    }
+    toast(`Attached: ${file.name}`, "info");
+  }
+}
+
+// ── Contextual Live Preview Controls ──
+
+function openContextualPreview(url) {
+  const stage = document.getElementById("minimal-stage");
+  const iframe = document.getElementById("minimal-preview-iframe");
+  const badge = document.getElementById("preview-pane-url-badge");
+  if (stage && iframe) {
+    if (url) {
+      iframe.src = url;
+      if (badge) badge.textContent = url;
+      state.activePreviewUrl = url;
+    }
+    stage.classList.add("preview-active");
+    toast(`Opening Live Preview: ${url}`, "info");
+  }
+}
+
+function closeContextualPreview() {
+  const stage = document.getElementById("minimal-stage");
+  if (stage) {
+    stage.classList.remove("preview-active");
+  }
+}
+
+function refreshContextualPreview() {
+  const iframe = document.getElementById("minimal-preview-iframe");
+  if (iframe) {
+    const current = iframe.src;
+    iframe.src = "about:blank";
+    setTimeout(() => { iframe.src = current; }, 100);
+    toast("Reloading preview...", "info");
+  }
+}
+
+function openPreviewExternal() {
+  const url = state.activePreviewUrl || document.getElementById("preview-pane-url-badge")?.textContent || "http://localhost:3000";
+  if (url && url !== "about:blank") {
+    window.open(url, "_blank");
+  }
+}
+
+function dismissPreviewOffer(btnEl, url) {
+  const card = btnEl ? btnEl.closest(".clanker-preview-card") : null;
+  if (card) {
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;width:100%">
+        <span style="font-size:0.85rem;color:#94a3b8">Preview ready on demand: <code style="color:#38bdf8">${url || 'http://localhost:3000'}</code></span>
+        <button type="button" class="btn-preview-open" style="font-size:0.8rem;padding:0.35rem 0.85rem" onclick="openContextualPreview('${url || 'http://localhost:3000'}')">▶ Open Live Preview</button>
+      </div>
+    `;
+  }
+}
+
+function showMinimalSessionsMenu(event) {
+  if (!state.conversations || state.conversations.length === 0) {
+    toast("No other sessions available", "info");
+    return;
+  }
+  const existing = document.getElementById("minimal-sessions-dropdown");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+
+  const dropdown = document.createElement("div");
+  dropdown.id = "minimal-sessions-dropdown";
+  dropdown.style.cssText = `
+    position: absolute;
+    top: 52px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #111827;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    padding: 8px;
+    width: 320px;
+    max-height: 400px;
+    overflow-y: auto;
+    z-index: 100;
+  `;
+
+  dropdown.innerHTML = state.conversations.map(c => `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:6px;cursor:pointer;margin-bottom:4px;background:${c.id === state.currentConversationId ? 'rgba(59,130,246,0.15)' : 'transparent'};color:${c.id === state.currentConversationId ? '#60a5fa' : '#cbd5e1'};font-size:0.85rem"
+         onmouseover="this.style.background='rgba(255,255,255,0.06)'"
+         onmouseout="this.style.background='${c.id === state.currentConversationId ? 'rgba(59,130,246,0.15)' : 'transparent'}'"
+         onclick="openConversation(${c.id}); document.getElementById('minimal-sessions-dropdown').remove(); syncMinimalHeaderState();">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(c.title)}</span>
+      <span style="font-size:0.75rem;color:#64748b">${new Date(c.updated_at).toLocaleDateString()}</span>
+    </div>
+  `).join("");
+
+  document.body.appendChild(dropdown);
+
+  const closeListener = (e) => {
+    if (!dropdown.contains(e.target) && e.target.id !== "minimal-session-badge") {
+      dropdown.remove();
+      document.removeEventListener("click", closeListener);
+    }
+  };
+  setTimeout(() => document.addEventListener("click", closeListener), 10);
+}
 
