@@ -16,6 +16,7 @@ from app.core.logging import get_logger
 
 from app.services.agent_orchestrator import agent_orchestrator
 from app.services.intent_discovery_service import intent_discovery_service
+from app.services.unified_orchestrator import unified_orchestrator
 
 logger = get_logger(__name__)
 
@@ -192,35 +193,20 @@ async def send_message(
             if "USER REQUEST:\n" in prompt_clean:
                 prompt_clean = prompt_clean.split("USER REQUEST:\n", 1)[1].strip()
 
-            from app.services.workspace_service import workspace_service
-            active_ws = workspace_service.get_active_workspace()
-            has_active_ws = bool(active_ws and active_ws.exists())
-            intent = intent_discovery_service.classify_intent(prompt_clean, has_active_project=has_active_ws)
-            # Creating a new project must be a deliberate operation, never accidental
-            is_new_proj = (intent == "NEW_PROJECT" and not has_active_ws) or req.mode == "build_autonomous"
-
-            if is_new_proj:
-                logger.info(f"Routing to AgentOrchestrator BUILD MODE: intent={intent}")
-                async for chunk_type, text in agent_orchestrator.execute_build_task(
-                    db=stream_db,
-                    user_prompt=prompt_clean,
-                    conversation_id=conversation_id,
-                    answers=req.answers,
-                ):
-                    payload = json.dumps({"type": chunk_type, "text": text})
-                    yield f"data: {payload}\n\n"
-            else:
-                async for chunk_type, text in chat_stream(
-                    stream_db,
-                    conversation_id,
-                    req.message,
-                    req.model,
-                    deliberate=bool(req.deliberate),
-                    checkpoint_id=req.checkpoint_id,
-                    display_message=req.raw_user_message,
-                ):
-                    payload = json.dumps({"type": chunk_type, "text": text})
-                    yield f"data: {payload}\n\n"
+            async for chunk_type, text in unified_orchestrator.orchestrate_request(
+                db=stream_db,
+                conversation_id=conversation_id,
+                user_message=req.message,
+                raw_user_message=req.raw_user_message,
+                model=req.model,
+                deliberate=bool(req.deliberate),
+                checkpoint_id=req.checkpoint_id,
+                mode=req.mode,
+                answers=req.answers,
+                folder_path=req.folder_path,
+            ):
+                payload = json.dumps({"type": chunk_type, "text": text})
+                yield f"data: {payload}\n\n"
             yield "data: [DONE]\n\n"
         except Exception as e:
             logger.error(f"Stream error: {e}")

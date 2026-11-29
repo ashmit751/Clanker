@@ -851,4 +851,17 @@ def stop_host_route(req: StopHostRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/preview/ping")
+def preview_ping(port: int = Query(3000), host: str = Query("127.0.0.1")):
+    """Verify whether a local development server port is active and responding."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            is_open = (s.connect_ex((host, port)) == 0)
+        return {"live": is_open, "host": host, "port": port, "url": f"http://{host}:{port}"}
+    except Exception as e:
+        return {"live": False, "host": host, "port": port, "error": str(e)}
+
+
 

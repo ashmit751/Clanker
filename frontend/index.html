@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="/assets/style.css?v=4.6" />
   <link rel="stylesheet" href="/assets/clanker-design-system.css?v=2.0" />
   <link rel="stylesheet" href="/assets/automation.css?v=2.0" />
+  <link rel="stylesheet" href="/assets/minimal-mode.css?v=1.0" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
@@ -22,8 +23,147 @@
   <script src="https://cdn.jsdelivr.net/npm/xterm-addon-web-links@0.9.0/lib/xterm-addon-web-links.min.js"></script>
 </head>
 <body>
-<div id="app">
-  <div class="app-shell">
+<div id="app" class="mode-minimal">
+
+  <!-- ============================================================
+       MODE A — MINIMAL CONVERSATIONAL INTERFACE (DEFAULT EXPERIENCE)
+       ============================================================ -->
+  <div id="minimal-shell" class="minimal-shell">
+    <!-- Header -->
+    <header class="minimal-header">
+      <div class="minimal-header-left">
+        <button class="minimal-logo-btn" onclick="newMinimalConversation()" title="New Clanker Conversation">
+          <img src="/assets/icon.png" alt="Clanker" class="minimal-logo-img" />
+          <span class="minimal-brand-title">CLANKER</span>
+        </button>
+        <div class="minimal-status-pill" id="minimal-status-pill">
+          <span class="pulse-dot"></span>
+          <span id="minimal-status-text">Ready</span>
+        </div>
+      </div>
+
+      <div class="minimal-header-center">
+        <div class="minimal-session-badge" id="minimal-session-badge" onclick="showMinimalSessionsMenu(event)" title="Switch Session">
+          <span id="minimal-session-title">Current Session</span>
+          <span style="font-size:10px;opacity:0.7">▼</span>
+        </div>
+        <button class="minimal-new-btn" onclick="newMinimalConversation()" title="Initiate New Session">
+          <span>+</span> New Chat
+        </button>
+      </div>
+
+      <div class="minimal-header-right">
+        <div class="minimal-ws-badge" id="minimal-ws-badge" title="Active Project Workspace">
+          <span>📁</span> <span id="minimal-ws-text">No active project</span>
+        </div>
+        <button class="mode-switch-btn" onclick="setInterfaceMode('classic')" title="Switch to Classic Multi-Module Mode">
+          <span class="mode-icon">⚙</span> Classic Mode
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Stage: Chat + Contextual Live Preview Split -->
+    <div class="minimal-stage" id="minimal-stage">
+      <!-- Chat Pane -->
+      <div class="minimal-chat-pane">
+        <div class="minimal-messages-viewport" id="minimal-messages-viewport">
+          <div class="minimal-messages-list" id="minimal-messages-list">
+
+            <!-- Welcome Hero (shown when no conversation messages) -->
+            <div class="minimal-welcome-hero" id="minimal-welcome-hero">
+              <img src="/assets/icon.png" alt="Clanker Mascot" class="minimal-welcome-avatar" />
+              <h1 class="minimal-welcome-title">How can Clanker help you today?</h1>
+              <p class="minimal-welcome-sub">
+                Build full-stack applications, schedule automated workflows, inspect repositories, or explore complex questions in one conversation.
+              </p>
+              <div class="minimal-chips-grid">
+                <button class="minimal-chip" onclick="applyExamplePrompt('Build me a portfolio website')">
+                  <span class="chip-icon">⚡</span>
+                  <div>
+                    <strong>Build a portfolio website</strong>
+                    <div style="font-size:0.75rem;color:#64748b">Scaffolds, hosts, and live previews in chat</div>
+                  </div>
+                </button>
+                <button class="minimal-chip" onclick="applyExamplePrompt('Explain how Fourier transforms work')">
+                  <span class="chip-icon">💡</span>
+                  <div>
+                    <strong>Explain Fourier transforms</strong>
+                    <div style="font-size:0.75rem;color:#64748b">Clear conceptual & mathematical explanation</div>
+                  </div>
+                </button>
+                <button class="minimal-chip" onclick="applyExamplePrompt('Remind me to study mathematics every evening')">
+                  <span class="chip-icon">⏰</span>
+                  <div>
+                    <strong>Remind me every evening</strong>
+                    <div style="font-size:0.75rem;color:#64748b">Schedules daily automated alert</div>
+                  </div>
+                </button>
+                <button class="minimal-chip" onclick="applyExamplePrompt('Inspect my current project and tell me what needs fixing')">
+                  <span class="chip-icon">🔍</span>
+                  <div>
+                    <strong>Inspect current project</strong>
+                    <div style="font-size:0.75rem;color:#64748b">Audits code, dependencies & health</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- Prominent Bottom Chat Input Bar -->
+        <div class="minimal-input-container">
+          <div class="minimal-input-box">
+            <textarea
+              id="minimal-chat-input"
+              class="minimal-textarea"
+              placeholder="Message Clanker, describe a project to build, or set an automation..."
+              rows="1"
+              onkeydown="handleMinimalInputKeydown(event)"
+              oninput="autoResizeMinimalInput(this)"
+            ></textarea>
+            <div class="minimal-input-actions">
+              <div class="minimal-input-tools">
+                <button class="minimal-tool-btn" onclick="triggerMinimalAttachment()" title="Attach file or reference">📎</button>
+                <input type="file" id="minimal-file-input" style="display:none" onchange="handleMinimalFileAttached(this)" />
+                <span id="minimal-model-indicator" style="font-size:0.75rem;color:#64748b;font-family:ui-monospace,monospace">Model: Local AI</span>
+              </div>
+              <div class="minimal-send-controls">
+                <span class="minimal-hint">↵ Send • Shift+↵ Newline</span>
+                <button class="minimal-send-btn" id="minimal-send-btn" onclick="sendMinimalMessage()" title="Send Message">
+                  <span id="minimal-send-icon">▲</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Contextual Live Preview Pane -->
+      <div class="minimal-preview-pane" id="minimal-preview-pane">
+        <div class="preview-pane-header">
+          <div class="preview-pane-left">
+            <span class="preview-card-status-dot"></span>
+            <span style="font-weight:700;font-size:0.85rem;color:#fff">LIVE APPLICATION</span>
+            <span class="preview-pane-url-badge" id="preview-pane-url-badge">http://localhost:3000</span>
+          </div>
+          <div class="preview-pane-actions">
+            <button class="preview-action-btn" onclick="refreshContextualPreview()" title="Reload preview">🔄 Reload</button>
+            <button class="preview-action-btn" onclick="openPreviewExternal()" title="Open in external browser window">↗ External</button>
+            <button class="preview-action-btn close" onclick="closeContextualPreview()" title="Close Live Preview">✕ Close</button>
+          </div>
+        </div>
+        <div class="preview-pane-body">
+          <iframe id="minimal-preview-iframe" class="preview-iframe" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       MODE B — CLASSIC MULTI-MODULE INTERFACE (PRESERVED)
+       ============================================================ -->
+  <div class="app-shell" id="classic-shell">
     <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="toggleMobileSidebar(false)"></div>
 
     <!-- ═══════════════════════════════════════════════════
@@ -111,6 +251,11 @@
           <div class="topbar-sub" id="topbar-sub">CLANKER v1.0 — LOCAL INFERENCE</div>
         </div>
         <div class="topbar-right">
+          <!-- Interface Mode Switch in Classic Topbar -->
+          <button class="mode-switch-btn classic-to-minimal" id="switch-to-minimal-btn" onclick="setInterfaceMode('minimal')" title="Switch to Minimal Mode">
+            <span class="mode-icon">✦</span> Minimal Mode
+          </button>
+
           <!-- Ollama status -->
           <div class="status-pill" id="ollama-status">
             <div class="status-dot"></div>

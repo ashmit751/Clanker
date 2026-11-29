@@ -356,6 +356,7 @@ function renderMessages(messages) {
 
   if (!messages || messages.length === 0) {
     if (welcome) welcome.style.display = "flex";
+    if (typeof renderMinimalMessages === "function") renderMinimalMessages([]);
     return;
   }
 
@@ -369,6 +370,10 @@ function renderMessages(messages) {
     div.innerHTML = renderMessageHTML(m, idx === lastAssistantIdx);
     if (div.firstElementChild) container.appendChild(div.firstElementChild);
   });
+
+  if (typeof renderMinimalMessages === "function") {
+    renderMinimalMessages(messages);
+  }
 
   scrollToBottom(true);
 }
@@ -995,17 +1000,30 @@ function removeTypingIndicator(id) { document.getElementById(id)?.remove(); }
 
 function setSendButtonState(st) {
   const btn = document.getElementById("send-btn");
-  if (!btn) return;
-  if (st === "stop") {
-    btn.innerHTML = '<span class="send-text">STOP</span><span class="send-icon">■</span>';
-    btn.classList.add("stop");
-    btn.setAttribute("title", "Stop transmission (Esc)");
-    btn.setAttribute("aria-label", "Stop transmission");
-  } else {
-    btn.innerHTML = '<span class="send-text">SEND</span><span class="send-icon">▶</span>';
-    btn.classList.remove("stop");
-    btn.setAttribute("title", "Transmit message (Enter)");
-    btn.setAttribute("aria-label", "Transmit message");
+  if (btn) {
+    if (st === "stop") {
+      btn.innerHTML = '<span class="send-text">STOP</span><span class="send-icon">■</span>';
+      btn.classList.add("stop");
+      btn.setAttribute("title", "Stop transmission (Esc)");
+      btn.setAttribute("aria-label", "Stop transmission");
+    } else {
+      btn.innerHTML = '<span class="send-text">SEND</span><span class="send-icon">▶</span>';
+      btn.classList.remove("stop");
+      btn.setAttribute("title", "Transmit message (Enter)");
+      btn.setAttribute("aria-label", "Transmit message");
+    }
+  }
+  const minBtn = document.getElementById("minimal-send-btn");
+  if (minBtn) {
+    if (st === "stop") {
+      minBtn.classList.add("generating");
+      minBtn.innerHTML = '<span>■</span>';
+      minBtn.title = "Stop generation";
+    } else {
+      minBtn.classList.remove("generating");
+      minBtn.innerHTML = '<span>▲</span>';
+      minBtn.title = "Send message";
+    }
   }
 }
 
