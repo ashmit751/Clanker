@@ -5699,10 +5699,10 @@ async function sendIdeMessage() {
       }, 3000);
     }
 
-    // Auto-refresh file tree, git status, and reload open editor tab if updated on disk
+    // Auto-refresh file tree, git status, and reload open editor tab if updated on disk (coalesced)
     if (ideState.activeWorkspace) {
-      refreshFileTree().catch(() => {});
-      refreshGitStatus().catch(() => {});
+      scheduleTreeRefresh();
+      scheduleGitRefresh();
       if (ideState.activeTabPath) {
         const currentActive = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
         if (currentActive && !currentActive.isDirty) {
@@ -5712,8 +5712,14 @@ async function sendIdeMessage() {
                 currentActive.content = fresh.content;
                 currentActive.originalContent = fresh.content;
                 if (ideState.monacoEditor) {
-                  ideState.monacoEditor.setValue(fresh.content);
+                  if (currentActive.monacoModel) {
+                    currentActive.monacoModel.setValue(fresh.content);
+                    currentActive.savedVersionId = currentActive.monacoModel.getAlternativeVersionId();
+                  } else {
+                    ideState.monacoEditor.setValue(fresh.content);
+                  }
                 }
+                currentActive.isDirty = false;
               }
             })
             .catch(() => {});
