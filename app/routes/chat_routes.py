@@ -3,7 +3,7 @@ Chat API routes — conversation management and streaming chat.
 """
 import asyncio
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -44,6 +44,7 @@ class SendMessageRequest(BaseModel):
     mode: Optional[str] = "build"
     answers: Optional[dict] = None
     folder_path: Optional[str] = None
+    document_ids: Optional[List[int]] = None
 
 
 class RegenerateRequest(BaseModel):
@@ -204,6 +205,7 @@ async def send_message(
                 mode=req.mode,
                 answers=req.answers,
                 folder_path=req.folder_path,
+                document_ids=req.document_ids,
             ):
                 payload = json.dumps({"type": chunk_type, "text": text})
                 yield f"data: {payload}\n\n"

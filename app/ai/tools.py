@@ -45,6 +45,10 @@ CODING_TOOLS = {
     "search_reference_library",
     "read_reference_file",
     "intake_reference_repository",
+    "list_uploaded_documents",
+    "search_documents",
+    "get_document_pages",
+    "compare_documents",
 }
 
 GENERAL_TOOLS = {
@@ -61,6 +65,10 @@ GENERAL_TOOLS = {
     "search_reference_library",
     "read_reference_file",
     "intake_reference_repository",
+    "list_uploaded_documents",
+    "search_documents",
+    "get_document_pages",
+    "compare_documents",
     "create_task",
     "list_tasks",
     "update_task_status",
@@ -2184,6 +2192,127 @@ def delegate_to_mini_swe_tool(
             ).result()
     except Exception as e:
         return {"error": f"Failed to delegate to mini-SWE-agent: {e}"}
+
+
+# ─── Document Intelligence Tools ─────────────────────────────────────────────
+
+@registry.register(
+    "list_uploaded_documents",
+    "List uploaded documents in the user's Document Library (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, Images).",
+    {
+        "query": "string (optional) — filter documents by filename",
+    },
+)
+def list_uploaded_documents_tool(db: Session, query: str = "") -> dict:
+    from app.services.document_retrieval_service import document_retrieval_service
+    docs = document_retrieval_service.list_documents(db, query=query)
+    return {
+        "documents": [
+            {
+                "id": d.id,
+                "filename": d.filename,
+                "file_ext": d.file_ext,
+                "page_count": d.page_count,
+                "status": d.status,
+                "ocr_used": bool(d.ocr_used),
+                "has_tables": bool(d.has_tables),
+                "visual_limitations": d.visual_limitations or "",
+            }
+            for d in docs
+        ]
+    }
+
+
+@registry.register(
+    "search_documents",
+    "Search uploaded documents using hybrid semantic + keyword retrieval and return relevant chunks with exact page numbers.",
+    {
+        "query": "string (required) — search question or keywords",
+        "document_id": "integer (optional) — restrict search to a specific document ID",
+        "top_k": "integer (optional, default: 6) — maximum chunks to retrieve",
+    },
+)
+def search_documents_tool(
+    db: Session,
+    query: str,
+    document_id: Optional[int] = None,
+    top_k: int = 6,
+) -> dict:
+    from app.services.document_retrieval_service import document_retrieval_service, sanitize_untrusted_text
+    doc_ids = [int(document_id)] if document_id else None
+    results = document_retrieval_service.search_chunks(
+        db=db,
+        query=query,
+        document_ids=doc_ids,
+        top_k=max(1, min(int(top_k or 6), 12)),
+    )
+    for r in results:
+        r["content"] = sanitize_untrusted_text(r.get("content", ""))
+    return {"query": query, "results": results, "count": len(results)}
+
+
+@registry.register(
+    "get_document_pages",
+    "Read extracted text, headings, and tables from specific page numbers of an uploaded document.",
+    {
+        "document_id": "integer (required) — ID of the document",
+        "page_start": "integer (optional, default: 1) — starting page number (1-indexed)",
+        "page_end": "integer (optional, default: 3) — ending page number",
+    },
+)
+def get_document_pages_tool(
+    db: Session,
+    document_id: int,
+    page_start: int = 1,
+    page_end: int = 3,
+) -> dict:
+    from app.models.document import Document
+    from app.services.document_retrieval_service import document_retrieval_service, sanitize_untrusted_text
+
+    doc = db.get(Document, int(document_id))
+    if not doc:
+        return {"error": f"Document #{document_id} not found."}
+    pages = document_retrieval_service.get_document_pages(
+        db, int(document_id), page_start=int(page_start), page_end=int(page_end)
+    )
+    return {
+        "document_id": doc.id,
+        "filename": doc.filename,
+        "visual_limitations": doc.visual_limitations or "",
+        "pages": [
+            {
+                "page_number": p.page_number,
+                "page_label": p.page_label,
+                "ocr_applied": bool(p.ocr_applied),
+                "content": sanitize_untrusted_text(p.text_content[:4000]),
+            }
+            for p in pages
+        ],
+    }
+
+
+@registry.register(
+    "compare_documents",
+    "Retrieve balanced excerpts from two uploaded documents for side-by-side comparison.",
+    {
+        "document_id_a": "integer (required) — first document ID",
+        "document_id_b": "integer (required) — second document ID",
+        "aspect": "string (optional) — specific topic or metric to compare",
+    },
+)
+def compare_documents_tool(
+    db: Session,
+    document_id_a: int,
+    document_id_b: int,
+    aspect: str = "overview summary main points comparison",
+) -> dict:
+    from app.services.document_retrieval_service import document_retrieval_service, sanitize_untrusted_text
+    q = aspect.strip() or "overview summary comparison"
+    res_a = document_retrieval_service.search_chunks(db, q, document_ids=[int(document_id_a)], top_k=4)
+    res_b = document_retrieval_service.search_chunks(db, q, document_ids=[int(document_id_b)], top_k=4)
+    for r in res_a + res_b:
+        r["content"] = sanitize_untrusted_text(r.get("content", ""))
+    return {"document_a_excerpts": res_a, "document_b_excerpts": res_b}
 
 
 

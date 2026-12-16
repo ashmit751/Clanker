@@ -100,6 +100,7 @@ def build_system_message(
     user_query: str = "",
     category: str = "auto",
     conversation_history: list[dict] | None = None,
+    document_context: str = "",
 ) -> str:
     """
     Build the system message for this request.
@@ -172,6 +173,10 @@ def build_system_message(
             structured_context = memory_service.format_context_prompt(db, query=user_query)
             if structured_context:
                 parts.append(f"\n{structured_context}")
+
+        # Uploaded Document Intelligence context (if any)
+        if document_context:
+            parts.append(f"\n{document_context}")
 
         # Dynamic timestamp at the very end of system prompt (preserves prefix KV-cache)
         now = datetime.now()
@@ -261,6 +266,10 @@ def build_system_message(
                 t_str = f" due {r.target_time.strftime('%Y-%m-%d %H:%M')}" if r.target_time else ""
                 parts.append(f"- [SPECIFIC{t_str}] {r.title}")
 
+    # Uploaded Document Intelligence context (if any)
+    if document_context:
+        parts.append(f"\n{document_context}")
+
     # Dynamic timestamp at the very end of system prompt
     now = datetime.now()
     parts.append(f"\n## Current Context\nDate/Time: {now.strftime('%A, %B %d, %Y — %H:%M')}")
@@ -271,12 +280,18 @@ def build_messages(
     db: Session,
     conversation_messages: list[dict],
     user_query: str,
+    document_context: str = "",
 ) -> list[dict]:
     """
     Build the full message list to send to Ollama.
     System message + conversation history + new user message.
     """
-    system_content = build_system_message(db, user_query, conversation_history=conversation_messages)
+    system_content = build_system_message(
+        db,
+        user_query,
+        conversation_history=conversation_messages,
+        document_context=document_context,
+    )
     messages = [{"role": "system", "content": system_content}]
 
     # Add conversation history (last N messages to keep context window manageable)

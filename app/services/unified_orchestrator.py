@@ -65,13 +65,25 @@ class UnifiedRequestOrchestrator:
     def __init__(self):
         self._active_tasks: Dict[str, bool] = {}
 
-    def classify_intent(self, text: str, has_active_ws: bool = False) -> str:
+    def classify_intent(self, text: str, has_active_ws: bool = False, has_attached_docs: bool = False) -> str:
         """
         Classifies incoming user prompt into an actionable intent type.
         Prioritizes actual intent over keywords (e.g. asking to explain code is GENERAL_CHAT, not CODING).
         """
         raw = text.strip()
         p = raw.lower()
+
+        # 0. Document Q&A / Analysis / Summarization / Comparison takes precedence when docs are attached or named
+        doc_action_signals = (
+            "from my notes", "uploaded document", "uploaded pdf", "attached document",
+            "summarize the pdf", "summarize this pdf", "summarize the document", "summarize this document",
+            "compare the two", "compare both", "compare these documents", "page ", "on page",
+            ".pdf", ".docx", ".csv", ".xlsx", ".pptx"
+        )
+        if (has_attached_docs or any(sig in p for sig in doc_action_signals)) and not any(
+            build_kw in p for build_kw in ("build me a portfolio", "create a responsive portfolio", "build a website", "remind me to", "every evening")
+        ):
+            return IntentType.GENERAL_CHAT
 
         # 1. Pure Inquiries / Explanations / Conceptual questions ALWAYS stay in GENERAL_CHAT
         inquiry_starters = (
@@ -158,6 +170,7 @@ class UnifiedRequestOrchestrator:
         mode: Optional[str] = "build",
         answers: Optional[Dict[str, Any]] = None,
         folder_path: Optional[str] = None,
+        document_ids: Optional[List[int]] = None,
     ) -> AsyncIterator[Tuple[str, str]]:
         """
         Main execution pipeline yielding (chunk_type, chunk_text) tuples.
@@ -177,12 +190,16 @@ class UnifiedRequestOrchestrator:
         active_ws = workspace_service.get_active_workspace()
         has_active_ws = bool(active_ws and active_ws.exists())
 
-        intent = self.classify_intent(prompt_clean, has_active_ws=has_active_ws)
+        from app.services.document_retrieval_service import document_retrieval_service
+        conv_docs = document_retrieval_service.list_documents(db, conversation_id=conversation_id)
+        has_attached_docs = bool(document_ids or conv_docs)
+
+        intent = self.classify_intent(prompt_clean, has_active_ws=has_active_ws, has_attached_docs=has_attached_docs)
         logger.info(f"[UnifiedOrchestrator] Classifying prompt '{prompt_clean[:60]}...' -> Intent: {intent}")
 
         try:
             # ─────────────────────────────────────────────────────────────
-            # BRANCH A: GENERAL CONVERSATIONAL CHAT (Normal Model Response)
+            # BRANCH A: GENERAL CONVERSATIONAL CHAT (Normal Model + Document RAG)
             # ─────────────────────────────────────────────────────────────
             if intent == IntentType.GENERAL_CHAT:
                 async for c_type, text in chat_stream(
@@ -193,6 +210,7 @@ class UnifiedRequestOrchestrator:
                     deliberate=deliberate,
                     checkpoint_id=checkpoint_id,
                     display_message=raw_user_message,
+                    document_ids=document_ids,
                 ):
                     yield (c_type, text)
                 return

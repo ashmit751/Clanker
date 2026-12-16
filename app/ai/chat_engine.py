@@ -34,12 +34,14 @@ async def chat_stream(
     deliberate: bool = False,
     checkpoint_id: str | None = None,
     display_message: str | None = None,
+    document_ids: list[int] | None = None,
 ) -> AsyncIterator[tuple[str, str]]:
     """
     Full chat pipeline with streaming.
-    Supports single-turn direct response, tool execution, and dual-LLM deliberation.
+    Supports single-turn direct response, tool execution, document RAG, and dual-LLM deliberation.
     """
     from app.services.workspace_service import workspace_service
+    from app.services.document_retrieval_service import document_retrieval_service
     active_ws = workspace_service.get_active_workspace()
     has_active_workspace = bool(active_ws and active_ws.exists())
 
@@ -57,12 +59,24 @@ async def chat_stream(
         for m in messages[:-1]  # exclude the current user message at the tail
     ]
 
-    # Build full message list with context
-    ollama_messages = build_messages(db, history, user_message)
-
-    # Extract actual user prompt text for intent checks
+    # Extract actual user prompt text for intent checks & retrieval
     user_prompt_only = user_message.split("USER REQUEST:\n", 1)[1].strip() if "USER REQUEST:\n" in user_message else user_message
     user_lower = user_prompt_only.lower()
+
+    # Retrieve relevant Document Intelligence context (if docs attached/linked/referenced)
+    doc_context, doc_meta = document_retrieval_service.build_document_context(
+        db=db,
+        query=user_prompt_only,
+        conversation_id=conversation_id,
+        explicit_doc_ids=document_ids,
+    )
+    has_doc_context = bool(doc_context)
+    if doc_meta:
+        doc_names = ", ".join(d["filename"] for d in doc_meta[:3])
+        yield ("stage", f"Retrieving sections from {doc_names}...")
+
+    # Build full message list with context
+    ollama_messages = build_messages(db, history, user_message, document_context=doc_context)
 
     # ── Check for Memory & Vault Intent ─────────────────────────────────────
     memory_save_keywords = (
@@ -156,9 +170,9 @@ async def chat_stream(
         "inspect repo", "show directory"
     )
 
-    is_host_request = has_active_workspace and any(k in user_lower for k in ("host the project", "preview the project", "host project", "serve project", "start server", "run dev", "start website", "host website", "launch site", "preview site"))
-    is_action_request = has_active_workspace and not is_inquiry and not is_memory_save and not is_memory_recall and not is_web_search and any(k in user_lower for k in action_keywords)
-    is_inspect_request = has_active_workspace and not is_inquiry and not is_memory_recall and not is_web_search and any(k in user_lower for k in inspect_keywords)
+    is_host_request = has_active_workspace and not has_doc_context and any(k in user_lower for k in ("host the project", "preview the project", "host project", "serve project", "start server", "run dev", "start website", "host website", "launch site", "preview site"))
+    is_action_request = has_active_workspace and not has_doc_context and not is_inquiry and not is_memory_save and not is_memory_recall and not is_web_search and any(k in user_lower for k in action_keywords)
+    is_inspect_request = has_active_workspace and not has_doc_context and not is_inquiry and not is_memory_recall and not is_web_search and any(k in user_lower for k in inspect_keywords)
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
     # Smart model selection:

@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     REFERENCE_MAX_SNIPPET_CHARS: int = 4000
     REFERENCE_MAX_SEARCH_RESULTS: int = 6
 
+    # Document Intelligence V1
+    DOCUMENTS_DIR: str = "data/documents"
+    DOC_MAX_FILE_SIZE_MB: int = 50
+    DOC_CHUNK_SIZE_CHARS: int = 1200
+    DOC_CHUNK_OVERLAP_CHARS: int = 200
+    DOC_RETRIEVAL_TOP_K: int = 6
+    DOC_CONTEXT_BUDGET_CHARS: int = 7500
+    DOC_OCR_ENABLED: bool = True
+    DOC_EMBEDDING_MODEL: str = ""  # Optional Ollama embedding model (e.g. nomic-embed-text); local hybrid vector engine always active
+    DOC_VISION_MODEL: str = ""     # Optional Ollama vision model (e.g. llava, qwen2.5vl) for diagrams/charts
+
     def get_reference_library_dir(self) -> Path:
         # Prioritize dedicated E:\AI\references storage
         e_path = Path("E:/AI/references")

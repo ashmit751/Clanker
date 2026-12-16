@@ -24,6 +24,7 @@ from app.routes import (
     reference_routes,
     integration_routes,
     bonsai_routes,
+    document_routes,
 )
 from app.services.scheduler_service import scheduler_service
 
@@ -64,6 +65,7 @@ def create_app() -> FastAPI:
     app.include_router(reference_routes.router)
     app.include_router(integration_routes.router)
     app.include_router(bonsai_routes.router)
+    app.include_router(document_routes.router)
 
     # Serve static frontend
     static_dir = Path("frontend")

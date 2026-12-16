@@ -47,7 +47,7 @@ def get_db():
 
 def init_db() -> None:
     """Create all tables."""
-    from app.models import conversation, memory, task, project, file_config, reminder, scheduled_post, workflow, agent_state  # noqa: F401
+    from app.models import conversation, memory, task, project, file_config, reminder, scheduled_post, workflow, agent_state, document  # noqa: F401
     Base.metadata.create_all(bind=engine)
     # Lightweight schema migrations for existing SQLite tables
     with engine.connect() as conn:
@@ -68,4 +68,13 @@ def init_db() -> None:
                 conn.commit()
             except Exception:
                 pass
+        # Document Intelligence FTS5 virtual table
+        try:
+            conn.execute(text(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_fts "
+                "USING fts5(chunk_id UNINDEXED, document_id UNINDEXED, filename, section_heading, content)"
+            ))
+            conn.commit()
+        except Exception as e:
+            logger.warning(f"FTS5 virtual table creation skipped: {e}")
     logger.info("Database initialized")
