@@ -2537,6 +2537,15 @@ function updateEditorPreferencesUi() {
   if (tabEl) tabEl.textContent = `SPACES: ${ideState.tabSize}`;
   const fontEl = document.getElementById("ide-status-fontsize");
   if (fontEl) fontEl.textContent = `${ideState.fontSize}px`;
+  const autoSaveLbl = document.getElementById("ide-autosave-label");
+  if (autoSaveLbl) autoSaveLbl.textContent = `Auto-Save: ${ideState.autoSaveEnabled ? "ON" : "OFF"}`;
+}
+
+function toggleAutoSave() {
+  ideState.autoSaveEnabled = !ideState.autoSaveEnabled;
+  localStorage.setItem("clanker_ide_autosave", ideState.autoSaveEnabled ? "true" : "false");
+  updateEditorPreferencesUi();
+  toast(`IDE Auto-Save ${ideState.autoSaveEnabled ? "ENABLED" : "DISABLED"}`, "info");
 }
 
 function toggleWordWrap() {

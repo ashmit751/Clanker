@@ -543,6 +543,10 @@
                       <span class="dropdown-text">Format Document</span>
                       <kbd class="dropdown-kbd">Shift+Alt+F</kbd>
                     </button>
+                    <button class="ide-dropdown-item" id="ide-autosave-btn" onclick="toggleAutoSave(); toggleIdeDropdown('ide-more-actions-menu', event)">
+                      <span class="dropdown-icon">⏱️</span>
+                      <span class="dropdown-text" id="ide-autosave-label">Auto-Save: OFF</span>
+                    </button>
                     <div class="ide-dropdown-sep"></div>
                     <button class="ide-dropdown-item" id="ide-palette-btn" onclick="openCommandPaletteModal(); toggleIdeDropdown('ide-more-actions-menu', event)">
                       <span class="dropdown-icon">⚡</span>

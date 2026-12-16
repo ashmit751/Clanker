@@ -144,10 +144,13 @@ class WorkspaceService:
         self._cache_lock = threading.RLock()
         self._git_status_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
         self._git_cache_ttl: float = 2.0
+        self._roots_cache: Dict[bool, tuple[float, List[Path]]] = {}
+        self._roots_cache_ttl: float = 2.0
 
     def invalidate_workspace_caches(self, folder_path: Optional[str] = None) -> None:
-        """Invalidate short-lived Git & project context caches after file mutations."""
+        """Invalidate short-lived Git, allowed-roots & project context caches after mutations."""
         with self._cache_lock:
+            self._roots_cache.clear()
             if folder_path:
                 key = str(Path(folder_path).resolve())
                 self._git_status_cache.pop(key, None)
@@ -276,6 +279,7 @@ class WorkspaceService:
             from app.services.project_manager_service import project_manager_service
             _, canonical = project_manager_service.set_active_workspace(folder_path)
             self.active_workspace_path = str(canonical)
+            self.invalidate_workspace_caches()
             logger.info(f"Set authoritative active workspace to: {canonical}")
         except Exception as e:
             logger.warning(f"Failed to set active workspace {folder_path}: {e}")
@@ -298,8 +302,15 @@ class WorkspaceService:
                     return p
             return Path(os.getcwd()).resolve()
 
-    def _get_allowed_roots(self, db: Optional[Session] = None) -> List[Path]:
-        """Collect all approved roots strictly from active workspace and registered projects."""
+    def _get_allowed_roots(self, db: Optional[Session] = None, use_cache: bool = True) -> List[Path]:
+        """Collect all approved roots strictly from active workspace and registered projects (2s TTL cache)."""
+        cache_key = db is not None
+        if use_cache:
+            now = time.monotonic()
+            with self._cache_lock:
+                cached = self._roots_cache.get(cache_key)
+                if cached and (now - cached[0]) < self._roots_cache_ttl:
+                    return cached[1]
         roots = []
         act = self.get_active_workspace()
         if act.exists():
@@ -353,6 +364,8 @@ class WorkspaceService:
                             roots.append(p)
             except Exception:
                 pass
+        with self._cache_lock:
+            self._roots_cache[cache_key] = (time.monotonic(), roots)
         return roots
 
     def is_safe_path(self, target_path: str, db: Optional[Session] = None) -> bool:
@@ -362,13 +375,21 @@ class WorkspaceService:
         """
         try:
             target = Path(target_path).resolve()
-            roots = self._get_allowed_roots(db)
+            roots = self._get_allowed_roots(db, use_cache=True)
             for root in roots:
                 try:
                     target.relative_to(root)
                     return True
                 except ValueError:
                     continue
+            if db is not None:
+                fresh_roots = self._get_allowed_roots(db, use_cache=False)
+                for root in fresh_roots:
+                    try:
+                        target.relative_to(root)
+                        return True
+                    except ValueError:
+                        continue
         except Exception as e:
             logger.warning(f"Path safety check failed for {target_path}: {e}")
             return False
