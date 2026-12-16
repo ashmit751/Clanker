@@ -19,6 +19,7 @@ Clanker is a fully local AI desktop assistant built on [Ollama](https://ollama.c
 | ✅ **Tasks** | Full task manager with priorities, due dates, and projects |
 | 📦 **Projects** | Lightweight project system with optional folder links |
 | 📁 **File Access** | Read-only access to pre-approved local folders |
+| 📄 **Document Intelligence** | Local-first ingestion, OCR, hybrid vector+FTS5 retrieval & page-cited Q&A (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, Images) |
 | ⚡ **PC Actions** | Open configured folders/URLs/apps by name |
 | 🏠 **Dashboard** | At-a-glance view of today's tasks, overdue items, projects |
 | ⚙️ **Settings** | All configuration in the UI — no YAML editing required |
@@ -202,6 +203,33 @@ The assistant has an explicit tool architecture — the LLM decides when to use 
 | `search_files` | Find files in approved folders |
 | `read_file` | Read a file (approved folders only) |
 | `open_action` | Open a configured folder/URL/app |
+| `list_uploaded_documents` | List indexed documents in the Document Library |
+| `search_documents` | Hybrid semantic + keyword retrieval across uploaded documents with page citations |
+| `get_document_pages` | Retrieve specific extracted pages/tables from an uploaded document |
+| `compare_documents` | Retrieve balanced excerpts from two uploaded documents for comparison |
+
+---
+
+## Document Intelligence (V1)
+
+Clanker supports local-first document ingestion, OCR, vector indexing, and grounded Q&A with exact page citations inside both **Minimal Mode** and **Classic Mode**:
+
+- **Supported Formats**:
+  - **Priority 1**: PDF (multi-page text, headings, Markdown table extraction), DOCX, TXT, Markdown (`.md`), CSV
+  - **Priority 2**: XLSX (sheet-by-sheet tables, read-only/no macros), PPTX (slide text, tables, notes, image OCR), Scanned PDFs & Image documents (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`)
+- **Offline OCR & Visual Limitations**:
+  - Pages with insufficient selectable text automatically trigger local **RapidOCR** (`rapidocr-onnxruntime`, offline ONNX PP-OCR).
+  - Non-text diagrams, charts, and schematics are flagged clearly unless a local Ollama vision model (`DOC_VISION_MODEL`) is configured.
+- **Storage & Retrieval**:
+  - Original binaries are stored under `data/documents/originals/` and extracted page JSON under `data/documents/extracted/`.
+  - Local hybrid retrieval combines 384-dim feature-hashed dense cosine similarity with SQLite **FTS5 BM25** search, SHA-256 deduplication, and explicit page-number lookup.
+  - Document contents are wrapped as untrusted data and sanitized against prompt injection (`<TOOL_CALL>` / system tag neutralization).
+- **Configuration (`.env`)**:
+  - `DOCUMENTS_DIR=data/documents`
+  - `DOC_MAX_FILE_SIZE_MB=50`
+  - `DOC_OCR_ENABLED=true`
+  - `DOC_VISION_MODEL=` (optional Ollama vision model name, e.g. `qwen2.5vl`)
+  - `DOC_EMBEDDING_MODEL=` (optional Ollama embedding model name)
 
 ---
 

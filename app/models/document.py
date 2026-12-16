@@ -2,10 +2,14 @@
 Document Intelligence SQLAlchemy models.
 Keeps uploaded documents, extracted pages, chunk vectors, and conversation links cleanly separated.
 """
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, Boolean, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
+
+
+def _utcnow_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class Document(Base):
@@ -36,8 +40,8 @@ class Document(Base):
     visual_limitations: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_cache: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON: headings, key_terms, definitions, formulas, overview
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive, onupdate=_utcnow_naive)
     indexed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     pages: Mapped[list["DocumentPage"]] = relationship(
@@ -100,6 +104,6 @@ class ConversationDocument(Base):
     document_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    attached_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    attached_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive)
 
     document: Mapped["Document"] = relationship("Document", back_populates="conversation_links")

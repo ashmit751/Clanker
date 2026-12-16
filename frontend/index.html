@@ -56,6 +56,9 @@
         <div class="minimal-ws-badge" id="minimal-ws-badge" title="Active Project Workspace">
           <span>📁</span> <span id="minimal-ws-text">No active project</span>
         </div>
+        <button class="mode-switch-btn" id="minimal-docs-btn" onclick="openDocumentLibraryModal()" title="Open Document Library">
+          <span>📄</span> Docs <span id="minimal-docs-count" class="doc-count-pill" style="display:none">0</span>
+        </button>
         <button class="mode-switch-btn" onclick="setInterfaceMode('classic')" title="Switch to Classic Multi-Module Mode">
           <span class="mode-icon">⚙</span> Classic Mode
         </button>
@@ -113,19 +116,20 @@
 
         <!-- Prominent Bottom Chat Input Bar -->
         <div class="minimal-input-container">
-          <div class="minimal-input-box">
+          <div class="minimal-input-box" id="minimal-input-box">
+            <div class="minimal-attached-docs" id="minimal-attached-docs" style="display:none"></div>
             <textarea
               id="minimal-chat-input"
               class="minimal-textarea"
-              placeholder="Message Clanker, describe a project to build, or set an automation..."
+              placeholder="Message Clanker, drop documents (PDF/DOCX/CSV), or describe a task..."
               rows="1"
               onkeydown="handleMinimalInputKeydown(event)"
               oninput="autoResizeMinimalInput(this)"
             ></textarea>
             <div class="minimal-input-actions">
               <div class="minimal-input-tools">
-                <button class="minimal-tool-btn" onclick="triggerMinimalAttachment()" title="Attach file or reference">📎</button>
-                <input type="file" id="minimal-file-input" style="display:none" onchange="handleMinimalFileAttached(this)" />
+                <button class="minimal-tool-btn" onclick="triggerDocumentUpload()" title="Upload documents (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, Images)">📎</button>
+                <input type="file" id="minimal-file-input" multiple accept=".pdf,.docx,.txt,.md,.markdown,.csv,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" style="display:none" onchange="handleDocumentFilesSelected(this)" />
                 <span id="minimal-model-indicator" style="font-size:0.75rem;color:#64748b;font-family:ui-monospace,monospace">Model: Local AI</span>
               </div>
               <div class="minimal-send-controls">
@@ -209,6 +213,9 @@
         </button>
         <button class="nav-item" id="nav-memory" onclick="showPage('memory')" title="Memory Bank">
           <span class="nav-icon">◬</span> <span class="nav-text">Memory Bank</span>
+        </button>
+        <button class="nav-item" id="nav-documents" onclick="showPage('documents')" title="Document Library">
+          <span class="nav-icon">📄</span> <span class="nav-text">Documents</span>
         </button>
         <button class="nav-item" id="nav-settings" onclick="showPage('settings')" title="System Config">
           <span class="nav-icon">◧</span> <span class="nav-text">System Config</span>
@@ -413,6 +420,7 @@
             </div>
 
             <!-- Primary Message Input Row -->
+            <div class="minimal-attached-docs" id="classic-attached-docs" style="display:none;margin-bottom:6px"></div>
             <div class="input-wrapper">
               <span class="input-prefix">&gt;_</span>
               <textarea
@@ -424,6 +432,9 @@
                 oninput="autoResizeTextarea(this)"
               ></textarea>
               <div class="input-actions-group">
+                <button class="mic-btn" id="classic-doc-attach-btn" title="Upload Document (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, Images)" onclick="triggerDocumentUpload()">
+                  <span class="mic-icon">📎</span><span class="mic-text">DOC</span>
+                </button>
                 <button class="mic-btn" id="mic-btn" title="Push-to-Talk / Speech Input" onclick="toggleSpeechRecognition()">
                   <span class="mic-icon">🎙️</span><span class="mic-text">REC</span>
                 </button>
@@ -1069,6 +1080,20 @@
           <div id="memory-list-container"><div class="empty-state">MEMORY BANK EMPTY — ASK CLANKER TO REMEMBER SOMETHING</div></div>
         </div>
       </div><!-- /memory -->
+
+      <!-- ─── DOCUMENT LIBRARY ───────────────────────── -->
+      <div class="page" id="page-documents">
+        <div class="tasks-toolbar" style="justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="display:flex;gap:8px;flex:1;min-width:240px">
+            <input type="text" class="form-input" id="classic-doc-search" placeholder="SEARCH DOCUMENTS BY NAME OR CONTENT..." onkeydown="if(event.key==='Enter') searchDocumentLibrary('classic')" />
+            <button class="btn btn-secondary" onclick="searchDocumentLibrary('classic')">SEARCH</button>
+          </div>
+          <button class="btn btn-primary" onclick="triggerDocumentUpload()">+ UPLOAD DOCUMENTS</button>
+        </div>
+        <div class="memory-scroll">
+          <div id="classic-doc-list-container"><div class="empty-state">NO UPLOADED DOCUMENTS — UPLOAD PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, OR IMAGES</div></div>
+        </div>
+      </div><!-- /documents -->
 
       <!-- ─── SETTINGS ───────────────────────────────── -->
       <div class="page" id="page-settings">
@@ -2768,12 +2793,57 @@
   <div class="ide-context-item danger" onclick="contextActionDelete()">🗑 Delete</div>
 </div>
 
+<!-- Document Library Modal (Minimal & Quick Access) -->
+<div class="modal-overlay" id="modal-doc-library">
+  <div class="doc-modal-shell">
+    <div class="modal-header">
+      <div class="modal-title">📄 DOCUMENT INTELLIGENCE LIBRARY</div>
+      <button class="modal-close" onclick="closeModal('modal-doc-library')">×</button>
+    </div>
+    <div class="doc-library-toolbar">
+      <input type="text" class="form-input" id="modal-doc-search" style="flex:1" placeholder="Search documents by title or ask keyword query..." onkeydown="if(event.key==='Enter') searchDocumentLibrary('modal')" />
+      <button class="btn btn-secondary" onclick="searchDocumentLibrary('modal')">🔍 Search</button>
+      <button class="btn btn-primary" onclick="triggerDocumentUpload()">+ Upload Files</button>
+    </div>
+    <div class="doc-library-list" id="modal-doc-list-container">
+      <div class="empty-state">Loading documents...</div>
+    </div>
+  </div>
+</div>
+
+<!-- Document Content & Page Preview Modal -->
+<div class="modal-overlay" id="modal-doc-viewer">
+  <div class="doc-viewer-shell">
+    <div class="modal-header" style="gap:10px;flex-wrap:wrap">
+      <div class="modal-title" id="doc-viewer-title">📄 Document Viewer</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
+        <span style="font-size:12px;color:#94a3b8" id="doc-viewer-meta"></span>
+        <input type="number" id="doc-viewer-page-input" min="1" value="1" style="width:68px;padding:4px 8px;background:#0f172a;border:1px solid rgba(255,255,255,0.2);color:#fff;border-radius:6px;font-size:12px" title="Jump to page" onkeydown="if(event.key==='Enter') jumpDocumentViewerPage()" />
+        <button class="btn btn-secondary btn-sm" onclick="jumpDocumentViewerPage()">Go to Page</button>
+        <button class="btn btn-secondary btn-sm" id="doc-viewer-toggle-pdf-btn" onclick="toggleDocumentPdfPane()" style="display:none">👁 Toggle PDF Preview</button>
+        <button class="btn btn-secondary btn-sm" id="doc-viewer-reindex-btn" onclick="reindexActiveViewerDoc()">↻ Re-index</button>
+        <button class="modal-close" onclick="closeDocumentViewer()">×</button>
+      </div>
+    </div>
+    <div id="doc-viewer-warning" class="doc-visual-warn" style="display:none"></div>
+    <div class="doc-viewer-body">
+      <div class="doc-viewer-text-pane" id="doc-viewer-text-pane">
+        <div class="empty-state">Select a document to inspect extracted pages.</div>
+      </div>
+      <div class="doc-viewer-pdf-pane" id="doc-viewer-pdf-pane">
+        <iframe id="doc-viewer-pdf-iframe" src="about:blank" style="width:100%;height:100%;border:none"></iframe>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Toast container -->
 <div class="toast-container" id="toast-container"></div>
 
 <!-- Monaco Editor Loader -->
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
 <script src="/assets/app.js?v=4.9"></script>
+<script src="/assets/documents.js?v=1.0"></script>
 <script src="/assets/automation.js?v=1.0"></script>
 </body>
 </html>

@@ -57,6 +57,7 @@ const state = {
   voiceAutoSend: true,
   deliberationMode: localStorage.getItem("clanker_deliberation") === "true",
   selectedVoice: localStorage.getItem("clanker_voice") || "en-US-JennyNeural",
+  attachedDocuments: [],
   isRecording: false,
   isSpeaking: false,
   recognition: null,
@@ -102,6 +103,7 @@ const pageLabels = {
   automation: "AUTOCLANK",
   tasks: "TASK REGISTRY",
   memory: "MEMORY BANK",
+  documents: "DOCUMENT LIBRARY",
   settings: "SYSTEM CONFIGURATION",
 };
 
@@ -112,6 +114,7 @@ const pageSubs = {
   automation: "LOCAL DAG ORCHESTRATION // AI WORKFLOW ENGINE",
   tasks: "DIRECTIVE MANAGEMENT SYSTEM",
   memory: "LONG-TERM MEMORY STORAGE",
+  documents: "LOCAL DOCUMENT INTELLIGENCE & VECTOR INDEX",
   settings: "SYSTEM PARAMETERS & CONFIG",
 };
 
@@ -145,6 +148,7 @@ function showPage(name) {
   if (name === "dashboard") loadDashboard();
   if (name === "tasks")     loadTasks();
   if (name === "memory")    loadMemories();
+  if (name === "documents" && typeof loadDocumentLibrary === "function") loadDocumentLibrary("classic");
   if (name === "settings")  loadSettings();
   if (name === "chat")      scrollToBottom(true);
   if (name === "ide") {
@@ -341,6 +345,7 @@ async function openConversation(id) {
     const topTitle = document.getElementById("topbar-title");
     if (topTitle) topTitle.textContent = `SESSION // ${conv.title.toUpperCase()}`;
     updateChatActionsPinState(Boolean(conv.is_pinned));
+    if (typeof loadConversationDocuments === "function") loadConversationDocuments(id);
     if (typeof syncMinimalHeaderState === "function") syncMinimalHeaderState();
     scrollToBottom(true);
   } catch (e) {
@@ -881,9 +886,10 @@ async function sendMessage() {
   scrollToBottom();
 
   const model = document.getElementById("model-selector").value || state.activeModel;
+  const docIds = (state.attachedDocuments || []).map(d => d.id);
   await executeChatStream(
     `/api/chat/conversations/${state.currentConversationId}/send`,
-    { message: text, model, deliberate: Boolean(state.deliberationMode) }
+    { message: text, model, deliberate: Boolean(state.deliberationMode), document_ids: docIds }
   );
 }
 
@@ -8612,6 +8618,8 @@ function initSystemEventListener() {
           }
         } else if (ev.type === "agent_selected") {
           refreshIntegrationStatus();
+        } else if (ev.type === "document_status" && typeof handleDocumentStatusEvent === "function") {
+          handleDocumentStatusEvent(ev.data);
         }
       } catch (err) {
         // ignore parse error
@@ -8769,6 +8777,7 @@ async function sendMinimalMessage() {
 
   const model = document.getElementById("model-selector")?.value || state.activeModel;
   const folder = (typeof ideState !== "undefined" && ideState.activeWorkspace) || null;
+  const docIds = (state.attachedDocuments || []).map(d => d.id);
 
   await executeChatStream(
     `/api/chat/conversations/${state.currentConversationId}/send`,
@@ -8777,6 +8786,7 @@ async function sendMinimalMessage() {
       model,
       deliberate: Boolean(state.deliberationMode),
       folder_path: folder,
+      document_ids: docIds,
     }
   );
 
