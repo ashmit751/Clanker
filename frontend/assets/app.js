@@ -323,20 +323,27 @@ function renderConversationList() {
 }
 
 async function newConversation() {
+  if (state.isGenerating) {
+    stopGeneration();
+  }
   try {
     const conv = await API.post("/api/chat/conversations", {title: "New Session"});
     await loadConversations();
     await openConversation(conv.id);
-    showPage("chat");
+    if (state.uiMode !== "minimal") showPage("chat");
   } catch (e) {
     toast(`Failed to create session: ${e.message}`, "error");
   }
 }
 
 async function openConversation(id) {
+  if (state.isGenerating && state.currentConversationId !== id) {
+    stopGeneration();
+  }
   try {
     const conv = await API.get(`/api/chat/conversations/${id}`);
     state.currentConversationId = id;
+    state.renderLimit = 40;
     renderConversationList();
     if (state.uiMode !== "minimal") {
       showPage("chat");
@@ -359,9 +366,11 @@ function renderMessages(messages) {
   const welcome   = document.getElementById("welcome-screen");
 
   // Clear all message nodes without touching the welcome-screen element
-  Array.from(container.children).forEach(child => {
-    if (child.id !== "welcome-screen") child.remove();
-  });
+  if (container) {
+    Array.from(container.children).forEach(child => {
+      if (child.id !== "welcome-screen") child.remove();
+    });
+  }
 
   if (!messages || messages.length === 0) {
     if (welcome) welcome.style.display = "flex";
@@ -372,13 +381,32 @@ function renderMessages(messages) {
   // Hide welcome screen — keep it in the DOM so getElementById never returns null
   if (welcome) welcome.style.display = "none";
 
-  const lastAssistantIdx = messages.map(m => m.role).lastIndexOf("assistant");
+  const limit = state.renderLimit || 40;
+  const startIdx = Math.max(0, messages.length - limit);
+  const visible = messages.slice(startIdx);
+  const lastAssistantIdx = visible.map(m => m.role).lastIndexOf("assistant");
 
-  messages.forEach((m, idx) => {
-    const div = document.createElement("div");
-    div.innerHTML = renderMessageHTML(m, idx === lastAssistantIdx);
-    if (div.firstElementChild) container.appendChild(div.firstElementChild);
-  });
+  if (container) {
+    const frag = document.createDocumentFragment();
+    if (startIdx > 0) {
+      const olderBtn = document.createElement("button");
+      olderBtn.className = "btn btn-secondary btn-sm";
+      olderBtn.style.cssText = "align-self:center;margin:8px 0 14px;font-size:11px";
+      olderBtn.textContent = `⬆ SHOW EARLIER MESSAGES (${startIdx} MORE)`;
+      olderBtn.onclick = () => {
+        state.renderLimit = (state.renderLimit || 40) + 40;
+        renderMessages(state.currentMessages);
+      };
+      frag.appendChild(olderBtn);
+    }
+
+    visible.forEach((m, idx) => {
+      const div = document.createElement("div");
+      div.innerHTML = renderMessageHTML(m, idx === lastAssistantIdx);
+      if (div.firstElementChild) frag.appendChild(div.firstElementChild);
+    });
+    container.appendChild(frag);
+  }
 
   if (typeof renderMinimalMessages === "function") {
     renderMinimalMessages(messages);
@@ -425,20 +453,27 @@ function renderMessageHTML(msg, isLastAssistant = false) {
   `;
 }
 
+const _markdownCache = new Map();
+const _MARKDOWN_CACHE_MAX = 250;
+
 function renderMarkdown(text) {
   if (!text) return "";
-  // Clean up any internal tool call markup
-  text = text.replace(/<TOOL_CALL>[\s\S]*?(?:<\/TOOL_CALL>|$)/gi, "");
-  text = text.replace(/```(?:json|tool_call)?\s*\{[\s\S]*?"tool"[\s\S]*?\}\s*```/gi, "");
-  text = text.replace(/\{\s*"tool"\s*:\s*"[^"]+"[\s\S]*?\}/gi, "");
-  text = text.trim();
-  if (!text) return '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
+  const cached = _markdownCache.get(text);
+  if (cached !== undefined) return cached;
 
+  // Clean up any internal tool call markup
+  let cleaned = text.replace(/<TOOL_CALL>[\s\S]*?(?:<\/TOOL_CALL>|$)/gi, "");
+  cleaned = cleaned.replace(/```(?:json|tool_call)?\s*\{[\s\S]*?"tool"[\s\S]*?\}\s*```/gi, "");
+  cleaned = cleaned.replace(/\{\s*"tool"\s*:\s*"[^"]+"[\s\S]*?\}/gi, "");
+  cleaned = cleaned.trim();
+  if (!cleaned) return '<span style="color:var(--text-muted);font-style:italic">// DIRECTIVE EXECUTED</span>';
+
+  let rendered;
   try {
-    let html = marked.parse(text, {breaks: true, gfm: true});
+    let html = marked.parse(cleaned, {breaks: true, gfm: true});
     // Ensure external links open in a new tab safely
     html = html.replace(/<a\s+href=/gi, '<a target="_blank" rel="noopener noreferrer" href=');
-    return html.replace(
+    rendered = html.replace(
       /<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g,
       (_, lang, code) => {
         const langLabel = (lang || "CODE").toUpperCase();
@@ -455,8 +490,34 @@ function renderMarkdown(text) {
       }
     );
   } catch {
-    return escHtml(text).replace(/\n/g, "<br>");
+    rendered = escHtml(cleaned).replace(/\n/g, "<br>");
   }
+
+  if (_markdownCache.size >= _MARKDOWN_CACHE_MAX) {
+    const firstKey = _markdownCache.keys().next().value;
+    if (firstKey !== undefined) _markdownCache.delete(firstKey);
+  }
+  _markdownCache.set(text, rendered);
+  return rendered;
+}
+
+function renderStreamingMarkdown(fullText, streamBlockCache) {
+  if (!fullText) return "";
+  // Fast incremental block parser: find last safe paragraph boundary outside open code fences
+  const fenceCount = (fullText.match(/```/g) || []).length;
+  if (fenceCount % 2 === 0) {
+    const splitIdx = fullText.lastIndexOf("\n\n");
+    if (splitIdx > 120) {
+      const prefix = fullText.slice(0, splitIdx);
+      const tail = fullText.slice(splitIdx + 2);
+      if (streamBlockCache.prefixRaw !== prefix) {
+        streamBlockCache.prefixRaw = prefix;
+        streamBlockCache.prefixHtml = renderMarkdown(prefix);
+      }
+      return streamBlockCache.prefixHtml + (tail ? renderMarkdown(tail) : "");
+    }
+  }
+  return renderMarkdown(fullText);
 }
 
 async function executeCommandFromChat(btn) {
@@ -682,38 +743,45 @@ async function executeChatStream(url, payload) {
     let stageMsg = "";
     let hasStage = false;
 
-    // High-performance streaming render queue via requestAnimationFrame (avoids UI freeze and layout thrashing)
+    // High-performance streaming render queue via requestAnimationFrame + incremental block cache
     let renderRafId = null;
+    let renderTimerId = null;
     let lastRenderTime = 0;
     const RENDER_INTERVAL_MS = 32; // ~30fps max markdown re-parsing during rapid token arrivals
+    const streamBlockCache = { prefixRaw: "", prefixHtml: "" };
 
     const flushContentRender = () => {
       renderRafId = null;
+      renderTimerId = null;
       lastRenderTime = performance.now();
-      if (!contentEl) return;
-      let html = "";
-      if (hasStage && stageMsg) {
-        html += `
-          <div class="thinking-box" style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);opacity:0.95;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.08);border-left:3px solid var(--cyan);">
-            <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
-            <strong>${escHtml(stageMsg)}</strong>
-          </div>
-        `;
+      const isMinMode = (state.uiMode === "minimal" && minimalContentEl);
+      const renderedMd = fullText ? renderStreamingMarkdown(fullText, streamBlockCache) : "";
+
+      if (contentEl && (!isMinMode || !fullText || fullText.length < 4000)) {
+        let html = "";
+        if (hasStage && stageMsg) {
+          html += `
+            <div class="thinking-box" style="font-family:var(--font-mono);font-size:11px;color:var(--cyan);opacity:0.95;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.08);border-left:3px solid var(--cyan);">
+              <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
+              <strong>${escHtml(stageMsg)}</strong>
+            </div>
+          `;
+        }
+        if (thinkingText) {
+          const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
+          html += `
+            <div class="thinking-box" style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);opacity:0.8;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.05);border-left:2px solid var(--cyan);">
+              <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
+              ANALYZING: ${escHtml(snippet)}...
+            </div>
+          `;
+        }
+        if (renderedMd) {
+          html += renderedMd + '<span class="cursor-blink" style="display:inline-block;width:2px;height:1em;background:var(--cyan);vertical-align:text-bottom;margin-left:2px;animation:blink 1s infinite">▍</span>';
+        }
+        contentEl.innerHTML = html;
+        if (!isMinMode) scrollToBottom(true, true);
       }
-      if (thinkingText) {
-        const snippet = thinkingText.slice(-120).replace(/\n/g, " ");
-        html += `
-          <div class="thinking-box" style="font-family:var(--font-mono);font-size:10px;color:var(--cyan);opacity:0.8;margin-bottom:8px;padding:6px 10px;background:rgba(0,212,255,0.05);border-left:2px solid var(--cyan);">
-            <span class="pulse-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--cyan);margin-right:6px;"></span>
-            ANALYZING: ${escHtml(snippet)}...
-          </div>
-        `;
-      }
-      if (fullText) {
-        html += renderMarkdown(fullText) + '<span class="cursor-blink" style="display:inline-block;width:2px;height:1em;background:var(--cyan);vertical-align:text-bottom;margin-left:2px;animation:blink 1s infinite">▍</span>';
-      }
-      contentEl.innerHTML = html;
-      scrollToBottom(true, true);
 
       // Stream updates to Minimal Mode UI
       if (minimalContentEl) {
@@ -734,16 +802,20 @@ async function executeChatStream(url, payload) {
             </div>
           `;
         }
-        if (fullText) {
-          minHtml += renderMarkdown(fullText);
+        if (renderedMd) {
+          minHtml += renderedMd;
         }
         minimalContentEl.innerHTML = minHtml;
-        scrollMinimalToBottom();
+        if (isMinMode) scrollMinimalToBottom(true);
       }
     };
 
     const scheduleContentRender = (force = false) => {
       if (force) {
+        if (renderTimerId) {
+          clearTimeout(renderTimerId);
+          renderTimerId = null;
+        }
         if (renderRafId) {
           cancelAnimationFrame(renderRafId);
           renderRafId = null;
@@ -751,12 +823,13 @@ async function executeChatStream(url, payload) {
         flushContentRender();
         return;
       }
-      if (renderRafId) return;
+      if (renderRafId || renderTimerId) return;
       const now = performance.now();
       if (now - lastRenderTime >= RENDER_INTERVAL_MS) {
         renderRafId = requestAnimationFrame(flushContentRender);
       } else {
-        renderRafId = setTimeout(() => {
+        renderTimerId = setTimeout(() => {
+          renderTimerId = null;
           renderRafId = requestAnimationFrame(flushContentRender);
         }, RENDER_INTERVAL_MS - (now - lastRenderTime));
       }
@@ -836,34 +909,43 @@ async function executeChatStream(url, payload) {
     setSendButtonState("idle");
   }
 
+  const finalRendered = renderMarkdown(fullText);
   const now = new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
   placeholder.innerHTML = `
     <div class="message-header">
       <span class="msg-tag">[ CLANKER ]</span>
       <span class="msg-time">${now}</span>
     </div>
-    <div class="message-bubble" id="msg-bubble-${assistantMsgId}" data-raw-text="${escHtml(fullText)}">${renderMarkdown(fullText)}</div>
+    <div class="message-bubble" id="msg-bubble-${assistantMsgId}" data-raw-text="${escHtml(fullText)}">${finalRendered}</div>
     <div class="message-actions">
       <button class="icon-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="copyMessageBubble(this, '${assistantMsgId}')">COPY</button>
       <button class="icon-btn retry-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>
     </div>
   `;
-  scrollToBottom();
+  if (minimalContentEl) {
+    minimalContentEl.innerHTML = finalRendered;
+  }
+  scrollToBottom(true);
 
   if (!wasAborted && state.voiceReplyEnabled && fullText.trim()) {
     speakText(fullText);
   }
 
-  await loadConversations();
-  // Sync state messages and fully refresh DOM so all messages have persistent DB IDs
+  // Sync conversation metadata & persistent message IDs without wiping active DOM unnecessarily
   if (state.currentConversationId) {
-    try {
-      const conv = await API.get(`/api/chat/conversations/${state.currentConversationId}`);
-      if (conv && conv.messages) {
-        state.currentMessages = conv.messages;
-        renderMessages(conv.messages);
-      }
-    } catch (_) {}
+    const activeConvId = state.currentConversationId;
+    Promise.allSettled([
+      loadConversations(),
+      API.get(`/api/chat/conversations/${activeConvId}`).then(conv => {
+        if (conv && conv.messages && state.currentConversationId === activeConvId) {
+          state.currentMessages = conv.messages;
+          const lastAsst = [...conv.messages].reverse().find(m => m.role === "assistant");
+          if (lastAsst && placeholder) {
+            placeholder.dataset.msgId = String(lastAsst.id);
+          }
+        }
+      }),
+    ]);
   }
 }
 
@@ -1101,6 +1183,9 @@ function scrollToBottom(instant = false, duringStream = false) {
   const c = document.getElementById("messages-container");
   if (!c) return;
   if (duringStream) {
+    // Only auto-scroll if user is already near bottom (avoid yanking scroll position while reading)
+    const distFromBottom = c.scrollHeight - c.scrollTop - c.clientHeight;
+    if (distFromBottom > 140) return;
     if (!_scrollRafId) {
       _scrollRafId = requestAnimationFrame(() => {
         c.scrollTop = c.scrollHeight;
@@ -1412,7 +1497,41 @@ async function createProject() {
 
 // ─── Settings ──────────────────────────────────────────────────────────────
 
+async function refreshSystemResources() {
+  try {
+    const r = await API.get("/api/settings/resources");
+    const cpuEl = document.getElementById("res-cpu-val");
+    const ramEl = document.getElementById("res-ram-val");
+    const rssEl = document.getElementById("res-rss-val");
+    const vramEl = document.getElementById("res-vram-val");
+    const modEl = document.getElementById("res-model-val");
+    const perfEl = document.getElementById("res-perf-val");
+
+    if (cpuEl) cpuEl.textContent = `${(r.cpu_percent ?? 0).toFixed(1)}%`;
+    if (ramEl && r.ram) ramEl.textContent = `${r.ram.used_gb}/${r.ram.total_gb} GB (${r.ram.percent_used}%)`;
+    if (rssEl) rssEl.textContent = `${r.process_rss_mb ?? 0} MB`;
+    if (vramEl) {
+      if (r.gpu) {
+        const usedGb = (r.gpu.vram_total_gb - r.gpu.vram_free_gb).toFixed(2);
+        vramEl.textContent = `${usedGb}/${r.gpu.vram_total_gb} GB (${r.gpu.temperature_c ?? '-'}°C)`;
+      } else {
+        vramEl.textContent = "N/A";
+      }
+    }
+    if (modEl) {
+      modEl.textContent = (r.loaded_models && r.loaded_models.length)
+        ? r.loaded_models.map(m => `${m.name} (${m.size_vram_gb}G)`).join(", ")
+        : "Idle (none loaded)";
+    }
+    if (perfEl && r.telemetry && r.telemetry.averages) {
+      const a = r.telemetry.averages;
+      perfEl.textContent = `${a.ttft_s ?? 0}s / ${a.tokens_per_second ?? 0} tok/s`;
+    }
+  } catch (_) {}
+}
+
 async function loadSettings() {
+  refreshSystemResources();
   try {
     const cfg = await API.get("/api/settings/ollama");
     document.getElementById("setting-host").value    = cfg.host;
@@ -1851,8 +1970,12 @@ async function init() {
   const savedMode = localStorage.getItem("clanker_ui_mode") || "minimal";
   setInterfaceMode(savedMode);
 
-  setInterval(checkOllamaStatus, 30000);
-  setInterval(pollNotifications, 10000); // Check scheduled reminders
+  setInterval(() => {
+    if (!document.hidden) checkOllamaStatus();
+  }, 30000);
+  setInterval(() => {
+    if (!document.hidden) pollNotifications();
+  }, 15000); // Check scheduled reminders efficiently
 }
 
 // ─── Voice Input (Speech-to-Text Pipeline) ───────────────────────────────
@@ -2278,11 +2401,16 @@ async function pollNotifications() {
 let spacePressed = false;
 
 window.addEventListener("keydown", (e) => {
-  // Only trigger if Spacebar is pressed, not in an active input/textarea where user is typing
+  // Only trigger if Spacebar is pressed outside any text input, Monaco editor, or xterm terminal
   if (e.code === "Space" && !e.repeat) {
     const active = document.activeElement;
-    const isTyping = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
-    if (!isTyping) {
+    const isTyping = active && (
+      active.tagName === "INPUT" ||
+      active.tagName === "TEXTAREA" ||
+      active.isContentEditable ||
+      (active.closest && active.closest(".monaco-editor, .xterm, .modal-overlay.active"))
+    );
+    if (!isTyping && state.currentPage !== "ide") {
       e.preventDefault();
       spacePressed = true;
       startSpeechRecognition();
@@ -2307,6 +2435,10 @@ const ideState = {
   fontSize: parseInt(localStorage.getItem("clanker_ide_fontsize") || "13", 10),
   wordWrap: localStorage.getItem("clanker_ide_wordwrap") || "off",
   tabSize: parseInt(localStorage.getItem("clanker_ide_tabsize") || "4", 10),
+  autoSaveEnabled: localStorage.getItem("clanker_ide_autosave") === "true",
+  _autoSaveTimer: null,
+  _containerObserver: null,
+  emptyPlaceholderModel: null,
   gitStatus: null,
   isAssistantBusy: false,
   currentAbortController: null,
@@ -2367,12 +2499,21 @@ function setIdeMobileView(viewName) {
   }
 }
 
-function setupIdeMobileSupport() {
-  window.addEventListener("resize", () => {
+let _ideResizeRafId = null;
+function _scheduleIdeLayout() {
+  if (_ideResizeRafId) return;
+  _ideResizeRafId = requestAnimationFrame(() => {
+    _ideResizeRafId = null;
     if (state.currentPage === "ide" && ideState.monacoEditor) {
-      ideState.monacoEditor.layout();
+      try { ideState.monacoEditor.layout(); } catch (_) {}
     }
   });
+}
+
+function setupIdeMobileSupport() {
+  if (ideState._resizeBound) return;
+  ideState._resizeBound = true;
+  window.addEventListener("resize", _scheduleIdeLayout);
 }
 
 function updateIdeDeliberationBtn() {
@@ -2512,10 +2653,6 @@ function setupIdeShortcuts() {
       toggleIdePanel("explorer");
     }
   });
-
-  window.addEventListener("resize", () => {
-    if (ideState.monacoEditor) ideState.monacoEditor.layout();
-  });
 }
 
 async function saveAllFiles() {
@@ -2526,11 +2663,14 @@ async function saveAllFiles() {
   }
   for (const tab of dirtyTabs) {
     try {
+      const content = tab.monacoModel ? tab.monacoModel.getValue() : (tab.content || "");
       await API.post("/api/workspace/file", {
         file_path: tab.path,
-        content: tab.content,
+        content: content,
       });
-      tab.originalContent = tab.content;
+      tab.originalContent = content;
+      tab.content = content;
+      if (tab.monacoModel) tab.savedVersionId = tab.monacoModel.getAlternativeVersionId();
       tab.isDirty = false;
     } catch (err) {
       toast(`Failed to save ${tab.name}: ${err.message}`, "error");
@@ -2538,7 +2678,7 @@ async function saveAllFiles() {
   }
   renderIdeTabs();
   toast(`Saved ${dirtyTabs.length} file(s)`, "success");
-  await refreshGitStatus();
+  scheduleGitRefresh();
 }
 
 function setupMonaco() {
@@ -2597,11 +2737,18 @@ function createMonacoInstance() {
   if (!container || ideState.monacoEditor) return;
 
   try {
+    ideState.emptyPlaceholderModel = monaco.editor.createModel(
+      "// Select a file from the Project Explorer to edit...",
+      "plaintext"
+    );
     ideState.monacoEditor = monaco.editor.create(container, {
-      value: "// Select a file from the Project Explorer to edit...",
-      language: "plaintext",
+      model: ideState.emptyPlaceholderModel,
       theme: "clanker-scifi",
-      automaticLayout: true,
+      automaticLayout: false,
+      largeFileOptimizations: true,
+      maxTokenizationLineLength: 20000,
+      smoothScrolling: true,
+      cursorSmoothCaretAnimation: "on",
       fontSize: ideState.fontSize,
       wordWrap: ideState.wordWrap,
       fontFamily: "'Share Tech Mono', 'Courier New', monospace",
@@ -2614,18 +2761,33 @@ function createMonacoInstance() {
       insertSpaces: true,
     });
 
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => _scheduleIdeLayout());
+      ro.observe(container);
+      ideState._containerObserver = ro;
+    }
+
     fallback?.classList.add("hidden");
     updateEditorPreferencesUi();
 
+    // O(1) dirty check via Monaco version ID instead of full-buffer string copy on every keystroke!
     ideState.monacoEditor.onDidChangeModelContent(() => {
       if (!ideState.activeTabPath) return;
       const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
-      if (tab) {
-        const currentVal = ideState.monacoEditor.getValue();
-        tab.content = currentVal;
-        const wasDirty = tab.isDirty;
-        tab.isDirty = currentVal !== tab.originalContent;
-        if (wasDirty !== tab.isDirty) renderIdeTabs();
+      if (!tab) return;
+      const model = ideState.monacoEditor.getModel();
+      if (!model || model !== tab.monacoModel) return;
+
+      const isNowDirty = (model.getAlternativeVersionId() !== tab.savedVersionId);
+      if (tab.isDirty !== isNowDirty) {
+        tab.isDirty = isNowDirty;
+        renderIdeTabs();
+      }
+      if (ideState.autoSaveEnabled && isNowDirty) {
+        clearTimeout(ideState._autoSaveTimer);
+        ideState._autoSaveTimer = setTimeout(() => {
+          if (ideState.activeTabPath === tab.path && tab.isDirty) saveActiveFile(true);
+        }, 1200);
       }
     });
 
@@ -2757,6 +2919,32 @@ function syncTerminalToActiveWorkspace(folderPath, sendKeystrokes = false) {
   }
 }
 
+function _persistWorkspaceTabsState() {
+  if (!ideState.activeWorkspace) return;
+  try {
+    const key = `clanker_ide_tabs_${ideState.activeWorkspace}`;
+    localStorage.setItem(key, JSON.stringify({
+      tabs: ideState.openTabs.map(t => t.path),
+      active: ideState.activeTabPath,
+    }));
+  } catch (_) {}
+}
+
+async function _restoreWorkspaceTabsState(folderPath) {
+  try {
+    const raw = localStorage.getItem(`clanker_ide_tabs_${folderPath}`);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    const paths = Array.isArray(saved.tabs) ? saved.tabs.slice(0, 8) : [];
+    for (const p of paths) {
+      await openFileInTab(p, null, true);
+    }
+    if (saved.active && paths.includes(saved.active)) {
+      await openFileInTab(saved.active, null, true);
+    }
+  } catch (_) {}
+}
+
 async function switchWorkspace(folderPath, checkUnsaved = true) {
   if (checkUnsaved) {
     const dirty = ideState.openTabs.some((t) => t.isDirty);
@@ -2764,6 +2952,12 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
       return;
     }
   }
+  // Dispose previous workspace Monaco models to prevent memory leaks
+  (ideState.openTabs || []).forEach(t => {
+    if (t.monacoModel && typeof t.monacoModel.dispose === "function") {
+      try { t.monacoModel.dispose(); } catch (_) {}
+    }
+  });
   ideState.activeWorkspace = folderPath;
   ideState.codexSessionId = null;
   localStorage.setItem("clanker_last_workspace", folderPath);
@@ -2776,7 +2970,9 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
     selectEl.value = folderPath;
   }
 
-  if (ideState.monacoEditor) {
+  if (ideState.monacoEditor && ideState.emptyPlaceholderModel) {
+    ideState.monacoEditor.setModel(ideState.emptyPlaceholderModel);
+  } else if (ideState.monacoEditor) {
     ideState.monacoEditor.setValue("// Select a file from the explorer on the left to begin editing...");
   }
   const fallback = document.getElementById("fallback-editor-textarea");
@@ -2798,21 +2994,38 @@ async function switchWorkspace(folderPath, checkUnsaved = true) {
   // Navigate active client-side xterm/PTY sessions to the repository directory
   syncTerminalToActiveWorkspace(folderPath);
 
-  await refreshFileTree();
-  await refreshGitStatus();
-  await loadProjectInfo(folderPath);
-  await loadProjectTrust(folderPath);
-  await loadIdeConversationForWorkspace(folderPath);
+  await Promise.allSettled([
+    refreshFileTree(),
+    refreshGitStatus(),
+    loadProjectInfo(folderPath),
+    loadProjectTrust(folderPath),
+    loadIdeConversationForWorkspace(folderPath),
+  ]);
+  await _restoreWorkspaceTabsState(folderPath);
+}
+
+let _treeRefreshTimer = null;
+function scheduleTreeRefresh(delayMs = 250) {
+  clearTimeout(_treeRefreshTimer);
+  _treeRefreshTimer = setTimeout(() => { refreshFileTree(); }, delayMs);
+}
+
+let _gitRefreshTimer = null;
+function scheduleGitRefresh(delayMs = 250) {
+  clearTimeout(_gitRefreshTimer);
+  _gitRefreshTimer = setTimeout(() => { refreshGitStatus(); }, delayMs);
 }
 
 async function refreshFileTree() {
   if (!ideState.activeWorkspace) return;
   const treeContainer = document.getElementById("ide-file-tree");
   if (!treeContainer) return;
-  treeContainer.innerHTML = '<div class="empty-state">READING DIRECTORY TREE...</div>';
+  if (!ideState.fileTree) {
+    treeContainer.innerHTML = '<div class="empty-state">READING DIRECTORY TREE...</div>';
+  }
 
   try {
-    const tree = await API.get(`/api/workspace/tree?folder_path=${encodeURIComponent(ideState.activeWorkspace)}`);
+    const tree = await API.get(`/api/workspace/tree?folder_path=${encodeURIComponent(ideState.activeWorkspace)}&depth=3`);
     ideState.fileTree = tree;
     renderFileTree(tree);
   } catch (err) {
@@ -2839,9 +3052,11 @@ function renderFileTree(treeNode) {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   treeNode.children.forEach((child) => {
-    container.appendChild(buildTreeNodeElement(child, 0));
+    frag.appendChild(buildTreeNodeElement(child, 0));
   });
+  container.appendChild(frag);
 }
 
 function getFileIcon(extension, isDir) {
@@ -2931,7 +3146,7 @@ function buildTreeNodeElement(node, depth) {
     }
     wrapper.appendChild(sub);
 
-    row.onclick = () => {
+    row.onclick = async () => {
       const isExpanded = ideState.expandedFolders.has(node.path);
       if (isExpanded) {
         ideState.expandedFolders.delete(node.path);
@@ -2941,6 +3156,23 @@ function buildTreeNodeElement(node, depth) {
         ideState.expandedFolders.add(node.path);
         arrow.classList.add("expanded");
         sub.style.display = "block";
+        // Lazy-load deep folder children on demand
+        if (node.lazy && !node._childrenLoaded) {
+          node._childrenLoaded = true;
+          sub.innerHTML = '<div style="padding:4px 14px;font-size:10px;color:var(--text-muted)">Loading...</div>';
+          try {
+            const childTree = await API.get(`/api/workspace/tree/children?dir_path=${encodeURIComponent(node.path)}&depth=2`);
+            node.children = childTree.children || [];
+            node.lazy = false;
+            sub.innerHTML = "";
+            const frag = document.createDocumentFragment();
+            node.children.forEach((c) => frag.appendChild(buildTreeNodeElement(c, depth + 1)));
+            sub.appendChild(frag);
+          } catch (err) {
+            node._childrenLoaded = false;
+            sub.innerHTML = `<div style="padding:4px 14px;font-size:10px;color:var(--red)">Failed: ${escHtml(err.message)}</div>`;
+          }
+        }
       }
     };
   } else {
@@ -2967,42 +3199,71 @@ function filterFileTree(query) {
   });
 }
 
-async function openFileInTab(filePath, targetLine = null) {
+async function openFileInTab(filePath, targetLine = null, skipPersist = false) {
+  // Save viewState of current active tab before switching
+  if (ideState.monacoEditor && ideState.activeTabPath && ideState.activeTabPath !== filePath) {
+    const prevTab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
+    if (prevTab) {
+      try { prevTab.viewState = ideState.monacoEditor.saveViewState(); } catch (_) {}
+    }
+  }
+
   let tab = ideState.openTabs.find((t) => t.path === filePath);
   if (!tab) {
     try {
       const fileData = await API.get(`/api/workspace/file?file_path=${encodeURIComponent(filePath)}`);
+      const rawContent = fileData.content || "";
+      const lang = fileData.language || "plaintext";
+      let model = null;
+      let savedVer = 1;
+      if (window.monaco && window.monaco.editor) {
+        model = monaco.editor.createModel(rawContent, lang);
+        model.updateOptions({ tabSize: ideState.tabSize });
+        savedVer = model.getAlternativeVersionId();
+      }
       tab = {
         path: fileData.path,
         name: fileData.name,
-        language: fileData.language || "plaintext",
+        language: lang,
         encoding: fileData.encoding || "utf-8",
         lineEndings: fileData.line_endings || "LF",
-        content: fileData.content || "",
-        originalContent: fileData.content || "",
+        content: rawContent,
+        originalContent: rawContent,
+        monacoModel: model,
+        savedVersionId: savedVer,
+        viewState: null,
         isDirty: false,
         isBinary: fileData.is_binary || false,
       };
       ideState.openTabs.push(tab);
     } catch (err) {
-      toast(`Cannot open file: ${err.message}`, "error");
+      if (!skipPersist) toast(`Cannot open file: ${err.message}`, "error");
       return;
     }
   }
 
   ideState.activeTabPath = tab.path;
   renderIdeTabs();
+  if (!skipPersist) _persistWorkspaceTabsState();
 
   if (ideState.monacoEditor) {
-    const model = monaco.editor.createModel(tab.content, tab.language);
-    ideState.monacoEditor.setModel(model);
+    if (!tab.monacoModel && window.monaco && window.monaco.editor) {
+      tab.monacoModel = monaco.editor.createModel(tab.content, tab.language);
+      tab.savedVersionId = tab.monacoModel.getAlternativeVersionId();
+    }
+    if (tab.monacoModel && ideState.monacoEditor.getModel() !== tab.monacoModel) {
+      ideState.monacoEditor.setModel(tab.monacoModel);
+    }
     ideState.monacoEditor.updateOptions({ readOnly: tab.isBinary });
+    if (tab.viewState && !targetLine) {
+      try { ideState.monacoEditor.restoreViewState(tab.viewState); } catch (_) {}
+    }
     if (targetLine) {
       setTimeout(() => {
         ideState.monacoEditor.revealLineInCenter(targetLine);
         ideState.monacoEditor.setPosition({ lineNumber: targetLine, column: 1 });
         ideState.monacoEditor.focus();
-      }, 50);
+      }, 40);
     }
   } else {
     const fallback = document.getElementById("fallback-editor-textarea");
@@ -3104,7 +3365,9 @@ function closeTab(filePath) {
     } else {
       ideState.activeTabPath = null;
       renderIdeTabs();
-      if (ideState.monacoEditor) {
+      if (ideState.monacoEditor && ideState.emptyPlaceholderModel) {
+        ideState.monacoEditor.setModel(ideState.emptyPlaceholderModel);
+      } else if (ideState.monacoEditor) {
         ideState.monacoEditor.setValue("// Select a file from the explorer on the left to begin editing...");
       }
       document.getElementById("ide-status-filepath").textContent = "NO FILE LOADED";
@@ -3113,18 +3376,24 @@ function closeTab(filePath) {
   } else {
     renderIdeTabs();
   }
+
+  // Dispose closed tab's Monaco model cleanly to free syntax tokens & undo buffers
+  if (tab && tab.monacoModel && typeof tab.monacoModel.dispose === "function") {
+    try { tab.monacoModel.dispose(); } catch (_) {}
+  }
+  _persistWorkspaceTabsState();
 }
 
-async function saveActiveFile() {
+async function saveActiveFile(silent = false) {
   if (!ideState.activeTabPath) {
-    toast("No active file to save", "info");
+    if (!silent) toast("No active file to save", "info");
     return;
   }
   const tab = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
   if (!tab) return;
 
   const content = ideState.monacoEditor
-    ? ideState.monacoEditor.getValue()
+    ? (tab.monacoModel ? tab.monacoModel.getValue() : ideState.monacoEditor.getValue())
     : document.getElementById("fallback-editor-textarea")?.value || "";
 
   try {
@@ -3134,10 +3403,11 @@ async function saveActiveFile() {
     });
     tab.originalContent = content;
     tab.content = content;
+    if (tab.monacoModel) tab.savedVersionId = tab.monacoModel.getAlternativeVersionId();
     tab.isDirty = false;
     renderIdeTabs();
-    toast(`SAVED: ${tab.name}`, "success");
-    await refreshGitStatus();
+    if (!silent) toast(`SAVED: ${tab.name}`, "success");
+    scheduleGitRefresh();
   } catch (err) {
     toast(`SAVE FAILED: ${err.message}`, "error");
   }
@@ -5354,9 +5624,9 @@ async function sendIdeMessage() {
               accumulatedContent += `\n\n**Files Modified:**\n${modChips}`;
               scheduleIdeRender(true);
 
-              // Auto-refresh file explorer and git status
-              refreshFileTree().catch(() => {});
-              refreshGitStatus().catch(() => {});
+              // Auto-refresh file explorer and git status (coalesced)
+              scheduleTreeRefresh();
+              scheduleGitRefresh();
 
               // Reload currently active editor tab if its file was touched by Codex
               if (ideState.activeTabPath) {
@@ -5367,13 +5637,18 @@ async function sendIdeMessage() {
                       if (fresh && fresh.content !== undefined) {
                         currentActive.content = fresh.content;
                         currentActive.originalContent = fresh.content;
-                        currentActive.isDirty = false;
                         if (ideState.monacoEditor) {
-                          ideState.monacoEditor.setValue(fresh.content);
+                          if (currentActive.monacoModel) {
+                            currentActive.monacoModel.setValue(fresh.content);
+                            currentActive.savedVersionId = currentActive.monacoModel.getAlternativeVersionId();
+                          } else {
+                            ideState.monacoEditor.setValue(fresh.content);
+                          }
                         } else {
                           const fb = document.getElementById("fallback-editor-textarea");
                           if (fb) fb.value = fresh.content;
                         }
+                        currentActive.isDirty = false;
                         renderIdeTabs();
                       }
                     })
@@ -8709,7 +8984,24 @@ function renderMinimalMessages(messages) {
 
   if (welcome) welcome.style.display = "none";
 
-  messages.forEach(m => {
+  const limit = state.renderLimit || 40;
+  const startIdx = Math.max(0, messages.length - limit);
+  const visible = messages.slice(startIdx);
+  const frag = document.createDocumentFragment();
+
+  if (startIdx > 0) {
+    const olderBtn = document.createElement("button");
+    olderBtn.className = "btn btn-secondary btn-sm";
+    olderBtn.style.cssText = "align-self:center;margin:4px 0 12px;font-size:12px";
+    olderBtn.textContent = `⬆ Show earlier messages (${startIdx} more)`;
+    olderBtn.onclick = () => {
+      state.renderLimit = (state.renderLimit || 40) + 40;
+      renderMinimalMessages(state.currentMessages || messages);
+    };
+    frag.appendChild(olderBtn);
+  }
+
+  visible.forEach(m => {
     const isUser = m.role === "user";
     const div = document.createElement("div");
     div.className = `minimal-msg ${isUser ? "user" : "assistant"}`;
@@ -8721,17 +9013,29 @@ function renderMinimalMessages(messages) {
       <div class="minimal-msg-header">${headerText}</div>
       <div class="minimal-msg-bubble">${contentHtml}</div>
     `;
-    list.appendChild(div);
+    frag.appendChild(div);
   });
 
+  list.appendChild(frag);
   scrollMinimalToBottom();
 }
 
-function scrollMinimalToBottom() {
+let _minimalScrollRafId = null;
+function scrollMinimalToBottom(duringStream = false) {
   const vp = document.getElementById("minimal-messages-viewport");
-  if (vp) {
-    vp.scrollTop = vp.scrollHeight;
+  if (!vp) return;
+  if (duringStream) {
+    const distFromBottom = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
+    if (distFromBottom > 140) return;
+    if (!_minimalScrollRafId) {
+      _minimalScrollRafId = requestAnimationFrame(() => {
+        vp.scrollTop = vp.scrollHeight;
+        _minimalScrollRafId = null;
+      });
+    }
+    return;
   }
+  vp.scrollTop = vp.scrollHeight;
 }
 
 async function sendMinimalMessage() {

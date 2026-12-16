@@ -6,6 +6,8 @@ and enforces strict directory allowlists and sensitive file protections.
 import os
 import sys
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
@@ -57,6 +59,33 @@ TEXT_EXTENSIONS = {
     ".xml": "xml",
     ".svg": "xml",
     ".log": "plaintext",
+    ".csv": "plaintext",
+    ".rst": "plaintext",
+    ".gitignore": "plaintext",
+    ".gitattributes": "plaintext",
+    ".env": "plaintext",
+    ".example": "plaintext",
+    ".csproj": "xml",
+    ".sln": "plaintext",
+    ".cs": "csharp",
+    ".go": "go",
+    ".rs": "rust",
+    ".java": "java",
+    ".cpp": "cpp",
+    ".c": "c",
+    ".h": "c",
+    ".vue": "html",
+    ".svelte": "html",
+    ".php": "php",
+    ".rb": "ruby",
+}
+
+BINARY_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".bmp", ".tif", ".tiff",
+    ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar", ".exe", ".dll", ".so",
+    ".dylib", ".pyc", ".pyo", ".pyd", ".mp4", ".mov", ".avi", ".mp3", ".wav",
+    ".db", ".sqlite", ".sqlite3", ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".docx", ".xlsx", ".pptx", ".bin", ".obj", ".pdb",
 }
 
 MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5MB max for editor
@@ -112,6 +141,23 @@ class WorkspaceService:
         self._bg_processes: Dict[int, Dict[str, Any]] = {}
         self._trust_file = Path("data/project_trust.json")
         self._project_trust: Dict[str, Dict[str, Any]] = self._load_project_trust()
+        self._cache_lock = threading.RLock()
+        self._git_status_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
+        self._git_cache_ttl: float = 2.0
+
+    def invalidate_workspace_caches(self, folder_path: Optional[str] = None) -> None:
+        """Invalidate short-lived Git & project context caches after file mutations."""
+        with self._cache_lock:
+            if folder_path:
+                key = str(Path(folder_path).resolve())
+                self._git_status_cache.pop(key, None)
+            else:
+                self._git_status_cache.clear()
+        try:
+            from app.ai.context_manager import invalidate_project_context_cache
+            invalidate_project_context_cache()
+        except Exception:
+            pass
 
     def _load_initial_active_workspace(self) -> str:
         """Resolve authoritative active workspace root on startup."""
@@ -340,13 +386,15 @@ class WorkspaceService:
                 return True
         return False
 
-    def is_binary(self, path: Path) -> bool:
-        """Detect binary files by inspection."""
+    def is_binary(self, path: Path, quick_extension_only: bool = False) -> bool:
+        """Detect binary files cleanly, using O(1) extension mapping during tree scans."""
         ext = path.suffix.lower()
         if ext in TEXT_EXTENSIONS:
             return False
-        if ext in {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".tar", ".gz", ".exe", ".dll", ".pyc", ".mp4", ".mov"}:
+        if ext in BINARY_EXTENSIONS:
             return True
+        if quick_extension_only:
+            return False
         try:
             with open(path, "rb") as f:
                 chunk = f.read(1024)
@@ -415,10 +463,78 @@ class WorkspaceService:
 
         return workspaces
 
-    def get_file_tree(self, folder_path: str, db: Optional[Session] = None, max_depth: int = 5) -> Dict[str, Any]:
+    def _dir_has_visible_children(self, dir_path: Path) -> bool:
+        """Fast peek using os.scandir without sorting or statting every child."""
+        try:
+            with os.scandir(dir_path) as it:
+                for entry in it:
+                    if entry.name not in IGNORED_DIRS:
+                        return True
+        except Exception:
+            pass
+        return False
+
+    def _scan_dir_entries(self, p: Path, depth: int, max_depth: int) -> Dict[str, Any]:
+        """Fast os.scandir-based tree node builder avoiding per-file content reads."""
+        children = []
+        has_children = False
+        lazy = False
+
+        if depth <= max_depth:
+            try:
+                raw_entries = []
+                with os.scandir(p) as it:
+                    for entry in it:
+                        if entry.name in IGNORED_DIRS:
+                            continue
+                        try:
+                            is_d = entry.is_dir(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        raw_entries.append((not is_d, entry.name.lower(), entry, is_d))
+
+                raw_entries.sort(key=lambda item: (item[0], item[1]))
+                has_children = len(raw_entries) > 0
+
+                for _, _, entry, is_d in raw_entries:
+                    is_sens = self.is_sensitive(entry.name)
+                    if is_d:
+                        children.append(self._scan_dir_entries(Path(entry.path), depth + 1, max_depth))
+                    else:
+                        ext = Path(entry.name).suffix.lower()
+                        try:
+                            sz = entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            sz = 0
+                        children.append({
+                            "name": entry.name,
+                            "path": str(Path(entry.path).resolve()),
+                            "is_dir": False,
+                            "size": sz,
+                            "extension": ext,
+                            "language": TEXT_EXTENSIONS.get(ext, "plaintext"),
+                            "is_sensitive": is_sens,
+                            "is_binary": True if (is_sens or ext in BINARY_EXTENSIONS) else False,
+                        })
+            except PermissionError:
+                pass
+        else:
+            has_children = self._dir_has_visible_children(p)
+            lazy = has_children
+
+        return {
+            "name": p.name,
+            "path": str(p.resolve()),
+            "is_dir": True,
+            "has_children": has_children,
+            "lazy": lazy,
+            "children": children,
+        }
+
+    def get_file_tree(self, folder_path: str, db: Optional[Session] = None, max_depth: int = 3) -> Dict[str, Any]:
         """
-        Build a navigable file tree for the project explorer.
-        Respects ignore rules and filters sensitive files.
+        Build a fast navigable file tree for the project explorer using os.scandir.
+        Caps initial depth (default 3) with lazy sub-folder metadata so large repos open immediately.
         """
         if not self.is_safe_path(folder_path, db):
             raise PermissionError(f"Access denied: '{folder_path}' is outside approved workspaces.")
@@ -428,44 +544,16 @@ class WorkspaceService:
             raise FileNotFoundError(f"Workspace directory not found: '{folder_path}'")
 
         self.set_active_workspace(folder_path)
+        return self._scan_dir_entries(root, 1, max_depth)
 
-        def scan_dir(p: Path, depth: int) -> Dict[str, Any]:
-            children = []
-            if depth <= max_depth:
-                try:
-                    entries = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
-                    for entry in entries:
-                        # Ignore system & build folders
-                        if entry.name in IGNORED_DIRS:
-                            continue
-                        # Mask sensitive files
-                        is_sens = self.is_sensitive(entry.name)
-
-                        if entry.is_dir():
-                            children.append(scan_dir(entry, depth + 1))
-                        else:
-                            ext = entry.suffix.lower()
-                            children.append({
-                                "name": entry.name,
-                                "path": str(entry.resolve()),
-                                "is_dir": False,
-                                "size": entry.stat().st_size if entry.exists() else 0,
-                                "extension": ext,
-                                "language": TEXT_EXTENSIONS.get(ext, "plaintext"),
-                                "is_sensitive": is_sens,
-                                "is_binary": self.is_binary(entry) if not is_sens else True,
-                            })
-                except PermissionError:
-                    pass
-
-            return {
-                "name": p.name,
-                "path": str(p.resolve()),
-                "is_dir": True,
-                "children": children,
-            }
-
-        return scan_dir(root, 1)
+    def get_directory_children(self, dir_path: str, db: Optional[Session] = None, depth: int = 2) -> Dict[str, Any]:
+        """Lazy-load children for a specific subdirectory inside an approved workspace."""
+        if not self.is_safe_path(dir_path, db):
+            raise PermissionError(f"Access denied: '{dir_path}' is outside approved workspaces.")
+        target = Path(dir_path).resolve()
+        if not target.exists() or not target.is_dir():
+            raise FileNotFoundError(f"Directory not found: '{dir_path}'")
+        return self._scan_dir_entries(target, 1, depth)
 
     def read_file(self, file_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
         """Read a project text file safely for editor display."""
@@ -546,6 +634,7 @@ class WorkspaceService:
                 temp_path.unlink()
 
         stat = p.stat()
+        self.invalidate_workspace_caches(str(act) if act.exists() else None)
         logger.info(f"Saved file {p} ({stat.st_size} bytes)")
         return {
             "success": True,
@@ -569,6 +658,7 @@ class WorkspaceService:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text("", encoding="utf-8")
 
+        self.invalidate_workspace_caches()
         return {"success": True, "path": str(p), "is_dir": is_dir}
 
     def delete_node(self, target_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
@@ -591,6 +681,7 @@ class WorkspaceService:
         else:
             p.unlink()
 
+        self.invalidate_workspace_caches()
         return {"success": True, "deleted_path": str(p)}
 
     def rename_node(self, target_path: str, new_name: str, db: Optional[Session] = None) -> Dict[str, Any]:
@@ -618,6 +709,7 @@ class WorkspaceService:
             raise PermissionError("Destination is outside approved workspaces.")
 
         p.rename(dest)
+        self.invalidate_workspace_caches()
         return {"success": True, "old_path": str(p), "new_path": str(dest), "name": clean_name}
 
     def move_node(self, source_path: str, target_path: str, overwrite: bool = False, db: Optional[Session] = None) -> Dict[str, Any]:
@@ -652,6 +744,7 @@ class WorkspaceService:
                 dst.unlink()
 
         shutil.move(str(src), str(dst))
+        self.invalidate_workspace_caches()
         return {"success": True, "source": str(src), "destination": str(dst), "name": dst.name}
 
     def copy_node(self, source_path: str, target_path: str, overwrite: bool = False, db: Optional[Session] = None) -> Dict[str, Any]:
@@ -679,6 +772,7 @@ class WorkspaceService:
         else:
             shutil.copy2(str(src), str(dst))
 
+        self.invalidate_workspace_caches()
         return {"success": True, "source": str(src), "destination": str(dst), "name": dst.name}
 
     def search_files_by_name(self, folder_path: str, query: str, max_results: int = 50, db: Optional[Session] = None) -> List[Dict[str, Any]]:
@@ -743,8 +837,8 @@ class WorkspaceService:
             "changed": (formatted != text),
         }
 
-    def get_git_status(self, folder_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
-        """Inspect Git branch, changes, and uncommitted status."""
+    def get_git_status(self, folder_path: str, db: Optional[Session] = None, force_refresh: bool = False) -> Dict[str, Any]:
+        """Inspect Git branch and uncommitted status via a single porcelain subprocess + 2s cache."""
         if not self.is_safe_path(folder_path, db):
             raise PermissionError("Path outside approved workspaces.")
 
@@ -752,39 +846,49 @@ class WorkspaceService:
         if not (p / ".git").exists():
             return {"is_git": False, "branch": "", "clean": True, "files": []}
 
+        cache_key = str(p)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._git_status_cache.get(cache_key)
+            if not force_refresh and cached and (now - cached[0]) < self._git_cache_ttl:
+                return cached[1]
+
         try:
-            # Get branch
-            branch_out = subprocess.run(
-                ["git", "branch", "--show-current"],
-                cwd=str(p),
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            branch = branch_out.stdout.strip() or "HEAD"
-
-            # Get status short
+            # Single subprocess returning branch header (## branch...remote) + porcelain entries
             status_out = subprocess.run(
-                ["git", "status", "--porcelain"],
+                ["git", "status", "--porcelain=v1", "-b"],
                 cwd=str(p),
                 capture_output=True,
                 text=True,
                 timeout=5,
             )
-            lines = [l for l in status_out.stdout.splitlines() if l.strip()]
+            raw_lines = status_out.stdout.splitlines()
+            branch = "HEAD"
             files = []
-            for line in lines:
-                status_code = line[:2].strip()
-                file_rel = line[3:].strip()
-                files.append({"status": status_code, "file": file_rel})
+            for line in raw_lines:
+                if line.startswith("## "):
+                    hdr = line[3:].strip()
+                    if hdr.startswith("No commits yet on "):
+                        branch = hdr.replace("No commits yet on ", "").strip()
+                    elif hdr.startswith("HEAD ("):
+                        branch = "HEAD"
+                    else:
+                        branch = hdr.split("...", 1)[0].strip() or "HEAD"
+                elif line.strip():
+                    status_code = line[:2].strip()
+                    file_rel = line[3:].strip()
+                    files.append({"status": status_code, "file": file_rel})
 
-            return {
+            res = {
                 "is_git": True,
                 "branch": branch,
                 "clean": len(files) == 0,
                 "files": files,
                 "summary": f"{len(files)} changed file{'s' if len(files) != 1 else ''}" if files else "Working tree clean",
             }
+            with self._cache_lock:
+                self._git_status_cache[cache_key] = (time.monotonic(), res)
+            return res
         except Exception as e:
             logger.error(f"Failed to get git status for {folder_path}: {e}")
             return {"is_git": True, "error": str(e), "files": []}
@@ -828,6 +932,7 @@ class WorkspaceService:
 
             log_res = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(p), capture_output=True, text=True, timeout=5)
             commit_hash = log_res.stdout.strip()
+            self.invalidate_workspace_caches(str(p))
 
             return {
                 "success": commit_res.returncode == 0,
@@ -908,6 +1013,7 @@ class WorkspaceService:
             pull_res = subprocess.run(pull_cmd, cwd=str(p), capture_output=True, text=True, timeout=45)
             success = pull_res.returncode == 0
             output = pull_res.stdout.strip() or pull_res.stderr.strip()
+            self.invalidate_workspace_caches(str(p))
             return {
                 "success": success,
                 "exit_code": pull_res.returncode,
@@ -1165,6 +1271,7 @@ class WorkspaceService:
                 errors="replace",
                 timeout=10,
             )
+            self.invalidate_workspace_caches(str(p))
             return {
                 "success": res.returncode == 0,
                 "output": (res.stdout or res.stderr).strip() or f"Reverted {file_path}",
@@ -1566,6 +1673,7 @@ class WorkspaceService:
             raise PermissionError("Path outside approved workspaces.")
         p = Path(folder_path).resolve()
         res = subprocess.run(["git", "add", file_path], cwd=str(p), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        self.invalidate_workspace_caches(str(p))
         return {"success": res.returncode == 0, "file": file_path, "error": res.stderr if res.returncode != 0 else None}
 
     def git_unstage(self, folder_path: str, file_path: str, db: Optional[Session] = None) -> Dict[str, Any]:
@@ -1576,6 +1684,7 @@ class WorkspaceService:
         res = subprocess.run(["git", "restore", "--staged", file_path], cwd=str(p), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         if res.returncode != 0:
             res = subprocess.run(["git", "reset", "HEAD", file_path], cwd=str(p), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        self.invalidate_workspace_caches(str(p))
         return {"success": res.returncode == 0, "file": file_path, "error": res.stderr if res.returncode != 0 else None}
 
     def git_log(self, folder_path: str, max_count: int = 15, db: Optional[Session] = None) -> Dict[str, Any]:

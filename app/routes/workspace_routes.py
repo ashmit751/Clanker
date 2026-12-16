@@ -91,10 +91,31 @@ def set_active_workspace(req: SetActiveWorkspaceRequest, db: Session = Depends(g
 
 
 @router.get("/tree")
-def get_file_tree(folder_path: str = Query(...), db: Session = Depends(get_db)):
+def get_file_tree(
+    folder_path: str = Query(...),
+    depth: int = Query(3, ge=1, le=8),
+    db: Session = Depends(get_db),
+):
     """Get file explorer tree for a workspace path."""
     try:
-        return workspace_service.get_file_tree(folder_path, db)
+        return workspace_service.get_file_tree(folder_path, db, max_depth=depth)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/tree/children")
+def get_directory_children(
+    dir_path: str = Query(...),
+    depth: int = Query(2, ge=1, le=5),
+    db: Session = Depends(get_db),
+):
+    """Lazy-load children of an unexpanded directory in the workspace explorer."""
+    try:
+        return workspace_service.get_directory_children(dir_path, db, depth=depth)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
     except FileNotFoundError as e:
@@ -622,15 +643,16 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
     stop_event = asyncio.Event()
 
     async def pty_reader():
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
+        idle_streak = 0
         while not stop_event.is_set():
             if not pty or not pty.isalive():
                 break
             try:
                 def do_read():
                     try:
-                        pty.fileobj.settimeout(0.08)
-                        return pty.read(4096)
+                        pty.fileobj.settimeout(0.04)
+                        return pty.read(8192)
                     except (socket.timeout, TimeoutError):
                         return None
                     except (EOFError, OSError):
@@ -640,9 +662,13 @@ async def terminal_websocket(websocket: WebSocket, session_id: str):
                 if chunk is False:
                     break
                 if chunk:
+                    idle_streak = 0
                     await websocket.send_json({"type": "output", "data": chunk})
                 else:
-                    await asyncio.sleep(0.01)
+                    idle_streak = min(idle_streak + 1, 6)
+                    await asyncio.sleep(0.005 * idle_streak)
+            except asyncio.CancelledError:
+                break
             except Exception:
                 break
         try:

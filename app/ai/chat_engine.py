@@ -903,11 +903,19 @@ async def _auto_title(conversation_id: int, messages: list, model: str) -> None:
         ]
 
         title_svc = _get_model_service(model)
-        raw = await title_svc.chat_complete(
-            model,
-            titling_messages,
-            options={"num_predict": 12, "temperature": 0.2},
-        )
+        try:
+            raw = await title_svc.chat_complete(
+                model,
+                titling_messages,
+                options={"num_predict": 16, "temperature": 0.2},
+                think=False,
+            )
+        except TypeError:
+            raw = await title_svc.chat_complete(
+                model,
+                titling_messages,
+                options={"num_predict": 16, "temperature": 0.2},
+            )
 
         # Sanitize: strip quotes/punctuation, cap at 6 words
         title = raw.strip().strip('"\'').replace("\n", " ")

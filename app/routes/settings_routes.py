@@ -145,3 +145,13 @@ def read_file(path: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/resources")
+def get_system_resources():
+    """Return live CPU, RAM, Process RSS, GPU VRAM, loaded models, and telemetry snapshot."""
+    from app.services.hardware_service import hardware_service
+    from app.services.telemetry_service import telemetry_service
+    snapshot = hardware_service.get_resource_snapshot()
+    snapshot["telemetry"] = telemetry_service.get_diagnostics()
+    return snapshot

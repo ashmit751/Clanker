@@ -10,6 +10,8 @@ import platform
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, List, Optional
+import time
+import threading
 import psutil
 
 from app.core.config import settings
@@ -20,6 +22,13 @@ logger = get_logger(__name__)
 
 class HardwareService:
     """Accurately detects system hardware resources and Ollama installation state."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cached_cpu_name: Optional[str] = None
+        self._gpu_cache: Optional[Dict[str, Any]] = None
+        self._gpu_cache_ts: float = 0.0
+        self._gpu_cache_ttl: float = 2.5
 
     def get_system_summary(self) -> Dict[str, Any]:
         """Collect full hardware and runtime environment profile."""
@@ -55,23 +64,24 @@ class HardwareService:
         }
 
     def detect_cpu(self) -> Dict[str, Any]:
-        """Detect CPU model and core counts."""
-        cpu_name = platform.processor() or "Unknown CPU"
+        """Detect CPU model and core counts (caches static CPU model name)."""
         logical_cores = psutil.cpu_count(logical=True) or 1
         physical_cores = psutil.cpu_count(logical=False) or logical_cores
 
-        # On Windows, query Win32_Processor for the clean commercial name
-        if platform.system().lower() == "windows":
-            try:
-                cmd = ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name"]
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-                if res.returncode == 0 and res.stdout.strip():
-                    cpu_name = res.stdout.strip().splitlines()[0].strip()
-            except Exception as e:
-                logger.debug(f"Could not refine CPU name via PowerShell: {e}")
+        if self._cached_cpu_name is None:
+            cpu_name = platform.processor() or "Unknown CPU"
+            if platform.system().lower() == "windows":
+                try:
+                    cmd = ["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name"]
+                    res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+                    if res.returncode == 0 and res.stdout.strip():
+                        cpu_name = res.stdout.strip().splitlines()[0].strip()
+                except Exception as e:
+                    logger.debug(f"Could not refine CPU name via PowerShell: {e}")
+            self._cached_cpu_name = cpu_name
 
         return {
-            "model": cpu_name,
+            "model": self._cached_cpu_name,
             "physical_cores": physical_cores,
             "logical_cores": logical_cores,
             "usage_percent": psutil.cpu_percent(interval=None),
@@ -100,12 +110,16 @@ class HardwareService:
                 "error": str(e),
             }
 
-    def detect_gpus(self) -> Dict[str, Any]:
+    def detect_gpus(self, force_refresh: bool = False) -> Dict[str, Any]:
         """
-        Detect installed GPUs and VRAM.
+        Detect installed GPUs and VRAM with short TTL cache to prevent subprocess stalls.
         Prioritizes NVIDIA via nvidia-smi, falls back to Windows CIM.
-        Never invents VRAM values.
         """
+        now = time.monotonic()
+        with self._lock:
+            if not force_refresh and self._gpu_cache is not None and (now - self._gpu_cache_ts) < self._gpu_cache_ttl:
+                return self._gpu_cache
+
         gpus: List[Dict[str, Any]] = []
         has_nvidia = False
 
@@ -195,13 +209,54 @@ class HardwareService:
         has_gpu = len(gpus) > 0
         total_vram_gb = sum(g.get("vram_total_gb") or 0.0 for g in gpus)
 
-        return {
+        result = {
             "has_gpu": has_gpu,
             "has_nvidia": has_nvidia,
             "gpu_count": len(gpus),
             "primary": primary_gpu,
             "all_gpus": gpus,
             "total_vram_gb": round(total_vram_gb, 2) if total_vram_gb > 0 else None,
+        }
+        with self._lock:
+            self._gpu_cache = result
+            self._gpu_cache_ts = time.monotonic()
+        return result
+
+    def get_resource_snapshot(self) -> Dict[str, Any]:
+        """Fast lightweight snapshot of CPU, System RAM, Clanker Process RSS, GPU VRAM, and active Ollama models."""
+        cpu = self.detect_cpu()
+        ram = self.detect_ram()
+        gpu = self.detect_gpus()
+
+        proc_rss_mb = 0.0
+        try:
+            proc_rss_mb = round(psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024), 1)
+        except Exception:
+            pass
+
+        loaded_models = []
+        try:
+            import urllib.request
+            import json as _json
+            host = settings.OLLAMA_HOST.replace("localhost", "127.0.0.1").rstrip("/")
+            with urllib.request.urlopen(f"{host}/api/ps", timeout=1.5) as resp:
+                ps_data = _json.loads(resp.read().decode("utf-8"))
+                for m in ps_data.get("models", []):
+                    loaded_models.append({
+                        "name": m.get("name"),
+                        "size_gb": round((m.get("size") or 0) / (1024 ** 3), 2),
+                        "size_vram_gb": round((m.get("size_vram") or 0) / (1024 ** 3), 2),
+                    })
+        except Exception:
+            pass
+
+        return {
+            "cpu_percent": cpu.get("usage_percent", 0.0),
+            "cpu_model": cpu.get("model", ""),
+            "ram": ram,
+            "process_rss_mb": proc_rss_mb,
+            "gpu": gpu.get("primary"),
+            "loaded_models": loaded_models,
         }
 
     def detect_drives(self) -> List[Dict[str, Any]]:

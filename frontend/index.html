@@ -1099,6 +1099,24 @@
       <div class="page" id="page-settings">
         <div class="settings-scroll">
 
+          <!-- Live System Resources & Inference Telemetry -->
+          <div class="settings-section">
+            <div class="settings-section-title" style="display:flex;justify-content:space-between;align-items:center">
+              <span>HARDWARE RESOURCES &amp; INFERENCE TELEMETRY</span>
+              <button class="btn btn-secondary btn-sm" onclick="refreshSystemResources()" style="font-size:10px;padding:3px 10px">↻ REFRESH</button>
+            </div>
+            <div class="settings-card" id="system-resources-card">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:12px;font-family:var(--font-mono);font-size:11px">
+                <div><span style="color:var(--text-muted)">CPU:</span> <strong id="res-cpu-val">-</strong></div>
+                <div><span style="color:var(--text-muted)">SYSTEM RAM:</span> <strong id="res-ram-val">-</strong></div>
+                <div><span style="color:var(--text-muted)">APP RSS:</span> <strong id="res-rss-val">-</strong></div>
+                <div><span style="color:var(--text-muted)">GPU VRAM:</span> <strong id="res-vram-val">-</strong></div>
+                <div><span style="color:var(--text-muted)">LOADED MODEL:</span> <strong id="res-model-val">-</strong></div>
+                <div><span style="color:var(--text-muted)">AVG TTFT / TPS:</span> <strong id="res-perf-val">-</strong></div>
+              </div>
+            </div>
+          </div>
+
           <!-- Ollama Config -->
           <div class="settings-section">
             <div class="settings-section-title">OLLAMA ENGINE CONFIGURATION</div>

@@ -3,6 +3,8 @@ Context manager — assembles relevant context before sending to Ollama.
 Only includes information relevant to the current query.
 Modular: can later be upgraded to embeddings/vector search.
 """
+import time
+import threading
 from datetime import datetime
 from sqlalchemy.orm import Session
 from app.core.config import settings
@@ -17,10 +19,20 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
+_PROJ_CTX_LOCK = threading.Lock()
+_PROJ_CTX_CACHE: dict[str, tuple[float, str]] = {}
+_PROJ_CTX_TTL = 3.0
+
+
+def invalidate_project_context_cache() -> None:
+    """Invalidate cached active project summary after file/git mutations."""
+    with _PROJ_CTX_LOCK:
+        _PROJ_CTX_CACHE.clear()
+
 
 def get_active_project_context(db: Session) -> str:
     """
-    Build explicit project-context layer for the active workspace:
+    Build explicit project-context layer for the active workspace (with 3s TTL cache):
     - Root directory
     - Detected technology stack & architecture
     - Manifests, entry points, and directory layout
@@ -32,6 +44,13 @@ def get_active_project_context(db: Session) -> str:
         active_root = workspace_service.get_active_workspace()
         if not active_root or not active_root.exists():
             return ""
+
+        cache_key = str(active_root.resolve())
+        now = time.monotonic()
+        with _PROJ_CTX_LOCK:
+            cached = _PROJ_CTX_CACHE.get(cache_key)
+            if cached and (now - cached[0]) < _PROJ_CTX_TTL:
+                return cached[1]
 
         info = workspace_service.detect_project_type(str(active_root), db=db)
         lines = [
@@ -89,7 +108,10 @@ def get_active_project_context(db: Session) -> str:
             summary = git_res.get("summary", "clean")
             lines.append(f"- Git Status: Branch `{branch}` ({summary})")
 
-        return "\n".join(lines)
+        result = "\n".join(lines)
+        with _PROJ_CTX_LOCK:
+            _PROJ_CTX_CACHE[cache_key] = (time.monotonic(), result)
+        return result
     except Exception as e:
         logger.warning(f"Failed to assemble active project context: {e}")
         return ""
@@ -276,6 +298,31 @@ def build_system_message(
     return "\n".join(parts)
 
 
+def _summarize_older_history(older_messages: list[dict], max_chars: int = 750) -> str:
+    """Create a fast, deterministic extractive summary of earlier conversation turns."""
+    if not older_messages:
+        return ""
+    highlights: list[str] = []
+    for msg in older_messages:
+        role = msg.get("role")
+        content = (msg.get("content") or "").strip()
+        if not content:
+            continue
+        if role == "user" and "USER REQUEST:\n" in content:
+            content = content.split("USER REQUEST:\n", 1)[1].strip()
+        # Keep first meaningful line/sentence trimmed compactly
+        first_line = content.splitlines()[0].strip()[:120]
+        label = "User" if role == "user" else "Assistant"
+        if first_line:
+            highlights.append(f"- {label}: {first_line}")
+    if not highlights:
+        return ""
+    joined = "\n".join(highlights[-8:])
+    if len(joined) > max_chars:
+        joined = joined[-max_chars:]
+    return "[Earlier Conversation Summary — older turns compressed for speed]\n" + joined
+
+
 def build_messages(
     db: Session,
     conversation_messages: list[dict],
@@ -284,7 +331,7 @@ def build_messages(
 ) -> list[dict]:
     """
     Build the full message list to send to Ollama.
-    System message + conversation history + new user message.
+    System message + rolling summary of older turns + recent conversation history + new user message.
     """
     system_content = build_system_message(
         db,
@@ -294,9 +341,17 @@ def build_messages(
     )
     messages = [{"role": "system", "content": system_content}]
 
-    # Add conversation history (last N messages to keep context window manageable)
+    # Keep recent 12 turns verbatim and summarize any older turns compactly
     MAX_HISTORY = 12
-    history = conversation_messages[-MAX_HISTORY:] if len(conversation_messages) > MAX_HISTORY else conversation_messages
+    if len(conversation_messages) > MAX_HISTORY:
+        older = conversation_messages[:-MAX_HISTORY]
+        older_digest = _summarize_older_history(older)
+        if older_digest:
+            messages.append({"role": "system", "content": older_digest})
+        history = conversation_messages[-MAX_HISTORY:]
+    else:
+        history = conversation_messages
+
     for msg in history:
         if msg["role"] in ("user", "assistant"):
             c = msg["content"]
