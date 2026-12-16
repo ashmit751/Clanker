@@ -5344,8 +5344,8 @@ async function sendIdeMessage() {
     toRemove.forEach((el) => el.remove());
 
     if (shouldRevert && ideState.activeWorkspace) {
-      refreshFileTree().catch(() => {});
-      refreshGitStatus().catch(() => {});
+      scheduleTreeRefresh();
+      scheduleGitRefresh();
       if (ideState.activeTabPath) {
         const currentActive = ideState.openTabs.find((t) => t.path === ideState.activeTabPath);
         if (currentActive) {
@@ -5354,11 +5354,16 @@ async function sendIdeMessage() {
               if (fresh && fresh.content !== undefined) {
                 currentActive.content = fresh.content;
                 currentActive.originalContent = fresh.content;
-                currentActive.isDirty = false;
                 if (ideState.monacoEditor) {
-                  ideState.monacoEditor.setValue(fresh.content);
+                  if (currentActive.monacoModel) {
+                    currentActive.monacoModel.setValue(fresh.content);
+                    currentActive.savedVersionId = currentActive.monacoModel.getAlternativeVersionId();
+                  } else {
+                    ideState.monacoEditor.setValue(fresh.content);
+                  }
                 }
-                renderIdeOpenTabs();
+                currentActive.isDirty = false;
+                renderIdeTabs();
               }
             })
             .catch(() => {});
@@ -6124,11 +6129,16 @@ async function undoWorkspaceToMessage(row) {
             if (fresh && fresh.content !== undefined) {
               tab.content = fresh.content;
               tab.originalContent = fresh.content;
-              tab.isDirty = false;
               if (ideState.monacoEditor) {
-                ideState.monacoEditor.setValue(fresh.content);
+                if (tab.monacoModel) {
+                  tab.monacoModel.setValue(fresh.content);
+                  tab.savedVersionId = tab.monacoModel.getAlternativeVersionId();
+                } else {
+                  ideState.monacoEditor.setValue(fresh.content);
+                }
               }
-              renderIdeOpenTabs();
+              tab.isDirty = false;
+              renderIdeTabs();
             }
           } catch (_) {}
         }
