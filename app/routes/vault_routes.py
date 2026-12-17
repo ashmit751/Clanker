@@ -51,6 +51,12 @@ def get_vault_status():
     return obsidian_vault_service.get_status()
 
 
+@router.get("/feed")
+def get_vault_live_feed(limit: int = Query(default=20, ge=1, le=30)):
+    """Lightweight live feed of indexed notes, recent updates, and wikilink graph edges."""
+    return obsidian_vault_service.get_live_feed(limit=limit)
+
+
 @router.get("/diagnostics")
 def get_vault_diagnostics():
     """Retrieve observability diagnostics for the most recent Obsidian Brain retrieval."""

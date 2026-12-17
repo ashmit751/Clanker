@@ -180,13 +180,13 @@ async function checkOllamaStatus() {
       if (sidebarText) { sidebarText.textContent = "SYSTEM ACTIVE"; sidebarText.style.color = "var(--green)"; }
       if (sidebarPulse) { sidebarPulse.style.background = "var(--green)"; sidebarPulse.style.boxShadow = "0 0 6px var(--green)"; }
       if (minPill) minPill.classList.remove("offline");
-      if (minStatusText) minStatusText.textContent = "SYNCED";
+      if (minStatusText) minStatusText.textContent = "Synced";
     } else {
       pill.className = "status-pill error";
       text.textContent = "ENGINE OFFLINE";
       if (sidebarText) { sidebarText.textContent = "ENGINE OFFLINE"; sidebarText.style.color = "var(--red)"; }
       if (minPill) minPill.classList.add("offline");
-      if (minStatusText) minStatusText.textContent = "OFFLINE";
+      if (minStatusText) minStatusText.textContent = "Offline";
     }
     await loadModels();
   } catch {
@@ -195,7 +195,7 @@ async function checkOllamaStatus() {
     if (sidebarText) { sidebarText.textContent = "OLLAMA OFFLINE"; sidebarText.style.color = "var(--red)"; }
     if (sidebarPulse) { sidebarPulse.style.background = "var(--red)"; sidebarPulse.style.boxShadow = "0 0 6px var(--red)"; }
     if (minPill) minPill.classList.add("offline");
-    if (minStatusText) minStatusText.textContent = "OFFLINE";
+    if (minStatusText) minStatusText.textContent = "Offline";
     await loadModels();
   }
 }
@@ -1163,11 +1163,11 @@ function setSendButtonState(st) {
   if (minBtn) {
     if (st === "stop") {
       minBtn.classList.add("generating");
-      minBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>';
+      minBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>';
       minBtn.title = "Stop generation (Esc)";
     } else {
       minBtn.classList.remove("generating");
-      minBtn.innerHTML = '<svg id="minimal-send-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+      minBtn.innerHTML = '<svg id="minimal-send-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>';
       minBtn.title = "Send message";
     }
   }
@@ -8982,6 +8982,7 @@ function setInterfaceMode(mode) {
     const minInput = document.getElementById("minimal-chat-input");
     if (minInput) minInput.focus();
   } else {
+    if (typeof setMinimalBrainVisible === "function") setMinimalBrainVisible(false);
     renderMessages(state.currentMessages || []);
   }
 }
@@ -8995,7 +8996,7 @@ function syncMinimalHeaderState() {
   const sessionTitle = document.getElementById("minimal-session-title");
   if (sessionTitle) {
     const currConv = state.conversations?.find(c => c.id === state.currentConversationId);
-    sessionTitle.textContent = currConv ? currConv.title : "Current Session";
+    sessionTitle.textContent = currConv ? currConv.title : "Current session";
   }
 
   const wsBadge = document.getElementById("minimal-ws-text");
@@ -9004,12 +9005,11 @@ function syncMinimalHeaderState() {
     if (ws) {
       const name = ws.split(/[\\/]/).pop() || ws;
       wsBadge.textContent = name;
-      wsBadge.parentElement.title = `Active Workspace: ${ws}`;
-      const heroCmd = document.getElementById("minimal-hero-cmd");
-      if (heroCmd) heroCmd.textContent = `/sync --workspace ${name}`;
+      if (wsBadge.parentElement) wsBadge.parentElement.title = `Active Workspace: ${ws}`;
+      const heroStatus = document.getElementById("minimal-hero-status");
+      if (heroStatus) heroStatus.textContent = `Workspace (${name}) synced. Local models and tools ready.`;
     } else {
       wsBadge.textContent = "No active project";
-      wsBadge.parentElement.title = "No active workspace folder";
     }
   }
 
@@ -9033,10 +9033,12 @@ function renderMinimalMessages(messages) {
 
   if (!messages || messages.length === 0) {
     if (welcome) welcome.style.display = "flex";
+    if (typeof setMinimalBrainVisible === "function") setMinimalBrainVisible(true);
     return;
   }
 
   if (welcome) welcome.style.display = "none";
+  if (typeof setMinimalBrainVisible === "function") setMinimalBrainVisible(false);
 
   const limit = state.renderLimit || 40;
   const startIdx = Math.max(0, messages.length - limit);
@@ -9112,9 +9114,10 @@ async function sendMinimalMessage() {
   input.value = "";
   input.style.height = "auto";
 
-  // Hide welcome hero
+  // Hide welcome hero & ambient brain backdrop once user prompts
   const welcome = document.getElementById("minimal-welcome-hero");
   if (welcome) welcome.style.display = "none";
+  if (typeof setMinimalBrainVisible === "function") setMinimalBrainVisible(false);
 
   // Append user bubble to Classic Chat
   appendMessage({role: "user", content: text, created_at: new Date().toISOString()});
@@ -9230,7 +9233,7 @@ async function runMinimalSlashCommand(cmd) {
   if (c === "/sync") {
     const heroStatus = document.getElementById("minimal-hero-status");
     if (heroStatus) heroStatus.textContent = "Synchronizing local models, workspace & telemetry...";
-    await Promise.allSettled([checkOllamaStatus(), loadConversations()]);
+    await Promise.allSettled([checkOllamaStatus(), loadConversations(), loadMinimalBrainFeed(true)]);
     syncMinimalHeaderState();
     if (heroStatus) heroStatus.textContent = "Neural synchronization complete. Local models and tools ready.";
     toast("Clanker pipeline synchronized", "success");
@@ -9274,25 +9277,23 @@ function toggleMinimalModelPopover(event) {
   pop.id = "minimal-model-popover";
   pop.style.cssText = `
     position: fixed;
-    left: 72px;
-    top: 44%;
-    transform: translateY(-50%);
-    background: rgba(12, 18, 30, 0.96);
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    border-radius: 12px;
-    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
-    backdrop-filter: blur(18px);
-    padding: 8px;
-    width: 260px;
+    right: 24px;
+    bottom: 62px;
+    background: #141720;
+    border: 1px solid rgba(99, 102, 241, 0.28);
+    border-radius: 10px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    padding: 6px;
+    width: 248px;
     z-index: 120;
   `;
 
   pop.innerHTML = `
-    <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:#64748b;padding:4px 8px 6px">ACTIVE CHAT MODEL</div>
+    <div style="font-size:11px;font-weight:600;letter-spacing:0.04em;color:#6b7280;padding:6px 8px">ACTIVE CHAT MODEL</div>
     ${options.map(opt => `
-      <button type="button" style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;border:none;cursor:pointer;text-align:left;font-size:12.5px;background:${opt.value === sel.value ? 'rgba(56,189,248,0.16)' : 'transparent'};color:${opt.value === sel.value ? '#7dd3fc' : '#cbd5e1'};"
-        onmouseover="this.style.background='rgba(56,189,248,0.12)'"
-        onmouseout="this.style.background='${opt.value === sel.value ? 'rgba(56,189,248,0.16)' : 'transparent'}'"
+      <button type="button" style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:7px;border:none;cursor:pointer;text-align:left;font-size:12.5px;background:${opt.value === sel.value ? 'rgba(91,102,255,0.18)' : 'transparent'};color:${opt.value === sel.value ? '#a5b4fc' : '#d1d5db'};"
+        onmouseover="this.style.background='rgba(255,255,255,0.06)'"
+        onmouseout="this.style.background='${opt.value === sel.value ? 'rgba(91,102,255,0.18)' : 'transparent'}'"
         onclick="selectMinimalModel('${escHtml(opt.value)}')">
         <span>${escHtml(opt.value)}</span>
         <span>${opt.value === sel.value ? '●' : ''}</span>
@@ -9302,7 +9303,62 @@ function toggleMinimalModelPopover(event) {
 
   document.body.appendChild(pop);
   const closePop = (e) => {
-    if (!pop.contains(e.target) && !e.target.closest?.("#minimal-rail-model") && !e.target.closest?.("#minimal-model-indicator")) {
+    if (!pop.contains(e.target) && !e.target.closest?.("#minimal-model-indicator") && !e.target.closest?.("#minimal-settings-popover")) {
+      pop.remove();
+      document.removeEventListener("click", closePop);
+    }
+  };
+  setTimeout(() => document.addEventListener("click", closePop), 10);
+}
+
+function toggleMinimalSettingsPopover(event) {
+  event?.stopPropagation();
+  const existing = document.getElementById("minimal-settings-popover");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+
+  const pop = document.createElement("div");
+  pop.id = "minimal-settings-popover";
+  pop.style.cssText = `
+    position: fixed;
+    left: 64px;
+    bottom: 16px;
+    background: #141720;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    padding: 6px;
+    width: 230px;
+    z-index: 120;
+  `;
+
+  const wsName = (typeof ideState !== "undefined" && ideState.activeWorkspace)
+    ? (ideState.activeWorkspace.split(/[\\/]/).pop() || ideState.activeWorkspace)
+    : "No workspace";
+
+  pop.innerHTML = `
+    <div style="font-size:11px;color:#6b7280;padding:5px 8px 6px;border-bottom:1px solid rgba(255,255,255,0.06);margin-bottom:4px">
+      Workspace: <strong style="color:#d1d5db">${escHtml(wsName)}</strong>
+    </div>
+    <button type="button" class="minimal-slash-item" onclick="document.getElementById('minimal-settings-popover')?.remove(); setInterfaceMode('classic')">
+      <span>Switch to Classic Mode</span><code>⚙</code>
+    </button>
+    <button type="button" class="minimal-slash-item" onclick="document.getElementById('minimal-settings-popover')?.remove(); setInterfaceMode('classic'); if(typeof showPage==='function') showPage('ide')">
+      <span>Open Clanker Code IDE</span><code>/code</code>
+    </button>
+    <button type="button" class="minimal-slash-item" onclick="document.getElementById('minimal-settings-popover')?.remove(); if(typeof openDocumentLibraryModal==='function') openDocumentLibraryModal()">
+      <span>Document Library</span><code>/docs</code>
+    </button>
+    <button type="button" class="minimal-slash-item" onclick="document.getElementById('minimal-settings-popover')?.remove(); toggleMinimalModelPopover(event)">
+      <span>Switch Model</span><code>${escHtml((state.activeModel || 'Ollama').slice(0, 14))}</code>
+    </button>
+  `;
+
+  document.body.appendChild(pop);
+  const closePop = (e) => {
+    if (!pop.contains(e.target) && !e.target.closest?.("#minimal-rail-settings") && !e.target.closest?.("#minimal-status-pill")) {
       pop.remove();
       document.removeEventListener("click", closePop);
     }
@@ -9574,26 +9630,25 @@ function showMinimalSessionsMenu(event) {
   dropdown.style.cssText = `
     position: absolute;
     top: 52px;
-    left: 74px;
-    background: rgba(12, 18, 30, 0.96);
-    border: 1px solid rgba(56, 189, 248, 0.24);
-    border-radius: 12px;
-    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
-    backdrop-filter: blur(18px);
-    padding: 8px;
-    width: 320px;
+    left: 72px;
+    background: #141720;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    padding: 6px;
+    width: 310px;
     max-height: 400px;
     overflow-y: auto;
     z-index: 100;
   `;
 
   dropdown.innerHTML = state.conversations.map(c => `
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:6px;cursor:pointer;margin-bottom:4px;background:${c.id === state.currentConversationId ? 'rgba(56,189,248,0.16)' : 'transparent'};color:${c.id === state.currentConversationId ? '#7dd3fc' : '#cbd5e1'};font-size:0.85rem"
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:7px;cursor:pointer;margin-bottom:3px;background:${c.id === state.currentConversationId ? 'rgba(91,102,255,0.18)' : 'transparent'};color:${c.id === state.currentConversationId ? '#a5b4fc' : '#d1d5db'};font-size:12.5px"
          onmouseover="this.style.background='rgba(255,255,255,0.06)'"
-         onmouseout="this.style.background='${c.id === state.currentConversationId ? 'rgba(56,189,248,0.16)' : 'transparent'}'"
+         onmouseout="this.style.background='${c.id === state.currentConversationId ? 'rgba(91,102,255,0.18)' : 'transparent'}'"
          onclick="openConversation(${c.id}); document.getElementById('minimal-sessions-dropdown').remove(); syncMinimalHeaderState();">
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(c.title)}</span>
-      <span style="font-size:0.75rem;color:#64748b">${new Date(c.updated_at).toLocaleDateString()}</span>
+      <span style="font-size:11px;color:#6b7280">${new Date(c.updated_at).toLocaleDateString()}</span>
     </div>
   `).join("");
 
@@ -9608,3 +9663,308 @@ function showMinimalSessionsMenu(event) {
   setTimeout(() => document.addEventListener("click", closeListener), 10);
 }
 
+
+// ==========================================================================
+// AMBIENT OBSIDIAN BRAIN LIVE FEED (MINIMAL HERO BACKDROP)
+// ==========================================================================
+
+const minimalBrainState = {
+  visible: true,
+  data: null,
+  loadedAt: 0,
+  simNodes: [],
+  simEdges: [],
+  pulses: [],
+  rafId: null,
+  pollTimer: null,
+  cycleTimer: null,
+  streamOffset: 0,
+  width: 0,
+  height: 0,
+};
+
+function _formatBrainAgo(mtime) {
+  if (!mtime) return "";
+  const diffS = Math.max(0, Math.floor(Date.now() / 1000 - mtime));
+  if (diffS < 60) return "just now";
+  if (diffS < 3600) return `${Math.floor(diffS / 60)}m ago`;
+  if (diffS < 86400) return `${Math.floor(diffS / 3600)}h ago`;
+  return `${Math.floor(diffS / 86400)}d ago`;
+}
+
+function setMinimalBrainVisible(show) {
+  const backdrop = document.getElementById("minimal-brain-backdrop");
+  if (!backdrop) return;
+  const shouldShow = Boolean(show) && state.uiMode === "minimal";
+  minimalBrainState.visible = shouldShow;
+
+  if (shouldShow) {
+    backdrop.classList.remove("dismissed");
+    loadMinimalBrainFeed();
+    _ensureMinimalBrainTimers();
+    startMinimalBrainCanvas();
+  } else {
+    backdrop.classList.add("dismissed");
+    stopMinimalBrainCanvas();
+    _clearMinimalBrainTimers();
+  }
+}
+
+function _ensureMinimalBrainTimers() {
+  if (!minimalBrainState.pollTimer) {
+    minimalBrainState.pollTimer = setInterval(() => {
+      if (minimalBrainState.visible && !document.hidden) {
+        loadMinimalBrainFeed(true);
+      }
+    }, 20000);
+  }
+  if (!minimalBrainState.cycleTimer) {
+    minimalBrainState.cycleTimer = setInterval(() => {
+      if (minimalBrainState.visible && !document.hidden && minimalBrainState.data?.recent?.length > 5) {
+        minimalBrainState.streamOffset = (minimalBrainState.streamOffset + 1) % minimalBrainState.data.recent.length;
+        renderMinimalBrainStream();
+      }
+    }, 4500);
+  }
+}
+
+function _clearMinimalBrainTimers() {
+  if (minimalBrainState.pollTimer) {
+    clearInterval(minimalBrainState.pollTimer);
+    minimalBrainState.pollTimer = null;
+  }
+  if (minimalBrainState.cycleTimer) {
+    clearInterval(minimalBrainState.cycleTimer);
+    minimalBrainState.cycleTimer = null;
+  }
+}
+
+async function loadMinimalBrainFeed(force = false) {
+  const now = Date.now();
+  if (!force && minimalBrainState.data && now - minimalBrainState.loadedAt < 15000) {
+    renderMinimalBrainStream();
+    return;
+  }
+  try {
+    const data = await API.get("/api/vault/feed?limit=16");
+    minimalBrainState.data = data;
+    minimalBrainState.loadedAt = now;
+    if (!data || !data.available || !data.nodes || data.nodes.length === 0) {
+      const stream = document.getElementById("minimal-brain-stream");
+      if (stream) stream.innerHTML = "";
+      return;
+    }
+    _rebuildBrainGraphLayout(data);
+    renderMinimalBrainStream();
+    if (minimalBrainState.visible) startMinimalBrainCanvas();
+  } catch (_) {}
+}
+
+function _rebuildBrainGraphLayout(data) {
+  const canvas = document.getElementById("minimal-brain-canvas");
+  const w = (canvas && canvas.clientWidth) || window.innerWidth;
+  const h = (canvas && canvas.clientHeight) || window.innerHeight;
+  minimalBrainState.width = w;
+  minimalBrainState.height = h;
+
+  const nodes = (data.nodes || []).slice(0, 48);
+  const idxById = new Map();
+  minimalBrainState.simNodes = nodes.map((n, idx) => {
+    idxById.set(n.id, idx);
+    // Distribute around periphery & mid-field with deterministic golden-angle scatter
+    const angle = idx * 2.3999632;
+    const radiusFactor = 0.22 + (0.26 * ((idx % 7) / 6));
+    const cx = w * 0.5 + Math.cos(angle) * (w * radiusFactor);
+    const cy = h * 0.48 + Math.sin(angle) * (h * radiusFactor);
+    return {
+      ...n,
+      x: cx,
+      y: cy,
+      baseX: cx,
+      baseY: cy,
+      phase: idx * 0.73,
+      speed: 0.00045 + (idx % 5) * 0.00012,
+      radius: Math.min(4.2, 1.8 + (n.links || 0) * 0.35),
+    };
+  });
+
+  minimalBrainState.simEdges = (data.edges || [])
+    .map(e => ({ a: idxById.get(e.source), b: idxById.get(e.target) }))
+    .filter(e => e.a !== undefined && e.b !== undefined);
+
+  minimalBrainState.pulses = minimalBrainState.simEdges.slice(0, 10).map((edge, i) => ({
+    edgeIdx: i,
+    t: (i * 0.19) % 1,
+    speed: 0.0028 + (i % 4) * 0.0009,
+  }));
+}
+
+function renderMinimalBrainStream() {
+  const container = document.getElementById("minimal-brain-stream");
+  const data = minimalBrainState.data;
+  if (!container || !data || !data.available) return;
+
+  const recent = data.recent || [];
+  const total = recent.length;
+  const visibleCount = Math.min(5, total);
+  const slice = [];
+  for (let i = 0; i < visibleCount; i++) {
+    slice.push(recent[(minimalBrainState.streamOffset + i) % total]);
+  }
+
+  let retrievalHtml = "";
+  const lr = data.last_retrieval;
+  if (lr && lr.query) {
+    const matchedNames = (lr.selected_titles || lr.notes || []).slice(0, 2).join(", ");
+    retrievalHtml = `
+      <div class="brain-feed-item retrieval">
+        <div class="brain-feed-top">
+          <span class="brain-feed-cat">ACTIVE RECALL</span>
+          <span class="brain-feed-time">live</span>
+        </div>
+        <div class="brain-feed-title">${escHtml(lr.query.slice(0, 48))}</div>
+        ${matchedNames ? `<div class="brain-feed-tags">${escHtml(matchedNames)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  container.innerHTML = `
+    <div class="brain-stream-header">
+      <span class="brain-stream-header-left">
+        <span class="brain-live-dot"></span>
+        <span>Obsidian Brain</span>
+      </span>
+      <span>${data.note_count} notes</span>
+    </div>
+    ${retrievalHtml}
+    ${slice.map(n => `
+      <div class="brain-feed-item">
+        <div class="brain-feed-top">
+          <span class="brain-feed-cat">${escHtml(n.category || "Vault")}</span>
+          <span class="brain-feed-time">${escHtml(_formatBrainAgo(n.mtime))}</span>
+        </div>
+        <div class="brain-feed-title">${escHtml(n.title)}</div>
+        ${n.tags && n.tags.length ? `<div class="brain-feed-tags">${n.tags.map(t => "#" + escHtml(t)).join(" ")}</div>` : ""}
+      </div>
+    `).join("")}
+  `;
+}
+
+function startMinimalBrainCanvas() {
+  if (minimalBrainState.rafId) return;
+  const canvas = document.getElementById("minimal-brain-canvas");
+  if (!canvas || !minimalBrainState.visible) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const drawFrame = (ts) => {
+    if (!minimalBrainState.visible || document.hidden) {
+      minimalBrainState.rafId = null;
+      return;
+    }
+
+    const cw = canvas.clientWidth;
+    const ch = canvas.clientHeight;
+    if (cw && ch && (cw !== minimalBrainState.width || ch !== minimalBrainState.height)) {
+      minimalBrainState.width = cw;
+      minimalBrainState.height = ch;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(cw * dpr);
+      canvas.height = Math.floor(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (minimalBrainState.data) _rebuildBrainGraphLayout(minimalBrainState.data);
+    } else if (cw && ch && canvas.width === 300) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(cw * dpr);
+      canvas.height = Math.floor(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    ctx.clearRect(0, 0, cw, ch);
+
+    const nodes = minimalBrainState.simNodes;
+    const edges = minimalBrainState.simEdges;
+    if (nodes.length) {
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        n.x = n.baseX + Math.sin(ts * n.speed + n.phase) * 14;
+        n.y = n.baseY + Math.cos(ts * n.speed * 0.85 + n.phase) * 11;
+      }
+
+      // Faint knowledge links
+      ctx.lineWidth = 0.85;
+      ctx.strokeStyle = "rgba(129, 140, 248, 0.16)";
+      ctx.beginPath();
+      for (let i = 0; i < edges.length; i++) {
+        const a = nodes[edges[i].a];
+        const b = nodes[edges[i].b];
+        if (!a || !b) continue;
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+
+      // Gentle synapse pulses along active links
+      for (let i = 0; i < minimalBrainState.pulses.length; i++) {
+        const p = minimalBrainState.pulses[i];
+        const e = edges[p.edgeIdx];
+        if (!e) continue;
+        const a = nodes[e.a];
+        const b = nodes[e.b];
+        if (!a || !b) continue;
+        p.t = (p.t + p.speed) % 1;
+        const px = a.x + (b.x - a.x) * p.t;
+        const py = a.y + (b.y - a.y) * p.t;
+        ctx.fillStyle = "rgba(129, 140, 248, 0.68)";
+        ctx.beginPath();
+        ctx.arc(px, py, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Subtle nodes + restrained labels for well-connected concepts
+      ctx.font = "10px -apple-system, BlinkMacSystemFont, sans-serif";
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const isMemory = (n.category || "").includes("Memory");
+        ctx.fillStyle = isMemory ? "rgba(34, 197, 94, 0.55)" : "rgba(99, 102, 241, 0.55)";
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (i < 10 && n.title) {
+          ctx.fillStyle = "rgba(156, 163, 175, 0.34)";
+          ctx.fillText(n.title.slice(0, 22), n.x + n.radius + 5, n.y + 3);
+        }
+      }
+    }
+
+    minimalBrainState.rafId = requestAnimationFrame(drawFrame);
+  };
+
+  minimalBrainState.rafId = requestAnimationFrame(drawFrame);
+}
+
+function stopMinimalBrainCanvas() {
+  if (minimalBrainState.rafId) {
+    cancelAnimationFrame(minimalBrainState.rafId);
+    minimalBrainState.rafId = null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    stopMinimalBrainCanvas();
+  } else if (minimalBrainState.visible && state.uiMode === "minimal") {
+    startMinimalBrainCanvas();
+  }
+});
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => {
+    if ((localStorage.getItem("clanker_ui_mode") || "minimal") === "minimal") {
+      setMinimalBrainVisible(true);
+    }
+  });
+} else if ((localStorage.getItem("clanker_ui_mode") || "minimal") === "minimal") {
+  setMinimalBrainVisible(true);
+}

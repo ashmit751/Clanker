@@ -418,6 +418,66 @@ class ObsidianVaultService:
                 })
             return sorted(result, key=lambda x: (x["category"], x["title"]))
 
+    def get_live_feed(self, limit: int = 24) -> Dict[str, Any]:
+        """
+        Return lightweight Obsidian Brain live graph nodes, [[wikilink]] edges,
+        and most recently modified notes for the ambient background visualizer.
+        """
+        if not self.is_available():
+            return {"available": False, "note_count": 0, "nodes": [], "edges": [], "recent": [], "last_retrieval": None}
+
+        self.refresh_index()
+        with self._lock:
+            notes_sorted = sorted(self._notes_by_path.values(), key=lambda n: n.mtime or 0.0, reverse=True)
+            selected = notes_sorted[:60]
+            selected_ids = {n.relative_path for n in selected}
+
+            nodes = [
+                {
+                    "id": n.relative_path,
+                    "title": n.title,
+                    "category": n.category,
+                    "tags": n.tags[:3],
+                    "mtime": n.mtime,
+                    "links": len(n.wikilinks),
+                }
+                for n in selected
+            ]
+
+            edges = []
+            seen_edges = set()
+            for n in selected:
+                for target_title in n.wikilinks:
+                    tgt = self._notes_by_title.get(target_title.lower().strip())
+                    if tgt and tgt.relative_path != n.relative_path and tgt.relative_path in selected_ids:
+                        pair = tuple(sorted((n.relative_path, tgt.relative_path)))
+                        if pair not in seen_edges:
+                            seen_edges.add(pair)
+                            edges.append({"source": n.relative_path, "target": tgt.relative_path})
+
+            recent = [
+                {
+                    "title": n.title,
+                    "relative_path": n.relative_path,
+                    "category": n.category,
+                    "tags": n.tags[:3],
+                    "summary": (n.summary or n.snippet or "")[:110],
+                    "mtime": n.mtime,
+                }
+                for n in notes_sorted[:max(1, min(limit, 30))]
+            ]
+
+            return {
+                "available": True,
+                "note_count": len(self._notes_by_path),
+                "edge_count": len(edges),
+                "last_index_time": self._last_index_time,
+                "nodes": nodes,
+                "edges": edges,
+                "recent": recent,
+                "last_retrieval": dict(self._last_diagnostic) if self._last_diagnostic else None,
+            }
+
     def get_note(self, title_or_path: str) -> Optional[VaultNote]:
         """Fetch a specific note by title, relative path, or filename."""
         self.refresh_index()
