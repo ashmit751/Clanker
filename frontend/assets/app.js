@@ -169,6 +169,8 @@ async function checkOllamaStatus() {
   const text = document.getElementById("ollama-status-text");
   const sidebarText = document.getElementById("sidebar-status-text");
   const sidebarPulse = document.getElementById("sidebar-pulse");
+  const minPill = document.getElementById("minimal-status-pill");
+  const minStatusText = document.getElementById("minimal-status-text");
 
   try {
     const data = await API.get("/api/ollama/health");
@@ -177,10 +179,14 @@ async function checkOllamaStatus() {
       text.textContent = "ENGINE ONLINE";
       if (sidebarText) { sidebarText.textContent = "SYSTEM ACTIVE"; sidebarText.style.color = "var(--green)"; }
       if (sidebarPulse) { sidebarPulse.style.background = "var(--green)"; sidebarPulse.style.boxShadow = "0 0 6px var(--green)"; }
+      if (minPill) minPill.classList.remove("offline");
+      if (minStatusText) minStatusText.textContent = "SYNCED";
     } else {
       pill.className = "status-pill error";
       text.textContent = "ENGINE OFFLINE";
       if (sidebarText) { sidebarText.textContent = "ENGINE OFFLINE"; sidebarText.style.color = "var(--red)"; }
+      if (minPill) minPill.classList.add("offline");
+      if (minStatusText) minStatusText.textContent = "OFFLINE";
     }
     await loadModels();
   } catch {
@@ -188,6 +194,8 @@ async function checkOllamaStatus() {
     text.textContent = "ENGINE OFFLINE";
     if (sidebarText) { sidebarText.textContent = "OLLAMA OFFLINE"; sidebarText.style.color = "var(--red)"; }
     if (sidebarPulse) { sidebarPulse.style.background = "var(--red)"; sidebarPulse.style.boxShadow = "0 0 6px var(--red)"; }
+    if (minPill) minPill.classList.add("offline");
+    if (minStatusText) minStatusText.textContent = "OFFLINE";
     await loadModels();
   }
 }
@@ -258,6 +266,7 @@ async function loadModels() {
         wfSel.appendChild(opt);
       });
     }
+    if (typeof syncMinimalHeaderState === "function") syncMinimalHeaderState();
   } catch (e) {
     console.warn("Could not load models:", e);
   }
@@ -1154,11 +1163,11 @@ function setSendButtonState(st) {
   if (minBtn) {
     if (st === "stop") {
       minBtn.classList.add("generating");
-      minBtn.innerHTML = '<span>■</span>';
-      minBtn.title = "Stop generation";
+      minBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>';
+      minBtn.title = "Stop generation (Esc)";
     } else {
       minBtn.classList.remove("generating");
-      minBtn.innerHTML = '<span>▲</span>';
+      minBtn.innerHTML = '<svg id="minimal-send-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
       minBtn.title = "Send message";
     }
   }
@@ -2021,6 +2030,7 @@ async function startSpeechRecognition() {
   }
 
   const micBtn = document.getElementById("mic-btn");
+  const minMicBtn = document.getElementById("minimal-mic-btn");
   const hintEl = document.getElementById("voice-status-hint");
 
   // Clean up any stale session
@@ -2040,8 +2050,10 @@ async function startSpeechRecognition() {
       // If Auto-Send is active and speech has started, pause of 1.4s finalizes and transmits
       if (state.voiceAutoSend) {
         silenceTimer = setTimeout(() => {
-          const input = document.getElementById("chat-input");
-          if (input && input.value.trim().length > 0 && state.isRecording) {
+          const activeIn = state.uiMode === "minimal"
+            ? document.getElementById("minimal-chat-input")
+            : document.getElementById("chat-input");
+          if (activeIn && activeIn.value.trim().length > 0 && state.isRecording) {
             stopSpeechRecognition(true);
           }
         }, 1400);
@@ -2050,6 +2062,7 @@ async function startSpeechRecognition() {
 
     recognition.onstart = () => {
       state.isRecording = true;
+      if (minMicBtn) minMicBtn.classList.add("recording");
       if (micBtn) {
         micBtn.classList.add("mic-btn-recording");
         micBtn.innerHTML = `
@@ -2070,10 +2083,18 @@ async function startSpeechRecognition() {
       for (let i = 0; i < event.results.length; ++i) {
         transcript += event.results[i][0].transcript;
       }
-      const input = document.getElementById("chat-input");
-      if (input) {
-        input.value = transcript;
-        autoResizeTextarea(input);
+      if (state.uiMode === "minimal") {
+        const minIn = document.getElementById("minimal-chat-input");
+        if (minIn) {
+          minIn.value = transcript;
+          autoResizeMinimalInput(minIn);
+        }
+      } else {
+        const input = document.getElementById("chat-input");
+        if (input) {
+          input.value = transcript;
+          autoResizeTextarea(input);
+        }
       }
       resetSilenceTimer();
     };
@@ -2082,6 +2103,7 @@ async function startSpeechRecognition() {
       console.warn("Speech recognition error:", event.error);
       state.isRecording = false;
       if (silenceTimer) clearTimeout(silenceTimer);
+      if (minMicBtn) minMicBtn.classList.remove("recording");
       if (micBtn) {
         micBtn.classList.remove("mic-btn-recording");
         micBtn.innerHTML = '<span class="mic-icon">🎙️</span><span class="mic-text">REC</span>';
@@ -2099,6 +2121,7 @@ async function startSpeechRecognition() {
     recognition.onend = () => {
       state.isRecording = false;
       if (silenceTimer) clearTimeout(silenceTimer);
+      if (minMicBtn) minMicBtn.classList.remove("recording");
       if (micBtn) {
         micBtn.classList.remove("mic-btn-recording");
         micBtn.innerHTML = '<span class="mic-icon">🎙️</span><span class="mic-text">REC</span>';
@@ -2106,14 +2129,17 @@ async function startSpeechRecognition() {
       const pill = document.getElementById("voice-status-pill");
       if (pill) { pill.textContent = "ONLINE"; pill.classList.remove("listening"); }
 
-      const input = document.getElementById("chat-input");
+      const isMin = state.uiMode === "minimal";
+      const input = isMin
+        ? document.getElementById("minimal-chat-input")
+        : document.getElementById("chat-input");
       const hasText = input && input.value.trim().length > 0;
 
       if (hasText && state.voiceAutoSend) {
         if (hintEl) hintEl.textContent = `[ 🚀 TRANSMITTING PROMPT: "${input.value.trim().slice(0, 32)}..." ]`;
-        // Execute voice transmission pipeline!
         setTimeout(() => {
-          sendMessage();
+          if (isMin) sendMinimalMessage();
+          else sendMessage();
         }, 150);
       } else if (hasText) {
         if (hintEl) hintEl.textContent = "[ TRANSMISSION READY ] REVIEW AND CLICK SEND ▶ OR HIT ENTER";
@@ -8952,6 +8978,7 @@ function setInterfaceMode(mode) {
 
   if (targetMode === "minimal") {
     renderMinimalMessages(state.currentMessages || []);
+    initTouchSensingBorder();
     const minInput = document.getElementById("minimal-chat-input");
     if (minInput) minInput.focus();
   } else {
@@ -8978,6 +9005,8 @@ function syncMinimalHeaderState() {
       const name = ws.split(/[\\/]/).pop() || ws;
       wsBadge.textContent = name;
       wsBadge.parentElement.title = `Active Workspace: ${ws}`;
+      const heroCmd = document.getElementById("minimal-hero-cmd");
+      if (heroCmd) heroCmd.textContent = `/sync --workspace ${name}`;
     } else {
       wsBadge.textContent = "No active project";
       wsBadge.parentElement.title = "No active workspace folder";
@@ -9122,6 +9151,275 @@ async function sendMinimalMessage() {
   syncMinimalHeaderState();
 }
 
+const MINIMAL_SLASH_COMMANDS = [
+  { cmd: "/sync", desc: "Refresh Ollama, workspace & pipeline state" },
+  { cmd: "/tasks", desc: "List active reminders & scheduled workflows" },
+  { cmd: "/status", desc: "Inspect active model, CPU, RAM & GPU VRAM" },
+  { cmd: "/docs", desc: "Open Document Intelligence Library" },
+  { cmd: "/code", desc: "Switch to Classic Clanker Code IDE" },
+  { cmd: "/new", desc: "Start a fresh conversation session" },
+  { cmd: "/classic", desc: "Switch to Classic multi-module UI" },
+];
+
+let _minimalSlashSelectedIdx = 0;
+
+function updateMinimalSlashMenu(value) {
+  const menu = document.getElementById("minimal-slash-menu");
+  if (!menu) return;
+  const trimmed = (value || "").trimStart();
+  if (!trimmed.startsWith("/") || trimmed.includes(" ") || trimmed.includes("\n")) {
+    menu.style.display = "none";
+    return;
+  }
+  const q = trimmed.toLowerCase();
+  const matches = MINIMAL_SLASH_COMMANDS.filter(c => c.cmd.startsWith(q));
+  if (!matches.length) {
+    menu.style.display = "none";
+    return;
+  }
+  if (_minimalSlashSelectedIdx >= matches.length) _minimalSlashSelectedIdx = 0;
+  menu.innerHTML = matches.map((item, idx) => `
+    <button type="button" class="minimal-slash-item ${idx === _minimalSlashSelectedIdx ? "selected" : ""}" onclick="runMinimalSlashCommand('${item.cmd}')">
+      <code>${escHtml(item.cmd)}</code>
+      <span>${escHtml(item.desc)}</span>
+    </button>
+  `).join("");
+  menu.style.display = "block";
+}
+
+function toggleMinimalSlashHelp() {
+  const menu = document.getElementById("minimal-slash-menu");
+  const input = document.getElementById("minimal-chat-input");
+  if (!menu) return;
+  if (menu.style.display === "block") {
+    menu.style.display = "none";
+    return;
+  }
+  _minimalSlashSelectedIdx = 0;
+  updateMinimalSlashMenu("/");
+  if (input) input.focus();
+}
+
+async function runMinimalSlashCommand(cmd) {
+  const menu = document.getElementById("minimal-slash-menu");
+  if (menu) menu.style.display = "none";
+  const input = document.getElementById("minimal-chat-input");
+  if (input) {
+    input.value = "";
+    autoResizeMinimalInput(input);
+  }
+
+  const c = (cmd || "").trim().toLowerCase();
+  if (c === "/docs") {
+    if (typeof openDocumentLibraryModal === "function") openDocumentLibraryModal();
+    return;
+  }
+  if (c === "/code") {
+    setInterfaceMode("classic");
+    if (typeof showPage === "function") showPage("ide");
+    return;
+  }
+  if (c === "/classic") {
+    setInterfaceMode("classic");
+    return;
+  }
+  if (c === "/new") {
+    await newMinimalConversation();
+    return;
+  }
+  if (c === "/sync") {
+    const heroStatus = document.getElementById("minimal-hero-status");
+    if (heroStatus) heroStatus.textContent = "Synchronizing local models, workspace & telemetry...";
+    await Promise.allSettled([checkOllamaStatus(), loadConversations()]);
+    syncMinimalHeaderState();
+    if (heroStatus) heroStatus.textContent = "Neural synchronization complete. Local models and tools ready.";
+    toast("Clanker pipeline synchronized", "success");
+    return;
+  }
+  if (c === "/status") {
+    try {
+      const res = await API.get("/api/settings/resources");
+      const vram = res.gpu?.vram_total_gb ? `${res.gpu.vram_total_gb}GB VRAM` : "GPU";
+      const loaded = res.loaded_models?.length ? res.loaded_models.map(m => m.name).join(", ") : "Idle";
+      const summary = `Active: ${loaded} · RAM ${res.ram?.used_percent ?? "-"}% · ${vram}`;
+      const heroStatus = document.getElementById("minimal-hero-status");
+      if (heroStatus) heroStatus.textContent = summary;
+      toast(summary, "info", 4500);
+    } catch (err) {
+      toast(`Status check failed: ${err.message}`, "error");
+    }
+    return;
+  }
+  if (c === "/tasks") {
+    applyExamplePrompt("Show my active tasks, reminders, and scheduled workflows");
+    await sendMinimalMessage();
+  }
+}
+
+function toggleMinimalModelPopover(event) {
+  event?.stopPropagation();
+  const existing = document.getElementById("minimal-model-popover");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const sel = document.getElementById("model-selector");
+  const options = sel ? Array.from(sel.options).filter(o => o.value) : [];
+  if (!options.length) {
+    toast("No installed Ollama models detected", "info");
+    return;
+  }
+
+  const pop = document.createElement("div");
+  pop.id = "minimal-model-popover";
+  pop.style.cssText = `
+    position: fixed;
+    left: 72px;
+    top: 44%;
+    transform: translateY(-50%);
+    background: rgba(12, 18, 30, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 12px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(18px);
+    padding: 8px;
+    width: 260px;
+    z-index: 120;
+  `;
+
+  pop.innerHTML = `
+    <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:#64748b;padding:4px 8px 6px">ACTIVE CHAT MODEL</div>
+    ${options.map(opt => `
+      <button type="button" style="width:100%;display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;border:none;cursor:pointer;text-align:left;font-size:12.5px;background:${opt.value === sel.value ? 'rgba(56,189,248,0.16)' : 'transparent'};color:${opt.value === sel.value ? '#7dd3fc' : '#cbd5e1'};"
+        onmouseover="this.style.background='rgba(56,189,248,0.12)'"
+        onmouseout="this.style.background='${opt.value === sel.value ? 'rgba(56,189,248,0.16)' : 'transparent'}'"
+        onclick="selectMinimalModel('${escHtml(opt.value)}')">
+        <span>${escHtml(opt.value)}</span>
+        <span>${opt.value === sel.value ? '●' : ''}</span>
+      </button>
+    `).join("")}
+  `;
+
+  document.body.appendChild(pop);
+  const closePop = (e) => {
+    if (!pop.contains(e.target) && !e.target.closest?.("#minimal-rail-model") && !e.target.closest?.("#minimal-model-indicator")) {
+      pop.remove();
+      document.removeEventListener("click", closePop);
+    }
+  };
+  setTimeout(() => document.addEventListener("click", closePop), 10);
+}
+
+function selectMinimalModel(modelName) {
+  const sel = document.getElementById("model-selector");
+  if (sel) {
+    sel.value = modelName;
+    sel.dispatchEvent(new Event("change"));
+  }
+  state.activeModel = modelName;
+  localStorage.setItem("clanker_general_model", modelName);
+  syncMinimalHeaderState();
+  document.getElementById("minimal-model-popover")?.remove();
+  toast(`Switched model to ${modelName}`, "info");
+}
+
+function initTouchSensingBorder() {
+  const box = document.getElementById("minimal-input-box");
+  if (!box || box.dataset.touchSensingBound === "1") return;
+  box.dataset.touchSensingBound = "1";
+
+  const rippleLayer = document.getElementById("minimal-touch-ripple");
+  let rafPending = false;
+  let nextX = 0;
+  let nextY = 0;
+  let touchTimer = null;
+
+  const commitCoords = () => {
+    rafPending = false;
+    box.style.setProperty("--tx", `${nextX.toFixed(1)}px`);
+    box.style.setProperty("--ty", `${nextY.toFixed(1)}px`);
+  };
+
+  const updatePointer = (clientX, clientY) => {
+    const rect = box.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    nextX = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    nextY = Math.max(0, Math.min(rect.height, clientY - rect.top));
+    box.classList.add("sensing");
+    if (!rafPending) {
+      rafPending = true;
+      requestAnimationFrame(commitCoords);
+    }
+  };
+
+  const emitTouchRipple = (clientX, clientY) => {
+    const rect = box.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const rx = Math.max(0, Math.min(rect.width, clientX - rect.left));
+    const ry = Math.max(0, Math.min(rect.height, clientY - rect.top));
+    box.classList.add("sensing", "touch-active");
+    clearTimeout(touchTimer);
+    touchTimer = setTimeout(() => box.classList.remove("touch-active"), 260);
+
+    if (rippleLayer) {
+      while (rippleLayer.childElementCount >= 4) {
+        rippleLayer.firstElementChild?.remove();
+      }
+      const wave = document.createElement("span");
+      wave.className = "touch-ripple-wave";
+      wave.style.left = `${rx}px`;
+      wave.style.top = `${ry}px`;
+      wave.addEventListener("animationend", () => wave.remove(), { once: true });
+      rippleLayer.appendChild(wave);
+    }
+  };
+
+  box.addEventListener("pointerenter", (e) => updatePointer(e.clientX, e.clientY));
+  box.addEventListener("pointermove", (e) => updatePointer(e.clientX, e.clientY));
+  box.addEventListener("pointerdown", (e) => {
+    updatePointer(e.clientX, e.clientY);
+    emitTouchRipple(e.clientX, e.clientY);
+  });
+  box.addEventListener("pointerleave", () => {
+    box.classList.remove("sensing", "touch-active");
+    if (document.activeElement !== document.getElementById("minimal-chat-input")) {
+      box.style.setProperty("--tx", "50%");
+      box.style.setProperty("--ty", "0px");
+    }
+  });
+  box.addEventListener("pointercancel", () => box.classList.remove("sensing", "touch-active"));
+
+  box.addEventListener("touchstart", (e) => {
+    const t = e.touches && e.touches[0];
+    if (t) {
+      updatePointer(t.clientX, t.clientY);
+      emitTouchRipple(t.clientX, t.clientY);
+    }
+  }, { passive: true });
+
+  box.addEventListener("touchmove", (e) => {
+    const t = e.touches && e.touches[0];
+    if (t) updatePointer(t.clientX, t.clientY);
+  }, { passive: true });
+
+  box.addEventListener("touchend", () => {
+    box.classList.remove("touch-active");
+    setTimeout(() => {
+      if (!box.matches(":focus-within")) {
+        box.classList.remove("sensing");
+        box.style.setProperty("--tx", "50%");
+        box.style.setProperty("--ty", "0px");
+      }
+    }, 320);
+  }, { passive: true });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initTouchSensingBorder);
+} else {
+  initTouchSensingBorder();
+}
+
 function applyExamplePrompt(text) {
   const input = document.getElementById("minimal-chat-input");
   if (input) {
@@ -9132,6 +9430,43 @@ function applyExamplePrompt(text) {
 }
 
 function handleMinimalInputKeydown(e) {
+  const menu = document.getElementById("minimal-slash-menu");
+  const isMenuOpen = menu && menu.style.display === "block";
+
+  if (e.key === "Escape") {
+    if (isMenuOpen) {
+      menu.style.display = "none";
+      e.preventDefault();
+      return;
+    }
+    if (state.isGenerating) {
+      e.preventDefault();
+      stopGeneration();
+      return;
+    }
+  }
+
+  if (isMenuOpen) {
+    const items = menu.querySelectorAll(".minimal-slash-item");
+    if (e.key === "ArrowDown" && items.length) {
+      e.preventDefault();
+      _minimalSlashSelectedIdx = (_minimalSlashSelectedIdx + 1) % items.length;
+      updateMinimalSlashMenu(document.getElementById("minimal-chat-input")?.value || "/");
+      return;
+    }
+    if (e.key === "ArrowUp" && items.length) {
+      e.preventDefault();
+      _minimalSlashSelectedIdx = (_minimalSlashSelectedIdx - 1 + items.length) % items.length;
+      updateMinimalSlashMenu(document.getElementById("minimal-chat-input")?.value || "/");
+      return;
+    }
+    if ((e.key === "Enter" || e.key === "Tab") && items[_minimalSlashSelectedIdx]) {
+      e.preventDefault();
+      items[_minimalSlashSelectedIdx].click();
+      return;
+    }
+  }
+
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     sendMinimalMessage();
@@ -9140,7 +9475,8 @@ function handleMinimalInputKeydown(e) {
 
 function autoResizeMinimalInput(textarea) {
   textarea.style.height = "auto";
-  textarea.style.height = Math.min(textarea.scrollHeight, 180) + "px";
+  textarea.style.height = Math.min(textarea.scrollHeight, 170) + "px";
+  updateMinimalSlashMenu(textarea.value);
 }
 
 async function newMinimalConversation() {
@@ -9238,12 +9574,12 @@ function showMinimalSessionsMenu(event) {
   dropdown.style.cssText = `
     position: absolute;
     top: 52px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: #111827;
-    border: 1px solid rgba(255,255,255,0.12);
+    left: 74px;
+    background: rgba(12, 18, 30, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.24);
     border-radius: 12px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(18px);
     padding: 8px;
     width: 320px;
     max-height: 400px;
@@ -9252,9 +9588,9 @@ function showMinimalSessionsMenu(event) {
   `;
 
   dropdown.innerHTML = state.conversations.map(c => `
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:6px;cursor:pointer;margin-bottom:4px;background:${c.id === state.currentConversationId ? 'rgba(59,130,246,0.15)' : 'transparent'};color:${c.id === state.currentConversationId ? '#60a5fa' : '#cbd5e1'};font-size:0.85rem"
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:6px;cursor:pointer;margin-bottom:4px;background:${c.id === state.currentConversationId ? 'rgba(56,189,248,0.16)' : 'transparent'};color:${c.id === state.currentConversationId ? '#7dd3fc' : '#cbd5e1'};font-size:0.85rem"
          onmouseover="this.style.background='rgba(255,255,255,0.06)'"
-         onmouseout="this.style.background='${c.id === state.currentConversationId ? 'rgba(59,130,246,0.15)' : 'transparent'}'"
+         onmouseout="this.style.background='${c.id === state.currentConversationId ? 'rgba(56,189,248,0.16)' : 'transparent'}'"
          onclick="openConversation(${c.id}); document.getElementById('minimal-sessions-dropdown').remove(); syncMinimalHeaderState();">
       <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(c.title)}</span>
       <span style="font-size:0.75rem;color:#64748b">${new Date(c.updated_at).toLocaleDateString()}</span>
@@ -9264,7 +9600,7 @@ function showMinimalSessionsMenu(event) {
   document.body.appendChild(dropdown);
 
   const closeListener = (e) => {
-    if (!dropdown.contains(e.target) && e.target.id !== "minimal-session-badge") {
+    if (!dropdown.contains(e.target) && !e.target.closest?.("#minimal-session-badge") && !e.target.closest?.("#minimal-rail-chat")) {
       dropdown.remove();
       document.removeEventListener("click", closeListener);
     }

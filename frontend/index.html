@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/assets/style.css?v=4.6" />
   <link rel="stylesheet" href="/assets/clanker-design-system.css?v=2.0" />
   <link rel="stylesheet" href="/assets/automation.css?v=2.0" />
-  <link rel="stylesheet" href="/assets/minimal-mode.css?v=1.0" />
+  <link rel="stylesheet" href="/assets/minimal-mode.css?v=2.0" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
@@ -29,138 +29,240 @@
        MODE A — MINIMAL CONVERSATIONAL INTERFACE (DEFAULT EXPERIENCE)
        ============================================================ -->
   <div id="minimal-shell" class="minimal-shell">
-    <!-- Header -->
-    <header class="minimal-header">
-      <div class="minimal-header-left">
-        <button class="minimal-logo-btn" onclick="newMinimalConversation()" title="New Clanker Conversation">
-          <img src="/assets/icon.png" alt="Clanker" class="minimal-logo-img" />
-          <span class="minimal-brand-title">CLANKER</span>
+    <!-- Slim Left Vertical Icon Rail -->
+    <aside class="minimal-rail" aria-label="Minimal Workspace Navigation">
+      <button class="minimal-rail-logo" onclick="newMinimalConversation()" title="New Clanker Session">
+        <img src="/assets/icon.png" alt="Clanker" class="minimal-logo-img" />
+      </button>
+
+      <nav class="minimal-rail-nav">
+        <button class="minimal-rail-btn active" id="minimal-rail-chat" onclick="showMinimalSessionsMenu(event)" title="Sessions & Chat">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+            <polyline points="8 9 11 12 8 15"></polyline>
+            <line x1="13" y1="15" x2="16" y2="15"></line>
+          </svg>
         </button>
-        <div class="minimal-status-pill" id="minimal-status-pill">
-          <span class="pulse-dot"></span>
-          <span id="minimal-status-text">Ready</span>
-        </div>
+        <button class="minimal-rail-btn" id="minimal-rail-actions" onclick="toggleMinimalSlashHelp()" title="Quick Commands (/sync, /tasks, /status)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+        </button>
+        <button class="minimal-rail-btn" id="minimal-rail-model" onclick="toggleMinimalModelPopover(event)" title="Switch AI Model & Workspace">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+            <rect x="9.5" y="9.5" width="5" height="5" rx="0.5"></rect>
+            <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path>
+          </svg>
+        </button>
+        <button class="minimal-rail-btn" id="minimal-rail-docs" onclick="openDocumentLibraryModal()" title="Document Library & Telemetry">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+          <span id="minimal-docs-count" class="doc-count-pill minimal-rail-badge" style="display:none">0</span>
+        </button>
+      </nav>
+
+      <div class="minimal-rail-bottom">
+        <button class="minimal-rail-btn" id="minimal-rail-settings" onclick="setInterfaceMode('classic')" title="Switch to Classic Multi-Module Mode & Settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
       </div>
+    </aside>
 
-      <div class="minimal-header-center">
-        <div class="minimal-session-badge" id="minimal-session-badge" onclick="showMinimalSessionsMenu(event)" title="Switch Session">
-          <span id="minimal-session-title">Current Session</span>
-          <span style="font-size:10px;opacity:0.7">▼</span>
+    <!-- Main Atmospheric Canvas -->
+    <div class="minimal-canvas">
+      <!-- Subtle Floating Edge Top Bar -->
+      <header class="minimal-header">
+        <div class="minimal-header-left">
+          <div class="minimal-session-badge" id="minimal-session-badge" onclick="showMinimalSessionsMenu(event)" title="Switch Session">
+            <span id="minimal-session-title">Current Session</span>
+            <span class="badge-caret">▾</span>
+          </div>
+          <button class="minimal-new-btn" onclick="newMinimalConversation()" title="Initiate New Session">
+            <span>+</span> New
+          </button>
         </div>
-        <button class="minimal-new-btn" onclick="newMinimalConversation()" title="Initiate New Session">
-          <span>+</span> New Chat
-        </button>
-      </div>
 
-      <div class="minimal-header-right">
-        <div class="minimal-ws-badge" id="minimal-ws-badge" title="Active Project Workspace">
-          <span>📁</span> <span id="minimal-ws-text">No active project</span>
+        <div class="minimal-header-right">
+          <div class="minimal-ws-badge" id="minimal-ws-badge" title="Active Project Workspace">
+            <span id="minimal-ws-text">No active project</span>
+          </div>
+          <button class="minimal-pill-btn" id="minimal-docs-btn" onclick="openDocumentLibraryModal()" title="Open Document Library">
+            <span>Docs</span>
+          </button>
+          <button class="minimal-pill-btn" onclick="setInterfaceMode('classic')" title="Switch to Classic Multi-Module Mode">
+            <span>Classic Mode</span>
+          </button>
+          <div class="minimal-status-pill" id="minimal-status-pill">
+            <span class="pulse-dot"></span>
+            <span>CLANKER v2.4</span>
+            <span class="pill-sep">•</span>
+            <span id="minimal-status-text">SYNCED</span>
+          </div>
         </div>
-        <button class="mode-switch-btn" id="minimal-docs-btn" onclick="openDocumentLibraryModal()" title="Open Document Library">
-          <span>📄</span> Docs <span id="minimal-docs-count" class="doc-count-pill" style="display:none">0</span>
-        </button>
-        <button class="mode-switch-btn" onclick="setInterfaceMode('classic')" title="Switch to Classic Multi-Module Mode">
-          <span class="mode-icon">⚙</span> Classic Mode
-        </button>
-      </div>
-    </header>
+      </header>
 
-    <!-- Main Stage: Chat + Contextual Live Preview Split -->
-    <div class="minimal-stage" id="minimal-stage">
-      <!-- Chat Pane -->
-      <div class="minimal-chat-pane">
-        <div class="minimal-messages-viewport" id="minimal-messages-viewport">
-          <div class="minimal-messages-list" id="minimal-messages-list">
+      <!-- Main Stage: Chat + Contextual Live Preview Split -->
+      <div class="minimal-stage" id="minimal-stage">
+        <!-- Chat Pane -->
+        <div class="minimal-chat-pane">
+          <div class="minimal-messages-viewport" id="minimal-messages-viewport">
+            <div class="minimal-messages-list" id="minimal-messages-list">
 
-            <!-- Welcome Hero (shown when no conversation messages) -->
-            <div class="minimal-welcome-hero" id="minimal-welcome-hero">
-              <img src="/assets/icon.png" alt="Clanker Mascot" class="minimal-welcome-avatar" />
-              <h1 class="minimal-welcome-title">How can Clanker help you today?</h1>
-              <p class="minimal-welcome-sub">
-                Build full-stack applications, schedule automated workflows, inspect repositories, or explore complex questions in one conversation.
-              </p>
-              <div class="minimal-chips-grid">
-                <button class="minimal-chip" onclick="applyExamplePrompt('Build me a portfolio website')">
-                  <span class="chip-icon">⚡</span>
-                  <div>
-                    <strong>Build a portfolio website</strong>
-                    <div style="font-size:0.75rem;color:#64748b">Scaffolds, hosts, and live previews in chat</div>
+              <!-- Welcome Hero (shown when no conversation messages) -->
+              <div class="minimal-welcome-hero" id="minimal-welcome-hero">
+                <div class="minimal-avatar-glow">
+                  <img src="/assets/icon.png" alt="Clanker Mascot" class="minimal-welcome-avatar" />
+                </div>
+                <h1 class="minimal-welcome-title">CLANKER</h1>
+                <p class="minimal-welcome-sub">Your personal AI agent. How can I assist you?</p>
+
+                <!-- Sleek Frosted Glass Status Card -->
+                <div class="minimal-hero-card touch-sense-surface" id="minimal-hero-card">
+                  <div class="minimal-hero-card-row command-row">
+                    <span class="hero-actor">Pipeline:</span>
+                    <code class="hero-cmd" id="minimal-hero-cmd">/sync --workspace active</code>
                   </div>
-                </button>
-                <button class="minimal-chip" onclick="applyExamplePrompt('Explain how Fourier transforms work')">
-                  <span class="chip-icon">💡</span>
-                  <div>
-                    <strong>Explain Fourier transforms</strong>
-                    <div style="font-size:0.75rem;color:#64748b">Clear conceptual & mathematical explanation</div>
+                  <div class="minimal-hero-card-divider"></div>
+                  <div class="minimal-hero-card-row">
+                    <span class="hero-actor clanker">CLANKER:</span>
+                    <span class="hero-status-copy" id="minimal-hero-status">Neural synchronization complete. Local models and tools ready.</span>
                   </div>
-                </button>
-                <button class="minimal-chip" onclick="applyExamplePrompt('Remind me to study mathematics every evening')">
-                  <span class="chip-icon">⏰</span>
-                  <div>
-                    <strong>Remind me every evening</strong>
-                    <div style="font-size:0.75rem;color:#64748b">Schedules daily automated alert</div>
+                  <div class="minimal-hero-pills">
+                    <span class="hero-micro-pill active"><span class="dot"></span> ACTIVE</span>
+                    <span class="hero-micro-pill synced"><span class="dot"></span> SYNCED</span>
                   </div>
-                </button>
-                <button class="minimal-chip" onclick="applyExamplePrompt('Inspect my current project and tell me what needs fixing')">
-                  <span class="chip-icon">🔍</span>
-                  <div>
-                    <strong>Inspect current project</strong>
-                    <div style="font-size:0.75rem;color:#64748b">Audits code, dependencies & health</div>
-                  </div>
-                </button>
+                </div>
+
+                <!-- Compact Example Prompt Pills -->
+                <div class="minimal-chips-grid">
+                  <button class="minimal-chip touch-sense-surface" onclick="applyExamplePrompt('Build me a portfolio website')">
+                    <span class="chip-icon">⚡</span>
+                    <div>
+                      <strong>Build a portfolio website</strong>
+                      <div class="chip-desc">Scaffolds, hosts & previews in chat</div>
+                    </div>
+                  </button>
+                  <button class="minimal-chip touch-sense-surface" onclick="applyExamplePrompt('Explain how Fourier transforms work')">
+                    <span class="chip-icon">💡</span>
+                    <div>
+                      <strong>Explain Fourier transforms</strong>
+                      <div class="chip-desc">Clear conceptual & math breakdown</div>
+                    </div>
+                  </button>
+                  <button class="minimal-chip touch-sense-surface" onclick="applyExamplePrompt('Remind me to study mathematics every evening')">
+                    <span class="chip-icon">⏰</span>
+                    <div>
+                      <strong>Remind me every evening</strong>
+                      <div class="chip-desc">Schedules automated recurring alert</div>
+                    </div>
+                  </button>
+                  <button class="minimal-chip touch-sense-surface" onclick="applyExamplePrompt('Inspect my current project and tell me what needs fixing')">
+                    <span class="chip-icon">🔍</span>
+                    <div>
+                      <strong>Inspect current project</strong>
+                      <div class="chip-desc">Audits code, dependencies & health</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- Prominent Bottom Chat Input Bar with Touch-Sensing Border -->
+          <div class="minimal-input-container">
+            <div class="minimal-input-box touch-sense-box" id="minimal-input-box">
+              <div class="touch-border-glow" aria-hidden="true"></div>
+              <div class="touch-inner-bloom" aria-hidden="true"></div>
+              <div class="touch-ripple-layer" id="minimal-touch-ripple" aria-hidden="true"></div>
+
+              <!-- Interactive Slash Command Menu -->
+              <div class="minimal-slash-menu" id="minimal-slash-menu" style="display:none"></div>
+
+              <div class="minimal-attached-docs" id="minimal-attached-docs" style="display:none"></div>
+
+              <div class="minimal-input-main">
+                <textarea
+                  id="minimal-chat-input"
+                  class="minimal-textarea"
+                  placeholder="Ask Clanker anything, or type '/' for commands..."
+                  rows="1"
+                  onkeydown="handleMinimalInputKeydown(event)"
+                  oninput="autoResizeMinimalInput(this)"
+                ></textarea>
+
+                <div class="minimal-input-right-btns">
+                  <button type="button" class="minimal-icon-action" onclick="triggerDocumentUpload()" title="Attach documents (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, Images)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+                    </svg>
+                  </button>
+                  <input type="file" id="minimal-file-input" multiple accept=".pdf,.docx,.txt,.md,.markdown,.csv,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" style="display:none" onchange="handleDocumentFilesSelected(this)" />
+
+                  <button type="button" class="minimal-icon-action" id="minimal-mic-btn" onclick="toggleSpeechRecognition()" title="Voice Input (Speech-to-Text)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                      <line x1="12" y1="19" x2="12" y2="23"></line>
+                      <line x1="8" y1="23" x2="16" y2="23"></line>
+                    </svg>
+                  </button>
+
+                  <button type="button" class="minimal-send-btn" id="minimal-send-btn" onclick="sendMinimalMessage()" title="Send Message">
+                    <svg id="minimal-send-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13"></line>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="minimal-input-actions">
+                <div class="minimal-input-tools">
+                  <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/sync')">/sync</button>
+                  <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/tasks')">/tasks</button>
+                  <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/status')">/status</button>
+                  <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/docs')">/docs</button>
+                  <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/code')">/code</button>
+                </div>
+                <div class="minimal-send-controls">
+                  <span id="minimal-model-indicator" class="minimal-model-tag" onclick="toggleMinimalModelPopover(event)" title="Click to switch model">Model: Local AI</span>
+                  <span class="minimal-hint">↵ Send</span>
+                </div>
               </div>
             </div>
-
           </div>
         </div>
 
-        <!-- Prominent Bottom Chat Input Bar -->
-        <div class="minimal-input-container">
-          <div class="minimal-input-box" id="minimal-input-box">
-            <div class="minimal-attached-docs" id="minimal-attached-docs" style="display:none"></div>
-            <textarea
-              id="minimal-chat-input"
-              class="minimal-textarea"
-              placeholder="Message Clanker, drop documents (PDF/DOCX/CSV), or describe a task..."
-              rows="1"
-              onkeydown="handleMinimalInputKeydown(event)"
-              oninput="autoResizeMinimalInput(this)"
-            ></textarea>
-            <div class="minimal-input-actions">
-              <div class="minimal-input-tools">
-                <button class="minimal-tool-btn" onclick="triggerDocumentUpload()" title="Upload documents (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, Images)">📎</button>
-                <input type="file" id="minimal-file-input" multiple accept=".pdf,.docx,.txt,.md,.markdown,.csv,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" style="display:none" onchange="handleDocumentFilesSelected(this)" />
-                <span id="minimal-model-indicator" style="font-size:0.75rem;color:#64748b;font-family:ui-monospace,monospace">Model: Local AI</span>
-              </div>
-              <div class="minimal-send-controls">
-                <span class="minimal-hint">↵ Send • Shift+↵ Newline</span>
-                <button class="minimal-send-btn" id="minimal-send-btn" onclick="sendMinimalMessage()" title="Send Message">
-                  <span id="minimal-send-icon">▲</span>
-                </button>
-              </div>
+        <!-- Contextual Live Preview Pane -->
+        <div class="minimal-preview-pane" id="minimal-preview-pane">
+          <div class="preview-pane-header">
+            <div class="preview-pane-left">
+              <span class="preview-card-status-dot"></span>
+              <span style="font-weight:700;font-size:0.85rem;color:#fff">LIVE APPLICATION</span>
+              <span class="preview-pane-url-badge" id="preview-pane-url-badge">http://localhost:3000</span>
+            </div>
+            <div class="preview-pane-actions">
+              <button class="preview-action-btn" onclick="refreshContextualPreview()" title="Reload preview">🔄 Reload</button>
+              <button class="preview-action-btn" onclick="openPreviewExternal()" title="Open in external browser window">↗ External</button>
+              <button class="preview-action-btn close" onclick="closeContextualPreview()" title="Close Live Preview">✕ Close</button>
             </div>
           </div>
+          <div class="preview-pane-body">
+            <iframe id="minimal-preview-iframe" class="preview-iframe" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
+          </div>
         </div>
       </div>
 
-      <!-- Contextual Live Preview Pane -->
-      <div class="minimal-preview-pane" id="minimal-preview-pane">
-        <div class="preview-pane-header">
-          <div class="preview-pane-left">
-            <span class="preview-card-status-dot"></span>
-            <span style="font-weight:700;font-size:0.85rem;color:#fff">LIVE APPLICATION</span>
-            <span class="preview-pane-url-badge" id="preview-pane-url-badge">http://localhost:3000</span>
-          </div>
-          <div class="preview-pane-actions">
-            <button class="preview-action-btn" onclick="refreshContextualPreview()" title="Reload preview">🔄 Reload</button>
-            <button class="preview-action-btn" onclick="openPreviewExternal()" title="Open in external browser window">↗ External</button>
-            <button class="preview-action-btn close" onclick="closeContextualPreview()" title="Close Live Preview">✕ Close</button>
-          </div>
-        </div>
-        <div class="preview-pane-body">
-          <iframe id="minimal-preview-iframe" class="preview-iframe" src="about:blank" sandbox="allow-scripts allow-same-origin allow-forms allow-modals"></iframe>
-        </div>
-      </div>
+      <!-- Subtle Corner Sparkle Accent -->
+      <div class="minimal-corner-sparkle" aria-hidden="true">✦</div>
     </div>
   </div>
 
