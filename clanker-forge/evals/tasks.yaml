@@ -1,0 +1,167 @@
+tasks:
+  # ── CODING TASKS (6) ──
+  - id: code-fastapi-endpoint
+    category: code
+    language: python
+    prompt: >
+      Write a complete Python module using FastAPI and Pydantic v2 defining a POST /items
+      endpoint with a request model ItemCreate(name: str, price: float, tags: list[str] = [])
+      where price must be > 0, returning status 201 and ItemOut with an id field. Include
+      pytest tests using TestClient that test valid creation and price <= 0 validation error.
+    test_assert_python: |
+      from fastapi.testclient import TestClient
+      assert 'app' in globals()
+      c = TestClient(app)
+      r1 = c.post('/items', json={'name': 'Widget', 'price': 9.5, 'tags': ['a']})
+      assert r1.status_code in (200, 201)
+      r2 = c.post('/items', json={'name': 'Bad', 'price': -1})
+      assert r2.status_code == 422
+
+  - id: code-httpx-retry
+    category: code
+    language: python
+    prompt: >
+      Write an async Python function fetch_json_with_retry(url: str, max_attempts: int = 3)
+      using httpx.AsyncClient and tenacity (wait_exponential + retry_if_exception_type on httpx.HTTPError).
+      Keep HTTP response status checking clean with raise_for_status().
+    required_keywords: [httpx, AsyncClient, tenacity, raise_for_status]
+
+  - id: code-pydantic-settings
+    category: code
+    language: python
+    prompt: >
+      Write a Pydantic v2 BaseModel AppConfig with fields host: str, port: int (1..65535),
+      debug: bool = False, and a model_validator verifying port != 80 when debug is True.
+      Include two pytest tests covering valid config and invalid debug port 80.
+    test_assert_python: |
+      import pytest
+      from pydantic import ValidationError
+      cfg = AppConfig(host='127.0.0.1', port=8000, debug=True)
+      assert cfg.port == 8000
+      with pytest.raises(ValidationError):
+          AppConfig(host='127.0.0.1', port=80, debug=True)
+
+  - id: code-typer-cli
+    category: code
+    language: python
+    prompt: >
+      Write a clean Python Typer CLI script with commands `status` and `greet --name <str> --count <int>`
+      using Annotated types and typer.Option defaults, plus a pytest test using typer.testing.CliRunner.
+    required_keywords: [typer, CliRunner]
+
+  - id: code-zustand-store
+    category: code
+    language: typescript
+    prompt: >
+      Write a TypeScript Zustand store `useTaskStore` holding `tasks: { id: string; title: string; done: boolean }[]`,
+      plus `addTask(title: string)` and `toggleTask(id: string)` actions cleanly typed with Zustand `create`.
+    required_keywords: [create, addTask, toggleTask]
+
+  - id: code-zod-union
+    category: code
+    language: typescript
+    prompt: >
+      Write a TypeScript Zod discriminatedUnion schema `EventSchema` on key `kind` with variants
+      `created` (id: string, at: string) and `deleted` (id: string, reason?: string), plus a typed parser helper.
+    required_keywords: [discriminatedUnion, z.object, safeParse]
+
+  # ── DEBUGGING TASKS (4) ──
+  - id: debug-mutable-default
+    category: debug
+    language: python
+    prompt: >
+      Fix the bug in this Python function so repeated calls without `items` do not share state,
+      keep proper type hints, and write a pytest test proving isolation across calls:
+      ```python
+      def add_tag(tag: str, items: list[str] = []) -> list[str]:
+          items.append(tag)
+          return items
+      ```
+    test_assert_python: |
+      a = add_tag('x')
+      b = add_tag('y')
+      assert a == ['x']
+      assert b == ['y']
+
+  - id: debug-async-blocking
+    category: debug
+    language: python
+    prompt: >
+      Fix the event-loop blocking bug in this FastAPI async route so slow synchronous work
+      never freezes concurrent requests, without blocking the asyncio loop:
+      ```python
+      @app.get("/work")
+      async def work():
+          time.sleep(2)
+          return {"ok": True}
+      ```
+    required_keywords: [async, asyncio]
+
+  - id: debug-react-stale-closure
+    category: debug
+    language: typescript
+    prompt: >
+      Fix the stale closure and missing cleanup leak in this React interval hook so the counter increments
+      accurately every second and clears on unmount:
+      ```tsx
+      useEffect(() => {
+        setInterval(() => setCount(count + 1), 1000);
+      }, []);
+      ```
+    required_keywords: [clearInterval, setCount]
+
+  - id: debug-pydantic-validator
+    category: debug
+    language: python
+    prompt: >
+      Fix this broken Pydantic v2 validator so strings like "  alice@example.com  " are trimmed and lowercased cleanly:
+      ```python
+      class User(BaseModel):
+          email: str
+          @field_validator("email")
+          def norm(cls, v):
+              v.strip().lower()
+      ```
+    test_assert_python: |
+      u = User(email='  Alice@Example.COM ')
+      assert u.email == 'alice@example.com'
+
+  # ── EXPLANATION TASKS (5) ──
+  - id: explain-fastapi-depends-yield
+    category: explain
+    language: python
+    prompt: >
+      Explain how FastAPI dependency injection works with `yield` dependencies (like database sessions),
+      when cleanup runs relative to response transmission, and what happens if an endpoint raises an HTTPException.
+    required_keywords: [yield, cleanup, dependency, exception]
+
+  - id: explain-pydantic-validators
+    category: explain
+    language: python
+    prompt: >
+      Compare Pydantic v2 `@field_validator` (before vs after mode) and `@model_validator`,
+      giving a concrete rule for when to choose each.
+    required_keywords: [field_validator, model_validator, before, after]
+
+  - id: explain-httpx-pooling
+    category: explain
+    language: python
+    prompt: >
+      Explain why reusing a single `httpx.AsyncClient` or `httpx.Client` outperforms creating a new client
+      per request, and how lifecycle cleanup should be wired in FastAPI.
+    required_keywords: [pool, connection, lifespan, close]
+
+  - id: explain-zustand-selectors
+    category: explain
+    language: typescript
+    prompt: >
+      Explain how Zustand state selectors prevent unnecessary React component re-renders and when shallow comparison is needed.
+    required_keywords: [selector, render, shallow]
+
+  - id: explain-tenacity-backoff
+    category: explain
+    language: python
+    prompt: >
+      Explain how `tenacity` combines `stop_after_attempt`, `wait_exponential`, and `retry_if_exception_type`
+      to avoid thundering-herd retries without hiding terminal client errors like HTTP 400.
+    required_keywords: [stop_after_attempt, wait_exponential, retry_if_exception_type]

@@ -1,0 +1,12 @@
+data/repos/*
+!data/repos/.gitkeep
+data/chroma/*
+!data/chroma/.gitkeep
+data/runs/*
+!data/runs/.gitkeep
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

@@ -1,0 +1,148 @@
+# Curated repository knowledge base for Clanker Forge.
+# All entries are permissively licensed. Paths are scoped so shallow clones and
+# local embedding stay fast while capturing idiomatic patterns and docs.
+
+repos:
+  # ── Backend & Python APIs ──
+  - name: fastapi
+    url: https://github.com/tiangolo/fastapi.git
+    license: MIT
+    tags: [python, api-design, fastapi, backend]
+    include_paths: [fastapi]
+    exclude_paths: [tests, docs_src]
+
+  - name: pydantic
+    url: https://github.com/pydantic/pydantic.git
+    license: MIT
+    tags: [python, validation, typing, schemas, backend]
+    include_paths: [pydantic]
+    exclude_paths: [tests]
+
+  - name: httpx
+    url: https://github.com/encode/httpx.git
+    license: BSD-3-Clause
+    tags: [python, http, async, networking, backend]
+    include_paths: [httpx]
+    exclude_paths: [tests]
+
+  - name: typer
+    url: https://github.com/fastapi/typer.git
+    license: MIT
+    tags: [python, cli, typer, tooling]
+    include_paths: [typer]
+    exclude_paths: [tests, docs_src]
+
+  - name: tenacity
+    url: https://github.com/jd/tenacity.git
+    license: Apache-2.0
+    tags: [python, retry, resilience, backend]
+    include_paths: [tenacity]
+    exclude_paths: [tests]
+
+  - name: structlog
+    url: https://github.com/hynek/structlog.git
+    license: MIT OR Apache-2.0
+    tags: [python, logging, observability, backend]
+    include_paths: [src/structlog]
+    exclude_paths: [tests]
+
+  - name: hono
+    url: https://github.com/honojs/hono.git
+    license: MIT
+    tags: [typescript, api-design, web, backend]
+    include_paths: [src]
+    exclude_paths: ["**/*.test.ts", "**/test/**"]
+
+  # ── Frontend & TypeScript Patterns ──
+  - name: zustand
+    url: https://github.com/pmndrs/zustand.git
+    license: MIT
+    tags: [react, typescript, state, frontend]
+    include_paths: [src]
+    exclude_paths: [tests]
+
+  - name: zod
+    url: https://github.com/colinhacks/zod.git
+    license: MIT
+    tags: [typescript, validation, schemas, frontend]
+    include_paths: [src, packages/zod/src]
+    exclude_paths: ["**/tests/**", "**/*.test.ts"]
+
+  - name: react-hook-form
+    url: https://github.com/react-hook-form/react-hook-form.git
+    license: MIT
+    tags: [react, forms, typescript, frontend]
+    include_paths: [src]
+    exclude_paths: [src/__tests__, src/__mocks__]
+
+  - name: tanstack-query
+    url: https://github.com/TanStack/query.git
+    license: MIT
+    tags: [react, typescript, caching, frontend]
+    include_paths: [packages/react-query/src]
+    exclude_paths: ["**/*.test.*"]
+
+  - name: clsx
+    url: https://github.com/lukeed/clsx.git
+    license: MIT
+    tags: [javascript, typescript, utility, frontend]
+    include_paths: [src]
+    exclude_paths: [test]
+
+  - name: lucide
+    url: https://github.com/lucide-icons/lucide.git
+    license: ISC
+    tags: [react, ui, components, frontend]
+    include_paths: [packages/lucide-react/src]
+    exclude_paths: ["**/tests/**"]
+
+  # ── Tooling & Architecture ──
+  - name: rich
+    url: https://github.com/Textualize/rich.git
+    license: MIT
+    tags: [python, cli, terminal, tooling]
+    include_paths: [rich]
+    exclude_paths: [tests]
+
+  - name: vitest
+    url: https://github.com/vitest-dev/vitest.git
+    license: MIT
+    tags: [typescript, testing, tooling]
+    include_paths: [packages/vitest/src/public]
+    exclude_paths: [test]
+
+  - name: pre-commit
+    url: https://github.com/pre-commit/pre-commit.git
+    license: MIT
+    tags: [python, git, cli, tooling]
+    include_paths: [pre_commit]
+    exclude_paths: [tests]
+
+  - name: pluggy
+    url: https://github.com/pytest-dev/pluggy.git
+    license: MIT
+    tags: [python, plugins, architecture, tooling]
+    include_paths: [src/pluggy]
+    exclude_paths: [testing]
+
+  # ── Documentation & Best Practices ──
+  - name: fastapi-best-practices
+    url: https://github.com/zhanymkanov/fastapi-best-practices.git
+    license: MIT
+    tags: [python, fastapi, architecture, docs]
+    include_paths: [README.md]
+    exclude_paths: []
+
+  - name: clean-code-typescript
+    url: https://github.com/labs42io/clean-code-typescript.git
+    license: MIT
+    tags: [typescript, patterns, clean-code, docs]
+    include_paths: [README.md]
+    exclude_paths: []
+
+  - name: twelve-factor
+    url: https://github.com/heroku/12factor.git
+    license: MIT
+    tags: [architecture, api-design, backend, docs]
+    include_paths: [content/en]
+    exclude_paths: []

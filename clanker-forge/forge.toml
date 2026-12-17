@@ -1,0 +1,45 @@
+# Clanker Forge Configuration
+
+[ollama]
+host = "http://localhost:11434"
+chat_model = "qwen3:8b"
+planner_model = "qwen3:8b"
+coder_model = "qwen3:8b"
+explainer_model = "qwen3:8b"
+embed_model = "nomic-embed-text"
+num_ctx = 8192
+timeout_s = 120.0
+embed_timeout_s = 60.0
+
+[ingest]
+repos_yaml = "repos.yaml"
+repos_dir = "data/repos"
+manifest_file = "data/repos/manifest.json"
+max_file_bytes = 204800
+chunk_max_chars = 1800
+chunk_overlap_chars = 150
+embed_batch_size = 24
+
+[retrieve]
+chroma_dir = "data/chroma"
+collection_name = "clanker_forge_repos"
+top_k = 6
+vector_weight = 0.6
+bm25_weight = 0.4
+rrf_k = 60
+
+[pipeline]
+min_plan_steps = 3
+max_plan_steps = 8
+max_verify_retries = 2
+runs_dir = "data/runs"
+think = false
+
+[sandbox]
+timeout_s = 15.0
+enable_lint = true
+enable_typecheck = true
+
+[api]
+host = "127.0.0.1"
+port = 8420
