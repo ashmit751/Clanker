@@ -234,3 +234,68 @@ def test_dsh_binary_detected_and_runtime_health_endpoint():
     r_apr = client.get("/api/runtime/approvals")
     assert r_apr.status_code == 200
     assert isinstance(r_apr.json(), list)
+
+
+def test_phase1_defaults_api_404_and_chat_routes_through_dsh():
+    from app.core.config import Settings
+
+    fresh = Settings(_env_file=None)
+    assert fresh.V2_RUNTIME_ENABLED is True
+    assert fresh.APP_HOST == "127.0.0.1"
+    assert fresh.OLLAMA_CODER_MODEL == ""
+
+    client = TestClient(app)
+    r_missing = client.get("/api/definitely-does-not-exist")
+    assert r_missing.status_code == 404
+    assert "application/json" in r_missing.headers.get("content-type", "")
+
+    # Verify router prefers configured primary model over hardcoded qwen2.5-coder:7b
+    router = ModelRouter()
+
+    async def _route_check():
+        with patch("app.runtime.router.settings.OLLAMA_MODEL", "qwen3.5:9b"), \
+             patch("app.runtime.router.settings.OLLAMA_CODER_MODEL", ""), \
+             patch.object(router, "get_installed_names", new=AsyncMock(return_value=["qwen2.5-coder:7b", "qwen3.5:9b"])), \
+             patch.object(
+                 ollama_proxy_service,
+                 "probe_model_capabilities",
+                 new=AsyncMock(return_value={"tools": True, "vision": True, "thinking": True, "probed": True}),
+             ):
+            return await router.route("coding", require_tools=True)
+
+    decision = asyncio.run(_route_check())
+    assert decision["model"] == "qwen3.5:9b"
+
+    # Verify /api/chat/conversations/{id}/send defaults through dsh_runtime_adapter and forwards tool/approval events
+    fake_events = [
+        RuntimeEvent(type="stage", text="Routing turn to DeepSeek Harness..."),
+        RuntimeEvent(type="tool_call", text="Calling tool `read`", data={"name": "read", "call_id": "c1"}),
+        RuntimeEvent(type="approval_request", text="Approve read", data={"request_id": "apr_1", "permission_level": "READ"}),
+        RuntimeEvent(type="tool_result", text="Tool `read` completed", data={"name": "read", "is_error": False}),
+        RuntimeEvent(type="content", text="Verified via DSH!"),
+        RuntimeEvent(type="done", text="completed"),
+    ]
+
+    async def _fake_stream(*args, **kwargs):
+        for ev in fake_events:
+            yield ev
+
+    fake_conv = MagicMock()
+    fake_conv.id = 999999
+    with patch("app.routes.chat_routes.conversation_service.get_conversation", return_value=fake_conv), \
+         patch("app.routes.chat_routes.conversation_service.add_message"), \
+         patch("app.core.config.settings.V2_RUNTIME_ENABLED", True), \
+         patch("app.runtime.dsh_adapter.dsh_runtime_adapter.is_available", return_value=True), \
+         patch("app.runtime.dsh_adapter.dsh_runtime_adapter.run_stream", side_effect=_fake_stream), \
+         patch("app.runtime.router.model_router.route", new=AsyncMock(return_value={"model": "qwen3:8b"})):
+        resp = client.post(
+            "/api/chat/conversations/999999/send",
+            json={"message": "Inspect README.md"},
+        )
+    assert resp.status_code == 200
+    body = resp.text
+    assert '"type": "tool_call"' in body
+    assert '"type": "approval_request"' in body
+    assert '"type": "tool_result"' in body
+    assert "Verified via DSH!" in body
+    assert "data: [DONE]" in body

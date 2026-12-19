@@ -51,14 +51,17 @@ class ModelRouter:
             }
 
         installed = await self.get_installed_names()
+        primary = settings.OLLAMA_MODEL
+        coder_override = (settings.OLLAMA_CODER_MODEL or "").strip()
+        # Keep model selection configuration-driven — never hardcode a 7B coder model over the primary model.
         candidates_by_role: dict[str, list[str]] = {
-            "coding": [settings.OLLAMA_CODER_MODEL, "qwen2.5-coder:7b", settings.OLLAMA_MODEL, "qwen3:8b"],
-            "general": [settings.OLLAMA_MODEL, "qwen3:8b", settings.OLLAMA_CODER_MODEL],
-            "document": [settings.OLLAMA_MODEL, "qwen3:8b", "qwen3:14b"],
-            "summarization": ["qwen2.5-coder:1.5b", settings.OLLAMA_MODEL, "qwen3:8b"],
-            "lightweight": ["qwen2.5-coder:1.5b", settings.OLLAMA_CODER_MODEL, settings.OLLAMA_MODEL],
+            "coding": [c for c in (coder_override, primary, "qwen3.5:9b", "qwen3:8b", "qwen2.5-coder:7b") if c],
+            "general": [c for c in (primary, "qwen3.5:9b", "qwen3:8b") if c],
+            "document": [c for c in (primary, "qwen3.5:9b", "qwen3:8b", "qwen3:14b") if c],
+            "summarization": [c for c in (primary, "qwen3.5:9b", "qwen3:8b", "qwen2.5-coder:1.5b") if c],
+            "lightweight": [c for c in ("qwen2.5-coder:1.5b", primary, "qwen3:8b") if c],
         }
-        candidates = [c for c in candidates_by_role.get(task_role, [settings.OLLAMA_MODEL]) if c]
+        candidates = [c for c in candidates_by_role.get(task_role, [primary]) if c]
 
         chosen = candidates[0] if candidates else settings.OLLAMA_MODEL
         if installed:

@@ -891,6 +891,37 @@ async function executeChatStream(url, payload) {
         } else if (payloadData.type === "thinking") {
           thinkingText += payloadData.text;
           scheduleContentRender();
+        } else if (payloadData.type === "approval_request") {
+          const apr = payloadData.data || {};
+          const reqId = apr.request_id || "";
+          const perm = apr.permission_level || "PRIVILEGED_EXECUTION";
+          const aprCard = document.createElement("div");
+          aprCard.className = "dsh-approval-card";
+          aprCard.style.cssText = "margin:8px 0;padding:10px 12px;border:1px solid rgba(245,158,11,0.5);border-radius:8px;background:rgba(245,158,11,0.08);font-size:12px;";
+          aprCard.innerHTML = `<div style="font-weight:700;margin-bottom:4px;">Approval Required (${escHtml(perm)})</div><div style="margin-bottom:8px;opacity:0.9;">${escHtml(payloadData.text || "")}</div><div style="display:flex;gap:8px;"><button type="button" class="btn btn-sm btn-primary" data-apr="allowed-once">Approve Once</button><button type="button" class="btn btn-sm btn-secondary" data-apr="rejected">Deny</button></div>`;
+          aprCard.querySelectorAll("[data-apr]").forEach(btn => {
+            btn.addEventListener("click", async () => {
+              const outcome = btn.getAttribute("data-apr");
+              aprCard.querySelectorAll("button").forEach(b => b.disabled = true);
+              try {
+                await fetch(`/api/runtime/approvals/${encodeURIComponent(reqId)}`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ outcome }),
+                });
+                aprCard.innerHTML = `<div style="opacity:0.8;">Decision sent: <strong>${escHtml(outcome)}</strong></div>`;
+              } catch (err) {
+                aprCard.innerHTML = `<div style="color:#ef4444;">Approval error: ${escHtml(err.message)}</div>`;
+              }
+            });
+          });
+          if (contentEl && contentEl.parentElement) {
+            contentEl.parentElement.insertBefore(aprCard, contentEl);
+          }
+        } else if (payloadData.type === "tool_call" || payloadData.type === "tool_result") {
+          stageMsg = payloadData.text || stageMsg;
+          hasStage = true;
+          scheduleContentRender();
         } else if (payloadData.type === "content") {
           fullText += payloadData.text;
           scheduleContentRender();

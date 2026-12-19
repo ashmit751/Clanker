@@ -2,7 +2,7 @@
 FastAPI application factory.
 """
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -43,10 +43,19 @@ def create_app() -> FastAPI:
         redoc_url=None,
     )
 
+    # Restrict CORS to localhost origins when bound locally; allow wildcard only when explicitly bound to all interfaces
+    is_loopback = settings.APP_HOST in ("127.0.0.1", "localhost", "::1")
+    allowed_origins = (
+        [
+            f"http://127.0.0.1:{settings.APP_PORT}",
+            f"http://localhost:{settings.APP_PORT}",
+        ]
+        if is_loopback
+        else ["*"]
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        
+        allow_origins=allowed_origins,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -80,10 +89,14 @@ def create_app() -> FastAPI:
 
         @app.get("/{path:path}")
         async def serve_spa(path: str):
-            file_path = static_dir / path
-            if file_path.exists() and file_path.is_file():
+            # Never mask missing API endpoints with 200 OK index.html
+            if path == "api" or path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="API endpoint not found")
+            static_root = static_dir.resolve()
+            file_path = (static_root / path).resolve()
+            if file_path.is_relative_to(static_root) and file_path.exists() and file_path.is_file():
                 return FileResponse(str(file_path))
-            return FileResponse(str(static_dir / "index.html"))
+            return FileResponse(str(static_root / "index.html"))
 
     @app.on_event("startup")
     async def startup():

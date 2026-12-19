@@ -50,7 +50,7 @@ async def list_models():
     return {
         "models": models,
         "current": settings.OLLAMA_MODEL,
-        "coder_model": getattr(settings, "OLLAMA_CODER_MODEL", "qwen2.5-coder:7b"),
+        "coder_model": getattr(settings, "OLLAMA_CODER_MODEL", "") or settings.OLLAMA_MODEL,
         "host": settings.OLLAMA_HOST,
     }
 
@@ -71,7 +71,7 @@ async def get_config():
     return {
         "host": settings.OLLAMA_HOST,
         "model": settings.OLLAMA_MODEL,
-        "coder_model": getattr(settings, "OLLAMA_CODER_MODEL", "qwen2.5-coder:7b"),
+        "coder_model": getattr(settings, "OLLAMA_CODER_MODEL", "") or settings.OLLAMA_MODEL,
         "models_dir": getattr(settings, "OLLAMA_MODELS_DIR", "E:\\OllamaModels"),
         "num_ctx": getattr(settings, "OLLAMA_NUM_CTX", 8192),
         "keep_alive": getattr(settings, "OLLAMA_KEEP_ALIVE", "24h"),

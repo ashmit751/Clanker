@@ -196,40 +196,68 @@ async def send_message(
                 prompt_clean = prompt_clean.split("USER REQUEST:\n", 1)[1].strip()
 
             from app.core.config import settings
+            from app.services.workspace_service import workspace_service
+            active_ws = req.folder_path or (
+                str(workspace_service.get_active_workspace())
+                if workspace_service.get_active_workspace()
+                else None
+            )
             use_v2 = bool(req.use_v2_runtime) if req.use_v2_runtime is not None else bool(
                 getattr(settings, "V2_RUNTIME_ENABLED", False)
             )
             if use_v2:
                 from app.runtime.dsh_adapter import dsh_runtime_adapter
-                conversation_service.add_message(
-                    stream_db,
-                    conversation_id,
-                    "user",
-                    prompt_clean,
-                    checkpoint_id=req.checkpoint_id,
-                )
-                collected_content: list[str] = []
-                session_key = f"conv-{conversation_id}"
-                async for ev in dsh_runtime_adapter.run_stream(
-                    session_id=session_key,
-                    prompt=prompt_clean,
-                    model=req.model or settings.OLLAMA_MODEL,
-                    cwd=req.folder_path,
-                ):
-                    if ev.type == "content" and ev.text:
-                        collected_content.append(ev.text)
-                    if ev.type == "done":
-                        break
-                    yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
-                if collected_content:
+                if not dsh_runtime_adapter.is_available():
+                    yield f"data: {json.dumps({'type': 'stage', 'text': 'DeepSeek Harness unavailable — falling back to V1 runtime...'})}\n\n"
+                else:
+                    from app.runtime.router import model_router
+                    route_info = await model_router.route(
+                        task_role="general",
+                        requested_model=req.model,
+                        require_tools=False,
+                    )
+                    chosen_model = route_info["model"]
                     conversation_service.add_message(
                         stream_db,
                         conversation_id,
-                        "assistant",
-                        "".join(collected_content),
+                        "user",
+                        prompt_clean,
+                        checkpoint_id=req.checkpoint_id,
                     )
-                yield "data: [DONE]\n\n"
-                return
+                    collected_content: list[str] = []
+                    session_key = f"conv-{conversation_id}"
+                    perm_mode = getattr(settings, "DSH_PERMISSION_MODE", "workspace-write")
+                    async for ev in dsh_runtime_adapter.run_stream(
+                        session_id=session_key,
+                        prompt=prompt_clean,
+                        model=chosen_model,
+                        cwd=active_ws,
+                        permission_mode=perm_mode,
+                    ):
+                        if ev.type == "content" and ev.text:
+                            collected_content.append(ev.text)
+                        if ev.type == "done":
+                            break
+                        if ev.type == "tool_call":
+                            yield f"data: {json.dumps({'type': 'tool_call', 'text': ev.text, 'data': ev.data})}\n\n"
+                            yield f"data: {json.dumps({'type': 'thinking', 'text': f'🔧 {ev.text}\\n'})}\n\n"
+                        elif ev.type == "tool_result":
+                            yield f"data: {json.dumps({'type': 'tool_result', 'text': ev.text, 'data': ev.data})}\n\n"
+                            status_icon = "⚠️" if ev.data.get("is_error") else "✓"
+                            yield f"data: {json.dumps({'type': 'thinking', 'text': f'{status_icon} {ev.text}\\n'})}\n\n"
+                        elif ev.type == "approval_request":
+                            yield f"data: {json.dumps({'type': 'approval_request', 'text': ev.text, 'data': ev.data})}\n\n"
+                        else:
+                            yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
+                    if collected_content:
+                        conversation_service.add_message(
+                            stream_db,
+                            conversation_id,
+                            "assistant",
+                            "".join(collected_content),
+                        )
+                    yield "data: [DONE]\n\n"
+                    return
 
             async for chunk_type, text in unified_orchestrator.orchestrate_request(
                 db=stream_db,
@@ -325,6 +353,29 @@ async def regenerate_last_message(
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
         try:
+            from app.core.config import settings
+            if getattr(settings, "V2_RUNTIME_ENABLED", False):
+                from app.runtime.dsh_adapter import dsh_runtime_adapter
+                from app.services.workspace_service import workspace_service
+                if dsh_runtime_adapter.is_available():
+                    collected: list[str] = []
+                    ws = workspace_service.get_active_workspace()
+                    async for ev in dsh_runtime_adapter.run_stream(
+                        session_id=f"conv-{conversation_id}",
+                        prompt=last_user_message.content,
+                        model=model_name or settings.OLLAMA_MODEL,
+                        cwd=str(ws) if ws else None,
+                        permission_mode=getattr(settings, "DSH_PERMISSION_MODE", "workspace-write"),
+                    ):
+                        if ev.type == "content" and ev.text:
+                            collected.append(ev.text)
+                        if ev.type == "done":
+                            break
+                        yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
+                    if collected:
+                        conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected))
+                    yield "data: [DONE]\n\n"
+                    return
             async for chunk_type, text in chat_stream(
                 stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False, deliberate=deliberate_flag
             ):
@@ -379,6 +430,29 @@ async def edit_and_send(
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
         try:
+            from app.core.config import settings
+            if getattr(settings, "V2_RUNTIME_ENABLED", False):
+                from app.runtime.dsh_adapter import dsh_runtime_adapter
+                from app.services.workspace_service import workspace_service
+                if dsh_runtime_adapter.is_available():
+                    collected: list[str] = []
+                    ws = workspace_service.get_active_workspace()
+                    async for ev in dsh_runtime_adapter.run_stream(
+                        session_id=f"conv-{conversation_id}",
+                        prompt=req.message.strip(),
+                        model=req.model or settings.OLLAMA_MODEL,
+                        cwd=str(ws) if ws else None,
+                        permission_mode=getattr(settings, "DSH_PERMISSION_MODE", "workspace-write"),
+                    ):
+                        if ev.type == "content" and ev.text:
+                            collected.append(ev.text)
+                        if ev.type == "done":
+                            break
+                        yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
+                    if collected:
+                        conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected))
+                    yield "data: [DONE]\n\n"
+                    return
             async for chunk_type, text in chat_stream(
                 stream_db, conversation_id, req.message.strip(), req.model, save_user_message=False, deliberate=bool(req.deliberate)
             ):
