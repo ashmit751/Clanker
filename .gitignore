@@ -58,6 +58,9 @@ logs/
 
 # Secrets
 secrets.json
+
+# Isolated DeepSeek Harness runtime dependencies
+runtime/dsh/node_modules/
 config.local.*
 
 # Distribution / packaging

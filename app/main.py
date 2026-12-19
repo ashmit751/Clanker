@@ -25,6 +25,7 @@ from app.routes import (
     integration_routes,
     bonsai_routes,
     document_routes,
+    runtime_routes,
 )
 from app.services.scheduler_service import scheduler_service
 
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(integration_routes.router)
     app.include_router(bonsai_routes.router)
     app.include_router(document_routes.router)
+    app.include_router(runtime_routes.router)
 
     # Serve static frontend
     static_dir = Path("frontend")
@@ -108,6 +110,11 @@ def create_app() -> FastAPI:
         try:
             from app.services.terminal_service import terminal_service
             terminal_service.cleanup_all()
+        except Exception:
+            pass
+        try:
+            from app.runtime.dsh_adapter import dsh_runtime_adapter
+            await dsh_runtime_adapter.stop()
         except Exception:
             pass
 

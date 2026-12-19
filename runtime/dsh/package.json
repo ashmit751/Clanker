@@ -1,0 +1,13 @@
+{
+  "name": "clanker-dsh-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolated DeepSeek Harness agent runtime host for Clanker V2.",
+  "type": "module",
+  "scripts": {
+    "dsh": "dsh"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.4"
+  }
+}

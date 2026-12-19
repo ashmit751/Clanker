@@ -17,9 +17,17 @@ class Settings(BaseSettings):
     OLLAMA_HOST: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "qwen3:8b"
     OLLAMA_CODER_MODEL: str = "qwen2.5-coder:7b"
+    OLLAMA_MODELS_DIR: str = "E:\\OllamaModels"
     OLLAMA_TIMEOUT: int = 120
     OLLAMA_NUM_CTX: int = 8192
     OLLAMA_KEEP_ALIVE: str = "24h"
+
+    # Clanker V2 Agent Runtime (DeepSeek Harness, isolated under runtime/dsh)
+    V2_RUNTIME_ENABLED: bool = False
+    AGENT_RUNTIME_PROVIDER: str = "deepseek-harness"
+    DSH_RUNTIME_DIR: str = "runtime/dsh"
+    DSH_HOME: str = "data/dsh_home"
+    DSH_PROFILE: str = "sdk"
 
     # Bonsai 2 Local AI Integration (PrismML)
     BONSAI_HOST: str = "http://127.0.0.1:8080"

@@ -45,6 +45,7 @@ class SendMessageRequest(BaseModel):
     answers: Optional[dict] = None
     folder_path: Optional[str] = None
     document_ids: Optional[List[int]] = None
+    use_v2_runtime: Optional[bool] = None
 
 
 class RegenerateRequest(BaseModel):
@@ -193,6 +194,42 @@ async def send_message(
             prompt_clean = req.raw_user_message or req.message
             if "USER REQUEST:\n" in prompt_clean:
                 prompt_clean = prompt_clean.split("USER REQUEST:\n", 1)[1].strip()
+
+            from app.core.config import settings
+            use_v2 = bool(req.use_v2_runtime) if req.use_v2_runtime is not None else bool(
+                getattr(settings, "V2_RUNTIME_ENABLED", False)
+            )
+            if use_v2:
+                from app.runtime.dsh_adapter import dsh_runtime_adapter
+                conversation_service.add_message(
+                    stream_db,
+                    conversation_id,
+                    "user",
+                    prompt_clean,
+                    checkpoint_id=req.checkpoint_id,
+                )
+                collected_content: list[str] = []
+                session_key = f"conv-{conversation_id}"
+                async for ev in dsh_runtime_adapter.run_stream(
+                    session_id=session_key,
+                    prompt=prompt_clean,
+                    model=req.model or settings.OLLAMA_MODEL,
+                    cwd=req.folder_path,
+                ):
+                    if ev.type == "content" and ev.text:
+                        collected_content.append(ev.text)
+                    if ev.type == "done":
+                        break
+                    yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
+                if collected_content:
+                    conversation_service.add_message(
+                        stream_db,
+                        conversation_id,
+                        "assistant",
+                        "".join(collected_content),
+                    )
+                yield "data: [DONE]\n\n"
+                return
 
             async for chunk_type, text in unified_orchestrator.orchestrate_request(
                 db=stream_db,

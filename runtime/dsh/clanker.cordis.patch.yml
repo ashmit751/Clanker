@@ -1,0 +1,151 @@
+# Clanker V2 local-first overlay patch for DeepSeek Harness (`dsh --profile sdk`).
+# Enforces zero outbound telemetry/cloud uploads and routes model calls through
+# Clanker's loopback VRAM-protected Ollama proxy.
+
+# ── Privacy & Cloud Opt-Out ────────────────────────────────────────────────
+- id: session-log-deepseek
+  config:
+    enabled: false
+
+- id: session-telemetry-otel
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+# ── Keep Lightweight on 16 GB RAM (avoid duplicate Office/self-mod plugins) ─
+- id: office-kit
+  disabled: true
+
+- id: tool-document
+  disabled: true
+
+- id: skill-office
+  disabled: true
+
+- id: tool-plugin-manager
+  disabled: true
+
+- id: cordis-host-runner
+  disabled: true
+
+- id: tool-cordis
+  disabled: true
+
+# Disable auto LLM session titling to avoid extra GPU prompt calls on 8 GB VRAM
+- id: session-title-llm
+  disabled: true
+
+# ── Lean Local-Model Toolset (Prevents 8k num_ctx truncation on 7B/8B models) ─
+# Keeps core file/search/shell tools: read, write, edit, glob, grep, pwsh.
+# Additional Clanker Brain/Vision/Forge/Automate tools mount via MCP in Phases 2–5.
+- id: tool-agent-team
+  disabled: true
+
+- id: tool-subagent
+  disabled: true
+
+- id: tool-subagent-fork
+  disabled: true
+
+- id: tool-subagent-control
+  disabled: true
+
+- id: tool-workflow
+  disabled: true
+
+- id: workflow-ptc
+  disabled: true
+
+- id: tool-todo
+  disabled: true
+
+- id: tool-goal
+  disabled: true
+
+- id: tool-schedule
+  disabled: true
+
+- id: tool-jobs
+  disabled: true
+
+- id: tool-web
+  disabled: true
+
+- id: tool-ask-user
+  disabled: true
+
+- id: present
+  disabled: true
+
+- id: tool-skill
+  disabled: true
+
+- id: skill-filesystem
+  disabled: true
+
+- id: plan-mode
+  disabled: true
+
+- id: action-cards
+  disabled: true
+
+- id: creation-recommendations
+  disabled: true
+
+- id: plugin-recommendations
+  disabled: true
+
+# ── Local Ollama Provider Route via Clanker Gateway Proxy ──────────────────
+- id: llm-pi-ai
+  config:
+    providers:
+      clanker-ollama:
+        displayName: Clanker Local Ollama
+        apiKeyEnv: CLANKER_OLLAMA_KEY
+        api: openai-completions
+        baseURL: !!js "process.env.CLANKER_OLLAMA_PROXY_URL ?? 'http://127.0.0.1:7842/api/ollama/v1'"
+        retryPolicy:
+          mode: normal
+          maxRetries: 1
+        models:
+          - id: qwen3:8b
+            name: Qwen3 8B (Local)
+            contextWindow: 8192
+            maxTokens: 4096
+          - id: qwen2.5-coder:7b
+            name: Qwen2.5-Coder 7B (Local)
+            contextWindow: 8192
+            maxTokens: 4096
+          - id: qwen3:14b
+            name: Qwen3 14B (Local)
+            contextWindow: 8192
+            maxTokens: 4096
+          - id: qwen2.5-coder:1.5b
+            name: Qwen2.5-Coder 1.5B (Fast Local)
+            contextWindow: 8192
+            maxTokens: 2048
+
+- id: agent-default-model
+  config:
+    provider: clanker-ollama
+    model: !!js "process.env.CLANKER_OLLAMA_MODEL ?? 'qwen3:8b'"
+
+# ── Security Defaults: Workspace Write Sandbox + Ask Approval ──────────────
+- id: sandbox-policy
+  config:
+    mode: !!js "process.env.DSH_PERMISSION_MODE ?? 'workspace-write'"
+    workspaceRoot: !!js "process.cwd()"
+
+- id: approval
+  config:
+    policy: !!js "(process.env.DSH_PERMISSION_MODE ?? 'workspace-write') === 'danger-full-access' ? 'never' : 'ask'"
