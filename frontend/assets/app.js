@@ -321,6 +321,7 @@ function renderConversationList() {
          onclick="openConversation(${c.id})">
       <div class="conv-dot"></div>
       ${c.is_pinned ? '<span class="conv-pin-badge" title="Pinned to top">📌</span>' : ''}
+      ${c.parent_conversation_id ? '<span class="conv-branch-badge" title="Branched conversation">⑂</span>' : ''}
       <div class="conv-item-title" title="${escHtml(c.title)}">${escHtml(c.title).toUpperCase()}</div>
       <div class="conv-item-actions">
         <button class="conv-action-btn ${c.is_pinned ? 'pinned-active' : ''}" title="${c.is_pinned ? 'Unpin session' : 'Pin to top'}" onclick="event.stopPropagation();togglePinConversation(${c.id})">📌</button>
@@ -352,14 +353,19 @@ async function openConversation(id) {
   try {
     const conv = await API.get(`/api/chat/conversations/${id}`);
     state.currentConversationId = id;
+    state.currentBranchInfo = conv.branch_info || null;
     state.renderLimit = 40;
     renderConversationList();
     if (state.uiMode !== "minimal") {
       showPage("chat");
     }
     renderMessages(conv.messages);
+    renderBranchNavBanners(state.currentBranchInfo);
     const topTitle = document.getElementById("topbar-title");
-    if (topTitle) topTitle.textContent = `SESSION // ${conv.title.toUpperCase()}`;
+    if (topTitle) {
+      const branchTag = conv.parent_conversation_id ? " [BRANCH]" : "";
+      topTitle.textContent = `SESSION // ${conv.title.toUpperCase()}${branchTag}`;
+    }
     updateChatActionsPinState(Boolean(conv.is_pinned));
     if (typeof loadConversationDocuments === "function") loadConversationDocuments(id);
     if (typeof syncMinimalHeaderState === "function") syncMinimalHeaderState();
@@ -424,6 +430,92 @@ function renderMessages(messages) {
   scrollToBottom(true);
 }
 
+const _retryingMessageIds = new Set();
+
+function renderBranchNavBanners(branchInfo) {
+  const classicContainer = document.getElementById("messages-container");
+  const minimalList = document.getElementById("minimal-messages-list");
+  document.querySelectorAll(".branch-nav-banner").forEach(el => el.remove());
+
+  if (!branchInfo) return;
+  const hasParent = Boolean(branchInfo.parent);
+  const children = branchInfo.branches || [];
+  const siblings = (branchInfo.siblings || []).filter(s => s.id !== branchInfo.active_id);
+  if (!hasParent && children.length === 0) return;
+
+  const makeBanner = (cls) => {
+    const bar = document.createElement("div");
+    bar.className = `branch-nav-banner ${cls}`;
+    bar.setAttribute("role", "navigation");
+    bar.setAttribute("aria-label", "Conversation branches");
+    let parts = [];
+    if (hasParent) {
+      parts.push(`<span class="branch-banner-label">⑂ Branch of</span> <button type="button" class="branch-chip parent" onclick="openConversation(${branchInfo.parent.id})" title="Return to parent conversation">← ${escHtml(branchInfo.parent.title)}</button>`);
+    }
+    if (siblings.length > 0) {
+      const sibHtml = siblings.slice(0, 4).map(s =>
+        `<button type="button" class="branch-chip" onclick="openConversation(${s.id})" title="Switch to sibling branch">${escHtml(s.title)}</button>`
+      ).join("");
+      parts.push(`<span class="branch-banner-label">Other branches:</span> ${sibHtml}`);
+    }
+    if (children.length > 0) {
+      const chHtml = children.slice(0, 4).map(ch =>
+        `<button type="button" class="branch-chip" onclick="openConversation(${ch.id})" title="Open branch">${escHtml(ch.title)}</button>`
+      ).join("");
+      parts.push(`<span class="branch-banner-label">Branches (${children.length}):</span> ${chHtml}`);
+    }
+    bar.innerHTML = parts.join(" ");
+    return bar;
+  };
+
+  if (classicContainer) {
+    classicContainer.insertBefore(makeBanner("classic"), classicContainer.firstChild);
+  }
+  if (minimalList) {
+    minimalList.insertBefore(makeBanner("minimal"), minimalList.firstChild);
+  }
+}
+
+function buildVersionPagerHTML(msg, msgId) {
+  const versions = Array.isArray(msg.versions) ? msg.versions : [];
+  const total = versions.length || msg.version_count || 1;
+  if (total <= 1) return "";
+  const active = Number.isInteger(msg.active_version) ? msg.active_version : (total - 1);
+  return `
+    <span class="msg-version-pager" role="group" aria-label="Response versions">
+      <button type="button" class="msg-action-btn ver-btn" ${active <= 0 ? "disabled" : ""} onclick="switchMessageVersion('${msgId}', ${active - 1})" title="Previous response version" aria-label="Previous version">‹</button>
+      <span class="ver-count">${active + 1}/${total}</span>
+      <button type="button" class="msg-action-btn ver-btn" ${active >= total - 1 ? "disabled" : ""} onclick="switchMessageVersion('${msgId}', ${active + 1})" title="Next response version" aria-label="Next version">›</button>
+    </span>
+  `;
+}
+
+function renderMessageActionsHTML(msg, msgId, isMinimal = false) {
+  const isUser = msg.role === "user";
+  const hasRealId = msg.id !== undefined && msg.id !== null && String(msg.id).match(/^\d+$/);
+  const cls = isMinimal ? "minimal-msg-actions" : `message-actions${isUser ? " user-actions" : ""}`;
+  const btnCls = isMinimal ? "msg-action-btn" : "icon-btn msg-action-btn";
+  const isRetrying = hasRealId && _retryingMessageIds.has(String(msg.id));
+
+  if (isUser) {
+    return `
+      <div class="${cls}" role="toolbar" aria-label="Message actions">
+        <button type="button" class="${btnCls} edit-msg-btn" onclick="startEditMessage('${msgId}', ${isMinimal ? 'true' : 'false'})" title="Edit message and regenerate" aria-label="Edit message">✎ Edit</button>
+        <button type="button" class="${btnCls} branch-msg-btn" ${hasRealId ? "" : "disabled"} onclick="branchFromMessage('${msgId}')" title="Branch conversation from this message" aria-label="Branch conversation">⑂ Branch</button>
+        <button type="button" class="${btnCls}" onclick="copyMessageBubble(this, '${msgId}')" title="Copy message" aria-label="Copy message">Copy</button>
+      </div>
+    `;
+  }
+  return `
+    <div class="${cls}" role="toolbar" aria-label="Response actions">
+      ${buildVersionPagerHTML(msg, msgId)}
+      <button type="button" class="${btnCls} retry-btn" ${isRetrying ? "disabled" : ""} onclick="retryMessage('${msgId}')" title="Retry response" aria-label="Retry response">${isRetrying ? "↻ Retrying…" : "↻ Retry"}</button>
+      <button type="button" class="${btnCls} branch-msg-btn" ${hasRealId ? "" : "disabled"} onclick="branchFromMessage('${msgId}')" title="Branch conversation from this response" aria-label="Branch conversation">⑂ Branch</button>
+      <button type="button" class="${btnCls}" onclick="copyMessageBubble(this, '${msgId}')" title="Copy response" aria-label="Copy response">Copy</button>
+    </div>
+  `;
+}
+
 function renderMessageHTML(msg, isLastAssistant = false) {
   const isUser = msg.role === "user";
   const tag    = isUser ? "[ ASHMIT ]" : "[ CLANKER ]";
@@ -436,20 +528,6 @@ function renderMessageHTML(msg, isLastAssistant = false) {
 
   const msgId = msg.id !== undefined && msg.id !== null ? msg.id : `tmp-${Date.now()}`;
 
-  const userActions = `
-    <div class="message-actions user-actions">
-      <button class="icon-btn edit-msg-btn" style="font-size:9.5px;padding:3px 8px;letter-spacing:1px" onclick="startEditMessage('${msgId}')" title="Edit prompt and re-submit">✏ EDIT</button>
-      <button class="icon-btn" style="font-size:9.5px;padding:3px 8px;letter-spacing:1px" onclick="copyMessageBubble(this, '${msgId}')">COPY</button>
-    </div>
-  `;
-
-  const assistantActions = `
-    <div class="message-actions">
-      <button class="icon-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="copyMessageBubble(this, '${msgId}')">COPY</button>
-      ${isLastAssistant ? `<button class="icon-btn retry-btn" style="font-size:9.5px;padding:3px 10px;letter-spacing:1px" onclick="retryLastResponse()" title="Regenerate response">🔄 RETRY</button>` : ""}
-    </div>
-  `;
-
   return `
     <div class="message ${msg.role}" id="msg-${msgId}" data-msg-id="${msg.id || ''}">
       <div class="message-header">
@@ -457,7 +535,7 @@ function renderMessageHTML(msg, isLastAssistant = false) {
         <span class="msg-time">${time}</span>
       </div>
       <div class="message-bubble" id="msg-bubble-${msgId}" data-raw-text="${escHtml(msg.content)}">${content}</div>
-      ${isUser ? userActions : assistantActions}
+      ${renderMessageActionsHTML(msg, msgId, false)}
     </div>
   `;
 }
@@ -730,6 +808,7 @@ async function executeChatStream(url, payload) {
   }
 
   let fullText = "";
+  let streamMetaMessage = null;
   const contentEl = document.getElementById(`${assistantMsgId}-content`);
 
   try {
@@ -922,6 +1001,8 @@ async function executeChatStream(url, payload) {
           stageMsg = payloadData.text || stageMsg;
           hasStage = true;
           scheduleContentRender();
+        } else if (payloadData.type === "message_meta" && payloadData.data) {
+          streamMetaMessage = payloadData.data;
         } else if (payloadData.type === "content") {
           fullText += payloadData.text;
           scheduleContentRender();
@@ -971,22 +1052,20 @@ async function executeChatStream(url, payload) {
     speakText(fullText);
   }
 
-  // Sync conversation metadata & persistent message IDs without wiping active DOM unnecessarily
+  // Sync conversation metadata & persistent message IDs cleanly so Edit/Retry/Branch work immediately
   if (state.currentConversationId) {
     const activeConvId = state.currentConversationId;
-    Promise.allSettled([
-      loadConversations(),
-      API.get(`/api/chat/conversations/${activeConvId}`).then(conv => {
-        if (conv && conv.messages && state.currentConversationId === activeConvId) {
-          state.currentMessages = conv.messages;
-          const lastAsst = [...conv.messages].reverse().find(m => m.role === "assistant");
-          if (lastAsst && placeholder) {
-            placeholder.dataset.msgId = String(lastAsst.id);
-          }
-        }
-      }),
-    ]);
+    try {
+      await loadConversations();
+      const conv = await API.get(`/api/chat/conversations/${activeConvId}`);
+      if (conv && conv.messages && state.currentConversationId === activeConvId) {
+        state.currentBranchInfo = conv.branch_info || null;
+        renderMessages(conv.messages);
+        renderBranchNavBanners(state.currentBranchInfo);
+      }
+    } catch (_) {}
   }
+  return { fullText, wasAborted, streamMetaMessage };
 }
 
 async function sendMessage() {
@@ -1016,37 +1095,105 @@ async function sendMessage() {
 }
 
 async function retryLastResponse() {
-  if (state.isGenerating || !state.currentConversationId) return;
-
-  const container = document.getElementById("messages-container");
-  const assistantMsgs = container.querySelectorAll(".message.assistant:not(#welcome-screen)");
-  if (assistantMsgs.length) {
-    assistantMsgs[assistantMsgs.length - 1].remove();
-  }
-
-  const model = document.getElementById("model-selector").value || state.activeModel;
-  toast("Regenerating response...", "info");
-  await executeChatStream(
-    `/api/chat/conversations/${state.currentConversationId}/regenerate`,
-    { model, deliberate: Boolean(state.deliberationMode) }
-  );
+  const lastAsst = [...(state.currentMessages || [])].reverse().find(m => m.role === "assistant");
+  return retryMessage(lastAsst ? lastAsst.id : null);
 }
 
-function startEditMessage(messageId) {
+async function retryMessage(messageId) {
+  if (!state.currentConversationId || state.isGenerating) return;
+
+  const key = messageId !== null && messageId !== undefined ? String(messageId) : "__last__";
+  if (_retryingMessageIds.has(key)) return;
+  _retryingMessageIds.add(key);
+
+  const numericId = parseInt(messageId, 10);
+  const validId = !isNaN(numericId) ? numericId : null;
+
+  // Keep current message visible until retry finishes so failures never lose the previous answer
+  if (state.currentMessages) {
+    renderMessages(state.currentMessages);
+    renderBranchNavBanners(state.currentBranchInfo);
+  }
+
+  const model = document.getElementById("model-selector")?.value || state.activeModel;
+  toast("Retrying response…", "info");
+  try {
+    const payload = { model, deliberate: Boolean(state.deliberationMode) };
+    if (validId !== null) payload.message_id = validId;
+    await executeChatStream(
+      `/api/chat/conversations/${state.currentConversationId}/regenerate`,
+      payload
+    );
+  } finally {
+    _retryingMessageIds.delete(key);
+    if (state.currentMessages) {
+      renderMessages(state.currentMessages);
+      renderBranchNavBanners(state.currentBranchInfo);
+    }
+  }
+}
+
+async function switchMessageVersion(messageId, versionIndex) {
+  if (!state.currentConversationId || state.isGenerating) return;
+  const numericId = parseInt(messageId, 10);
+  if (isNaN(numericId)) return;
+  try {
+    const updated = await API.post(
+      `/api/chat/conversations/${state.currentConversationId}/messages/${numericId}/version`,
+      { version_index: versionIndex }
+    );
+    if (state.currentMessages) {
+      const idx = state.currentMessages.findIndex(m => Number(m.id) === numericId);
+      if (idx !== -1) state.currentMessages[idx] = updated;
+      renderMessages(state.currentMessages);
+      renderBranchNavBanners(state.currentBranchInfo);
+    }
+  } catch (e) {
+    toast(`Could not switch version: ${e.message}`, "error");
+  }
+}
+
+async function branchFromMessage(messageId) {
+  if (!state.currentConversationId) return;
+  if (state.isGenerating) {
+    stopGeneration();
+  }
+  const numericId = parseInt(messageId, 10);
+  if (isNaN(numericId)) {
+    toast("Wait for message to finish saving before branching", "error");
+    return;
+  }
+  try {
+    const branch = await API.post(
+      `/api/chat/conversations/${state.currentConversationId}/branch`,
+      { message_id: numericId }
+    );
+    await loadConversations();
+    await openConversation(branch.id);
+    toast(`Branched conversation → "${branch.title}"`, "success");
+  } catch (e) {
+    toast(`Could not branch conversation: ${e.message}`, "error");
+  }
+}
+
+function startEditMessage(messageId, isMinimal = false) {
   if (state.isGenerating) return;
 
-  // If messageId is missing or temporary string, resolve to the most recent user message
   let resolvedId = messageId;
-  const numericId = parseInt(messageId);
+  const numericId = parseInt(messageId, 10);
   if (isNaN(numericId) || !messageId) {
     const lastUser = [...(state.currentMessages || [])].reverse().find(m => m.role === "user");
     if (lastUser) resolvedId = lastUser.id;
   }
 
-  let bubble = document.getElementById(`msg-bubble-${resolvedId}`) || document.getElementById(`msg-bubble-${messageId}`);
+  let bubble = isMinimal
+    ? document.getElementById(`min-msg-bubble-${resolvedId}`)
+    : (document.getElementById(`msg-bubble-${resolvedId}`) || document.getElementById(`msg-bubble-${messageId}`));
   if (!bubble) {
-    const msgEl = document.querySelector(`.message.user[data-msg-id="${resolvedId}"]`) || document.querySelector(`.message.user[id="msg-${messageId}"]`);
-    if (msgEl) bubble = msgEl.querySelector(".message-bubble");
+    const sel = isMinimal
+      ? `.minimal-msg.user[data-msg-id="${resolvedId}"] .minimal-msg-bubble`
+      : `.message.user[data-msg-id="${resolvedId}"] .message-bubble`;
+    bubble = document.querySelector(sel);
   }
 
   if (!bubble) {
@@ -1058,49 +1205,54 @@ function startEditMessage(messageId) {
   const rawText = msgObj ? msgObj.content : (bubble.dataset.rawText || bubble.innerText);
 
   bubble.dataset.originalContent = bubble.innerHTML;
+  const textareaId = `edit-textarea-${isMinimal ? "min-" : ""}${resolvedId}`;
   bubble.innerHTML = `
     <div class="inline-edit-box">
-      <textarea class="form-input inline-edit-textarea" id="edit-textarea-${resolvedId}">${escHtml(rawText)}</textarea>
+      <textarea class="form-input inline-edit-textarea" id="${textareaId}" aria-label="Edit message">${escHtml(rawText)}</textarea>
       <div class="inline-edit-actions">
-        <button class="btn btn-primary btn-sm" onclick="saveAndResendMessage('${resolvedId}')">▶ SAVE & SUBMIT</button>
-        <button class="btn btn-ghost btn-sm" onclick="cancelEditMessage('${resolvedId}')">CANCEL</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveAndResendMessage('${resolvedId}', ${isMinimal ? 'true' : 'false'})">Save &amp; Submit</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="cancelEditMessage('${resolvedId}', ${isMinimal ? 'true' : 'false'})">Cancel</button>
       </div>
     </div>
   `;
 
-  const textarea = document.getElementById(`edit-textarea-${resolvedId}`);
+  const textarea = document.getElementById(textareaId);
   if (textarea) {
     textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     autoResizeTextarea(textarea);
     textarea.addEventListener("input", () => autoResizeTextarea(textarea));
     textarea.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        saveAndResendMessage(resolvedId);
+        saveAndResendMessage(resolvedId, isMinimal);
       } else if (e.key === "Escape") {
-        cancelEditMessage(resolvedId);
+        cancelEditMessage(resolvedId, isMinimal);
       }
     });
   }
 }
 
-function cancelEditMessage(messageId) {
-  const bubble = document.getElementById(`msg-bubble-${messageId}`) || document.querySelector(`.message-bubble[data-original-content]`);
+function cancelEditMessage(messageId, isMinimal = false) {
+  const bubble = isMinimal
+    ? (document.getElementById(`min-msg-bubble-${messageId}`) || document.querySelector(".minimal-msg-bubble[data-original-content]"))
+    : (document.getElementById(`msg-bubble-${messageId}`) || document.querySelector(`.message-bubble[data-original-content]`));
   if (bubble && bubble.dataset.originalContent) {
     bubble.innerHTML = bubble.dataset.originalContent;
     delete bubble.dataset.originalContent;
   }
 }
 
-async function saveAndResendMessage(messageId) {
+async function saveAndResendMessage(messageId, isMinimal = false) {
   if (state.isGenerating) return;
-  const textarea = document.getElementById(`edit-textarea-${messageId}`) || document.querySelector(".inline-edit-textarea");
+  const textareaId = `edit-textarea-${isMinimal ? "min-" : ""}${messageId}`;
+  const textarea = document.getElementById(textareaId) || document.querySelector(".inline-edit-textarea");
   if (!textarea) return;
   const newText = textarea.value.trim();
   if (!newText) return;
 
   // Resolve true numeric message id for backend
-  let numericId = parseInt(messageId);
+  let numericId = parseInt(messageId, 10);
   if (isNaN(numericId)) {
     if (state.currentConversationId) {
       try {
@@ -1117,25 +1269,17 @@ async function saveAndResendMessage(messageId) {
     return;
   }
 
-  const msgEl = document.getElementById(`msg-${messageId}`) || document.getElementById(`msg-${numericId}`) || textarea.closest(".message");
-  if (msgEl) {
-    let next = msgEl.nextElementSibling;
-    while (next) {
-      const toRemove = next;
-      next = next.nextElementSibling;
-      toRemove.remove();
-    }
+  // Only prune stale messages AFTER user confirms Save
+  const keepIdx = (state.currentMessages || []).findIndex(m => Number(m.id) === numericId);
+  if (keepIdx !== -1) {
+    state.currentMessages[keepIdx] = { ...state.currentMessages[keepIdx], content: newText };
+    state.currentMessages = state.currentMessages.slice(0, keepIdx + 1);
+    renderMessages(state.currentMessages);
+    renderBranchNavBanners(state.currentBranchInfo);
   }
 
-  const bubble = document.getElementById(`msg-bubble-${messageId}`) || document.getElementById(`msg-bubble-${numericId}`) || textarea.closest(".message-bubble");
-  if (bubble) {
-    bubble.innerHTML = escHtml(newText).replace(/\n/g, "<br>");
-    delete bubble.dataset.originalContent;
-    bubble.dataset.rawText = escHtml(newText);
-  }
-
-  const model = document.getElementById("model-selector").value || state.activeModel;
-  toast("Updating prompt & regenerating...", "info");
+  const model = document.getElementById("model-selector")?.value || state.activeModel;
+  toast("Updating message & regenerating…", "info");
   await executeChatStream(
     `/api/chat/conversations/${state.currentConversationId}/edit-and-send`,
     { message_id: numericId, message: newText, model, deliberate: Boolean(state.deliberationMode) }
@@ -9090,15 +9234,18 @@ function renderMinimalMessages(messages) {
 
   visible.forEach(m => {
     const isUser = m.role === "user";
+    const msgId = m.id !== undefined && m.id !== null ? m.id : `tmp-${Date.now()}`;
     const div = document.createElement("div");
     div.className = `minimal-msg ${isUser ? "user" : "assistant"}`;
+    div.dataset.msgId = m.id || "";
     const time = m.created_at ? new Date(m.created_at).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}) : "";
     const headerText = isUser ? `YOU • ${time}` : `CLANKER • ${time}`;
     const contentHtml = isUser ? escHtml(m.content).replace(/\n/g, "<br>") : renderMarkdown(m.content);
 
     div.innerHTML = `
       <div class="minimal-msg-header">${headerText}</div>
-      <div class="minimal-msg-bubble">${contentHtml}</div>
+      <div class="minimal-msg-bubble" id="min-msg-bubble-${msgId}" data-raw-text="${escHtml(m.content)}">${contentHtml}</div>
+      ${renderMessageActionsHTML(m, msgId, true)}
     `;
     frag.appendChild(div);
   });

@@ -49,6 +49,7 @@ class SendMessageRequest(BaseModel):
 
 
 class RegenerateRequest(BaseModel):
+    message_id: Optional[int] = None
     model: Optional[str] = None
     deliberate: Optional[bool] = False
 
@@ -60,12 +61,70 @@ class EditAndSendRequest(BaseModel):
     deliberate: Optional[bool] = False
 
 
+class BranchConversationRequest(BaseModel):
+    message_id: int
+    title: Optional[str] = None
+
+
+class SwitchMessageVersionRequest(BaseModel):
+    version_index: int
+
+
 class UndoToMessageRequest(BaseModel):
     message_id: int
     folder_path: Optional[str] = None
     restore_files: bool = True
     revert_files: Optional[bool] = None
     delete_target: bool = False
+
+
+def _serialize_message(m: Message) -> dict:
+    versions = conversation_service.get_message_versions(m)
+    active_idx = int(getattr(m, "active_version", 0) or 0)
+    if active_idx < 0 or active_idx >= len(versions):
+        active_idx = len(versions) - 1
+    return {
+        "id": m.id,
+        "role": m.role,
+        "content": m.content,
+        "checkpoint_id": getattr(m, "checkpoint_id", None),
+        "versions": versions,
+        "active_version": active_idx,
+        "version_count": len(versions),
+        "created_at": m.created_at.isoformat(),
+    }
+
+
+def _dsh_session_key(conv) -> str:
+    epoch = int(getattr(conv, "runtime_epoch", 0) or 0)
+    return f"conv-{conv.id}" if epoch <= 0 else f"conv-{conv.id}-e{epoch}"
+
+
+def _build_dsh_prompt_with_history(preceding_messages: list[Message], current_prompt: str, max_chars: int = 6000) -> str:
+    """Seed a fresh DSH epoch/branch session with compact preceding history (bounded for 8k num_ctx)."""
+    if not preceding_messages:
+        return current_prompt
+    lines: list[str] = []
+    total = 0
+    for m in reversed(preceding_messages[-12:]):
+        role_label = "User" if m.role == "user" else "Assistant"
+        snippet = (m.content or "").strip()
+        if len(snippet) > 1200:
+            snippet = snippet[:1200] + "…"
+        entry = f"{role_label}: {snippet}"
+        if total + len(entry) > max_chars:
+            break
+        lines.append(entry)
+        total += len(entry)
+    if not lines:
+        return current_prompt
+    lines.reverse()
+    return (
+        "[Prior conversation context — continue seamlessly from this history:]\n"
+        + "\n\n".join(lines)
+        + "\n\n[Current user message:]\n"
+        + current_prompt
+    )
 
 
 @router.get("/diagnostics")
@@ -83,6 +142,9 @@ def list_conversations(db: Session = Depends(get_db)):
             "id": c.id,
             "title": c.title,
             "is_pinned": bool(c.is_pinned),
+            "parent_conversation_id": getattr(c, "parent_conversation_id", None),
+            "branch_from_message_id": getattr(c, "branch_from_message_id", None),
+            "branch_count": conversation_service.count_branches(db, c.id),
             "created_at": c.created_at.isoformat(),
             "updated_at": c.updated_at.isoformat(),
             "message_count": len(c.messages),
@@ -98,6 +160,9 @@ def create_conversation(req: CreateConversationRequest, db: Session = Depends(ge
         "id": conv.id,
         "title": conv.title,
         "is_pinned": bool(conv.is_pinned),
+        "parent_conversation_id": None,
+        "branch_from_message_id": None,
+        "branch_count": 0,
         "created_at": conv.created_at.isoformat(),
     }
 
@@ -107,22 +172,17 @@ def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
     conv = conversation_service.get_conversation(db, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    msgs = conversation_service.get_messages(db, conversation_id)
     return {
         "id": conv.id,
         "title": conv.title,
         "is_pinned": bool(conv.is_pinned),
+        "parent_conversation_id": getattr(conv, "parent_conversation_id", None),
+        "branch_from_message_id": getattr(conv, "branch_from_message_id", None),
+        "branch_info": conversation_service.get_branch_info(db, conversation_id),
         "created_at": conv.created_at.isoformat(),
         "updated_at": conv.updated_at.isoformat(),
-        "messages": [
-            {
-                "id": m.id,
-                "role": m.role,
-                "content": m.content,
-                "checkpoint_id": getattr(m, "checkpoint_id", None),
-                "created_at": m.created_at.isoformat(),
-            }
-            for m in conv.messages
-        ],
+        "messages": [_serialize_message(m) for m in msgs],
     }
 
 
@@ -217,6 +277,14 @@ async def send_message(
                         require_tools=False,
                     )
                     chosen_model = route_info["model"]
+                    live_conv = conversation_service.get_conversation(stream_db, conversation_id)
+                    existing_msgs = conversation_service.get_messages(stream_db, conversation_id)
+                    session_key = _dsh_session_key(live_conv) if live_conv else f"conv-{conversation_id}"
+                    dsh_prompt = (
+                        _build_dsh_prompt_with_history(existing_msgs, prompt_clean)
+                        if (live_conv and int(getattr(live_conv, "runtime_epoch", 0) or 0) > 0 and existing_msgs)
+                        else prompt_clean
+                    )
                     conversation_service.add_message(
                         stream_db,
                         conversation_id,
@@ -225,11 +293,10 @@ async def send_message(
                         checkpoint_id=req.checkpoint_id,
                     )
                     collected_content: list[str] = []
-                    session_key = f"conv-{conversation_id}"
                     perm_mode = getattr(settings, "DSH_PERMISSION_MODE", "workspace-write")
                     async for ev in dsh_runtime_adapter.run_stream(
                         session_id=session_key,
-                        prompt=prompt_clean,
+                        prompt=dsh_prompt,
                         model=chosen_model,
                         cwd=active_ws,
                         permission_mode=perm_mode,
@@ -325,7 +392,11 @@ async def regenerate_last_message(
     req: Optional[RegenerateRequest] = None,
     db: Session = Depends(get_db),
 ):
-    """Regenerate the last assistant response."""
+    """
+    Retry/regenerate an assistant response (latest by default, or any specific `message_id`).
+    Preserves prior response versions on the same message row — never duplicates rows and
+    never loses the previous response if generation fails or is aborted.
+    """
     conv = conversation_service.get_conversation(db, conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -334,19 +405,36 @@ async def regenerate_last_message(
     if not messages:
         raise HTTPException(status_code=400, detail="No messages in conversation to regenerate")
 
-    # If the last message is assistant, delete it
-    if messages[-1].role == "assistant":
-        conversation_service.delete_last_assistant_message(db, conversation_id)
+    req_msg_id = req.message_id if req else None
+    target_assistant: Message | None = None
+    if req_msg_id is not None:
+        target_assistant = db.get(Message, req_msg_id)
+        if not target_assistant or target_assistant.conversation_id != conversation_id:
+            raise HTTPException(status_code=404, detail="Message not found in conversation")
+        if target_assistant.role != "assistant":
+            raise HTTPException(status_code=400, detail="Only assistant messages can be retried")
+        # Truncate any messages strictly after the retried assistant message
+        conversation_service.delete_messages_after(db, conversation_id, target_assistant.id)
         messages = conversation_service.get_messages(db, conversation_id)
+        preceding = [m for m in messages if m.id < target_assistant.id]
+    elif messages[-1].role == "assistant":
+        target_assistant = messages[-1]
+        preceding = messages[:-1]
+    else:
+        preceding = messages
 
-    # Find the latest user message
-    user_msgs = [m for m in messages if m.role == "user"]
+    user_msgs = [m for m in preceding if m.role == "user"]
     if not user_msgs:
-        raise HTTPException(status_code=400, detail="No user message found to retry")
+        raise HTTPException(status_code=400, detail="No preceding user message found to retry")
 
     last_user_message = user_msgs[-1]
+    context_before_user = [m for m in preceding if m.id < last_user_message.id]
     model_name = req.model if req else None
     deliberate_flag = bool(req.deliberate) if req else False
+    target_asst_id = target_assistant.id if target_assistant else None
+
+    # Bump runtime_epoch so DSH creates a clean resynced session without stale pre-retry answers
+    new_epoch = conversation_service.bump_runtime_epoch(db, conversation_id)
 
     async def event_generator():
         import json
@@ -354,38 +442,71 @@ async def regenerate_last_message(
         stream_db = SessionLocal()
         try:
             from app.core.config import settings
+            collected: list[str] = []
+            had_error = False
+
             if getattr(settings, "V2_RUNTIME_ENABLED", False):
                 from app.runtime.dsh_adapter import dsh_runtime_adapter
                 from app.services.workspace_service import workspace_service
                 if dsh_runtime_adapter.is_available():
-                    collected: list[str] = []
                     ws = workspace_service.get_active_workspace()
+                    dsh_prompt = _build_dsh_prompt_with_history(context_before_user, last_user_message.content)
                     async for ev in dsh_runtime_adapter.run_stream(
-                        session_id=f"conv-{conversation_id}",
-                        prompt=last_user_message.content,
+                        session_id=f"conv-{conversation_id}-e{new_epoch}",
+                        prompt=dsh_prompt,
                         model=model_name or settings.OLLAMA_MODEL,
                         cwd=str(ws) if ws else None,
                         permission_mode=getattr(settings, "DSH_PERMISSION_MODE", "workspace-write"),
                     ):
                         if ev.type == "content" and ev.text:
                             collected.append(ev.text)
+                        elif ev.type == "error":
+                            had_error = True
                         if ev.type == "done":
                             break
                         yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
-                    if collected:
-                        conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected))
-                    yield "data: [DONE]\n\n"
-                    return
-            async for chunk_type, text in chat_stream(
-                stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False, deliberate=deliberate_flag
-            ):
-                payload = json.dumps({"type": chunk_type, "text": text})
-                yield f"data: {payload}\n\n"
+                else:
+                    had_error = False
+                    async for chunk_type, text in chat_stream(
+                        stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False, deliberate=deliberate_flag
+                    ):
+                        if chunk_type == "content" and text:
+                            collected.append(text)
+                        yield f"data: {json.dumps({'type': chunk_type, 'text': text})}\n\n"
+            else:
+                # V1 chat_stream appends a new assistant row internally; keep preceding DB clean by
+                # temporarily letting chat_stream generate, then merging into target_assistant if present.
+                async for chunk_type, text in chat_stream(
+                    stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False, deliberate=deliberate_flag
+                ):
+                    if chunk_type == "content" and text:
+                        collected.append(text)
+                    yield f"data: {json.dumps({'type': chunk_type, 'text': text})}\n\n"
+
+            final_text = "".join(collected).strip()
+            updated_msg: Message | None = None
+            if target_asst_id is not None and final_text and not had_error:
+                # If V1 chat_stream inserted a new trailing row, remove that duplicate row so we version cleanly
+                all_now = conversation_service.get_messages(stream_db, conversation_id)
+                for extra in all_now:
+                    if extra.id > target_asst_id and extra.role == "assistant":
+                        conversation_service.delete_message(stream_db, extra.id)
+                updated_msg = conversation_service.record_message_version(stream_db, target_asst_id, "".join(collected))
+            elif target_asst_id is None and final_text and not had_error:
+                all_now = conversation_service.get_messages(stream_db, conversation_id)
+                if all_now and all_now[-1].role == "assistant" and all_now[-1].id > last_user_message.id:
+                    updated_msg = all_now[-1]
+                else:
+                    updated_msg = conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected))
+
+            if updated_msg is not None:
+                yield f"data: {json.dumps({'type': 'message_meta', 'data': _serialize_message(updated_msg)})}\n\n"
             yield "data: [DONE]\n\n"
         except Exception as e:
             logger.error(f"Stream error on regenerate: {e}")
             err_payload = json.dumps({"type": "error", "text": str(e)})
             yield f"data: {err_payload}\n\n"
+            yield "data: [DONE]\n\n"
         finally:
             stream_db.close()
 
@@ -397,6 +518,26 @@ async def regenerate_last_message(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/conversations/{conversation_id}/messages/{message_id}/version")
+def switch_message_version(
+    conversation_id: int,
+    message_id: int,
+    req: SwitchMessageVersionRequest,
+    db: Session = Depends(get_db),
+):
+    """Switch between saved response versions for an assistant message."""
+    msg = db.get(Message, message_id)
+    if not msg or msg.conversation_id != conversation_id:
+        raise HTTPException(status_code=404, detail="Message not found in conversation")
+    try:
+        updated = conversation_service.switch_message_version(db, message_id, req.version_index)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not updated:
+        raise HTTPException(status_code=404, detail="Message not found")
+    return _serialize_message(updated)
 
 
 @router.post("/conversations/{conversation_id}/edit-and-send")
@@ -410,7 +551,8 @@ async def edit_and_send(
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    if not req.message.strip():
+    cleaned_message = req.message.strip()
+    if not cleaned_message:
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
     target_msg = db.get(Message, req.message_id)
@@ -422,8 +564,11 @@ async def edit_and_send(
 
     # Delete all subsequent messages strictly after this message
     conversation_service.delete_messages_after(db, conversation_id, req.message_id)
-    # Update the target user message's content
-    conversation_service.update_message(db, req.message_id, req.message.strip())
+    # Update the target user message's content (preserves original created_at/order)
+    conversation_service.update_message(db, req.message_id, cleaned_message)
+    # Bump runtime_epoch so DSH never answers using stale post-edit messages
+    new_epoch = conversation_service.bump_runtime_epoch(db, conversation_id)
+    preceding = [m for m in conversation_service.get_messages(db, conversation_id) if m.id < req.message_id]
 
     async def event_generator():
         import json
@@ -437,9 +582,10 @@ async def edit_and_send(
                 if dsh_runtime_adapter.is_available():
                     collected: list[str] = []
                     ws = workspace_service.get_active_workspace()
+                    dsh_prompt = _build_dsh_prompt_with_history(preceding, cleaned_message)
                     async for ev in dsh_runtime_adapter.run_stream(
-                        session_id=f"conv-{conversation_id}",
-                        prompt=req.message.strip(),
+                        session_id=f"conv-{conversation_id}-e{new_epoch}",
+                        prompt=dsh_prompt,
                         model=req.model or settings.OLLAMA_MODEL,
                         cwd=str(ws) if ws else None,
                         permission_mode=getattr(settings, "DSH_PERMISSION_MODE", "workspace-write"),
@@ -450,11 +596,12 @@ async def edit_and_send(
                             break
                         yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
                     if collected:
-                        conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected))
+                        saved = conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected))
+                        yield f"data: {json.dumps({'type': 'message_meta', 'data': _serialize_message(saved)})}\n\n"
                     yield "data: [DONE]\n\n"
                     return
             async for chunk_type, text in chat_stream(
-                stream_db, conversation_id, req.message.strip(), req.model, save_user_message=False, deliberate=bool(req.deliberate)
+                stream_db, conversation_id, cleaned_message, req.model, save_user_message=False, deliberate=bool(req.deliberate)
             ):
                 payload = json.dumps({"type": chunk_type, "text": text})
                 yield f"data: {payload}\n\n"
@@ -463,6 +610,7 @@ async def edit_and_send(
             logger.error(f"Stream error on edit-and-send: {e}")
             err_payload = json.dumps({"type": "error", "text": str(e)})
             yield f"data: {err_payload}\n\n"
+            yield "data: [DONE]\n\n"
         finally:
             stream_db.close()
 
@@ -474,6 +622,46 @@ async def edit_and_send(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/conversations/{conversation_id}/branch", status_code=201)
+def branch_conversation(
+    conversation_id: int,
+    req: BranchConversationRequest,
+    db: Session = Depends(get_db),
+):
+    """Create a new independent persistent conversation branched from `message_id`."""
+    try:
+        branch, copied = conversation_service.branch_conversation(
+            db, conversation_id, req.message_id, title=req.title
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status_code = 404 if "not found" in msg.lower() else 400
+        raise HTTPException(status_code=status_code, detail=msg)
+    return {
+        "id": branch.id,
+        "title": branch.title,
+        "is_pinned": bool(branch.is_pinned),
+        "parent_conversation_id": branch.parent_conversation_id,
+        "branch_from_message_id": branch.branch_from_message_id,
+        "branch_info": conversation_service.get_branch_info(db, branch.id),
+        "created_at": branch.created_at.isoformat(),
+        "updated_at": branch.updated_at.isoformat(),
+        "messages": [_serialize_message(m) for m in copied],
+    }
+
+
+@router.get("/conversations/{conversation_id}/branches")
+def get_conversation_branches(
+    conversation_id: int,
+    db: Session = Depends(get_db),
+):
+    """Retrieve parent, sibling, and child branch navigation info for a conversation."""
+    conv = conversation_service.get_conversation(db, conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return conversation_service.get_branch_info(db, conversation_id)
 
 
 @router.post("/conversations/{conversation_id}/undo-to-message")

@@ -282,7 +282,9 @@ def test_phase1_defaults_api_404_and_chat_routes_through_dsh():
 
     fake_conv = MagicMock()
     fake_conv.id = 999999
+    fake_conv.runtime_epoch = 0
     with patch("app.routes.chat_routes.conversation_service.get_conversation", return_value=fake_conv), \
+         patch("app.routes.chat_routes.conversation_service.get_messages", return_value=[]), \
          patch("app.routes.chat_routes.conversation_service.add_message"), \
          patch("app.core.config.settings.V2_RUNTIME_ENABLED", True), \
          patch("app.runtime.dsh_adapter.dsh_runtime_adapter.is_available", return_value=True), \

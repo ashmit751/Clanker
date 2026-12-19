@@ -1218,9 +1218,77 @@ body::after {
   box-shadow: var(--glow-sm);
 }
 
-.edit-msg-btn:hover {
+.edit-msg-btn:hover,
+.branch-msg-btn:hover {
   border-color: var(--cyan);
   color: var(--cyan);
+}
+
+.msg-version-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.msg-version-pager .ver-btn {
+  padding: 1px 5px;
+  min-width: 18px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.msg-version-pager .ver-btn:hover:not(:disabled) { color: var(--cyan); }
+.msg-version-pager .ver-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.ver-count { padding: 0 3px; font-variant-numeric: tabular-nums; }
+
+.conv-branch-badge {
+  color: var(--cyan);
+  font-size: 11px;
+  margin-right: 4px;
+  opacity: 0.85;
+}
+
+.branch-nav-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  margin: 4px 0 10px;
+  border-radius: 8px;
+  background: rgba(0, 212, 255, 0.07);
+  border: 1px solid rgba(0, 212, 255, 0.24);
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.branch-banner-label {
+  font-weight: 600;
+  color: var(--cyan);
+  opacity: 0.9;
+}
+.branch-chip {
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.branch-chip:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+.branch-chip.parent {
+  border-color: rgba(0, 212, 255, 0.45);
 }
 
 /* Inline Edit Box for User Prompt */
