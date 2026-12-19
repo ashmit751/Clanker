@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.runtime.base import ApprovalOutcome
 from app.runtime.dsh_adapter import dsh_runtime_adapter
+from app.runtime.execution_policy import classify_task, probe_deployment_capabilities
 from app.runtime.router import TaskRole, model_router
 from app.runtime.safe_tools import get_system_snapshot
 from app.services.ollama_proxy_service import ollama_proxy_service
@@ -44,6 +45,12 @@ class RuntimeModelSelectRequest(BaseModel):
 
 class ApprovalActionRequest(BaseModel):
     outcome: ApprovalOutcome
+
+
+class TaskClassifyRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    has_active_workspace: bool = False
+    has_attached_docs: bool = False
 
 
 @router.get("/health")
@@ -131,6 +138,28 @@ async def stop_runtime():
 def safe_workspace_snapshot(workspace_path: Optional[str] = None):
     """Phase 1 READ-tier safe tool endpoint exposing redacted workspace snapshot."""
     return get_system_snapshot(workspace_path)
+
+
+@router.get("/capabilities")
+def get_execution_capabilities(workspace_path: Optional[str] = None):
+    """Inspect real deployment CLIs, non-secret auth presence, and workspace readiness."""
+    from app.services.integration_manager import integration_manager
+    deploy_caps = probe_deployment_capabilities(workspace_path)
+    return {
+        "deployment": deploy_caps,
+        "active_coding_engine": integration_manager.get_active_engine(),
+        "dsh_available": dsh_runtime_adapter.is_available(),
+    }
+
+
+@router.post("/classify")
+def classify_user_task(req: TaskClassifyRequest):
+    """Classify a prompt into ANSWER, PLAN, CREATE, MODIFY, EXECUTE, or RESEARCH."""
+    return classify_task(
+        req.prompt,
+        has_active_ws=req.has_active_workspace,
+        has_attached_docs=req.has_attached_docs,
+    ).to_dict()
 
 
 @router.get("/approvals")

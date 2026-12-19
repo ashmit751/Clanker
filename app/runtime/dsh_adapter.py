@@ -24,6 +24,7 @@ from app.runtime.base import (
     RuntimeEvent,
     RuntimeHealth,
 )
+from app.runtime.execution_policy import build_execution_directive, classify_task
 from app.runtime.safe_tools import classify_tool_permission
 from app.services.ollama_proxy_service import ollama_proxy_service
 
@@ -516,6 +517,17 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
 
         # Tap live Ollama proxy tokens so UI sees real-time streaming (DSH JSON-RPC commits assistant/message per step)
         streamed_any_live_token = False
+        tool_calls_count = 0
+        tool_errors_count = 0
+
+        # Apply concise execution-first directive ONLY for actionable CREATE/MODIFY/EXECUTE requests.
+        # ANSWER / PLAN / RESEARCH prompts remain untouched to preserve speed and avoid unneeded tool calls.
+        task_cls = classify_task(prompt, has_active_ws=bool(cwd or self._init_cwd))
+        effective_prompt = prompt
+        if task_cls.requires_execution:
+            directive = build_execution_directive(task_cls, workspace_path=cwd or self._init_cwd)
+            if directive:
+                effective_prompt = f"{directive}\n\nUSER REQUEST:\n{prompt}"
 
         async def _on_live_token(kind: str, chunk: str) -> None:
             nonlocal streamed_any_live_token
@@ -528,7 +540,7 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         try:
             params: dict[str, Any] = {
                 "sessionId": session_id,
-                "contentBlocks": [{"type": "text", "text": prompt}],
+                "contentBlocks": [{"type": "text", "text": effective_prompt}],
             }
             if time_zone:
                 params["timeZone"] = time_zone
@@ -573,6 +585,15 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
                 if ev.type == "content" and ev.data.get("committed") and streamed_any_live_token:
                     streamed_any_live_token = False
                     continue
+
+                if ev.type == "tool_call":
+                    tool_calls_count += 1
+                elif ev.type == "tool_result" and ev.data.get("is_error"):
+                    tool_errors_count += 1
+                elif ev.type == "done":
+                    ev.data.setdefault("task_class", task_cls.task_class.value)
+                    ev.data.setdefault("tool_calls_count", tool_calls_count)
+                    ev.data.setdefault("tool_errors_count", tool_errors_count)
 
                 yield ev
                 if ev.type == "done" and wait_task.done():

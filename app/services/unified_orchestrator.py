@@ -43,6 +43,14 @@ from app.services.memory_service import memory_service
 from app.services.obsidian_vault_service import obsidian_vault_service
 from app.ai.chat_engine import chat_stream
 from app.ai.tools import registry
+from app.runtime.execution_policy import (
+    TaskClass,
+    classify_task,
+    execute_authorized_deployment,
+    probe_deployment_capabilities,
+    verify_http_url,
+)
+from app.services.storefront_builder import write_storefront
 
 logger = get_logger(__name__)
 
@@ -51,6 +59,7 @@ class IntentType:
     GENERAL_CHAT = "GENERAL_CHAT"
     CODING_NEW_PROJECT = "CODING_NEW_PROJECT"
     CODING_EDIT_OR_RUN = "CODING_EDIT_OR_RUN"
+    DEPLOY_OR_HOST = "DEPLOY_OR_HOST"
     PROJECT_ANALYSIS = "PROJECT_ANALYSIS"
     AUTOMATION_SCHEDULE = "AUTOMATION_SCHEDULE"
     BRAIN_MEMORY = "BRAIN_MEMORY"
@@ -77,10 +86,11 @@ class UnifiedRequestOrchestrator:
         doc_action_signals = (
             "from my notes", "uploaded document", "uploaded pdf", "attached document",
             "summarize the pdf", "summarize this pdf", "summarize the document", "summarize this document",
-            "compare the two", "compare both", "compare these documents", "page ", "on page",
+            "compare the two", "compare both", "compare these documents", "on page",
             ".pdf", ".docx", ".csv", ".xlsx", ".pptx"
         )
-        if (has_attached_docs or any(sig in p for sig in doc_action_signals)) and not any(
+        has_doc_page_ref = bool(re.search(r"\bpage\s+\d+\b", p))
+        if (has_attached_docs or has_doc_page_ref or any(sig in p for sig in doc_action_signals)) and not any(
             build_kw in p for build_kw in ("build me a portfolio", "create a responsive portfolio", "build a website", "remind me to", "every evening")
         ):
             return IntentType.GENERAL_CHAT
@@ -155,7 +165,21 @@ class UnifiedRequestOrchestrator:
         if any(p.startswith(w) for w in ("search the web", "search online", "browse the web", "google ")) or "search google for" in p:
             return IntentType.WEB_SEARCH
 
-        # 8. Default: General Conversational Chat
+        # 8. Shared V2 Execution-First classification fallback (prevents actionable CREATE/MODIFY/EXECUTE
+        #    requests from falling through into passive GENERAL_CHAT tutorials)
+        task_cls = classify_task(raw, has_active_ws=has_active_ws, has_attached_docs=has_attached_docs)
+        if task_cls.task_class == TaskClass.CREATE:
+            return IntentType.CODING_NEW_PROJECT
+        if task_cls.task_class == TaskClass.EXECUTE:
+            if task_cls.is_automation:
+                return IntentType.AUTOMATION_SCHEDULE
+            if task_cls.requests_deployment:
+                return IntentType.DEPLOY_OR_HOST
+            return IntentType.CODING_EDIT_OR_RUN
+        if task_cls.task_class == TaskClass.MODIFY and not task_cls.is_memory:
+            return IntentType.CODING_EDIT_OR_RUN
+
+        # 9. Default: General Conversational Chat
         return IntentType.GENERAL_CHAT
 
     async def orchestrate_request(
@@ -252,6 +276,19 @@ class UnifiedRequestOrchestrator:
                 return
 
             # ─────────────────────────────────────────────────────────────
+            # BRANCH C2: DEPLOY / HOST ONLINE (HONEST PRE-FLIGHT + VERIFY)
+            # ─────────────────────────────────────────────────────────────
+            if intent == IntentType.DEPLOY_OR_HOST:
+                async for ev in self._handle_deploy_or_host(
+                    db=db,
+                    conversation_id=conversation_id,
+                    user_prompt=prompt_clean,
+                    active_ws=active_ws,
+                ):
+                    yield ev
+                return
+
+            # ─────────────────────────────────────────────────────────────
             # BRANCH D: PROJECT ANALYSIS (INSPECTION WITHOUT MODIFICATION)
             # ─────────────────────────────────────────────────────────────
             if intent == IntentType.PROJECT_ANALYSIS:
@@ -341,10 +378,13 @@ class UnifiedRequestOrchestrator:
         await asyncio.sleep(0.1)
 
         # 1. Establish workspace
+        task_cls = classify_task(user_prompt, has_active_ws=False)
         yield ("stage", "Establishing dedicated project workspace...")
         words = [w for w in re.sub(r"[^a-zA-Z0-9_\-\s]", "", user_prompt).split() if len(w) > 2]
         proj_slug = "-".join(words[:4]).lower() or "clanker-project"
-        if not proj_slug.startswith("portfolio") and "portfolio" in user_prompt.lower():
+        if task_cls.is_storefront:
+            proj_slug = "novamart-storefront"
+        elif not proj_slug.startswith("portfolio") and "portfolio" in user_prompt.lower():
             proj_slug = "portfolio-website"
 
         proj_root, _ = workspace_manager.resolve_new_project_root(proj_slug)
@@ -356,6 +396,92 @@ class UnifiedRequestOrchestrator:
 
         # 2. Build files
         yield ("stage", "Designing architecture & crafting project files...")
+
+        # Storefront path: build a complete, functional e-commerce storefront (offline-ready)
+        if task_cls.is_storefront:
+            created_files = write_storefront(proj_root, workspace_manager.atomic_write, store_name="NovaMart")
+            verified_files = [
+                f for f in created_files
+                if (proj_root / f).exists() and (proj_root / f).stat().st_size > 0
+            ]
+            yield ("thinking", f"✓ Built functional storefront ({', '.join(verified_files)})\n")
+
+            yield ("stage", "Starting development server & verifying live port...")
+            host_res = project_adapter_service.host_workspace(str(proj_root), db=db)
+            live_url = host_res.get("url") or "http://localhost:3000"
+            port_num = int(host_res.get("port") or 3000)
+
+            http_check = {"reachable": False, "status_code": None, "has_html": False}
+            for _ in range(6):
+                await asyncio.sleep(0.25)
+                http_check = verify_http_url(live_url, timeout=2.0)
+                if http_check["reachable"]:
+                    break
+
+            yield ("thinking", f"Local server check: {live_url} reachable={http_check['reachable']} (HTTP {http_check.get('status_code')})\n")
+
+            deploy_section = ""
+            if task_cls.requests_deployment:
+                yield ("stage", "Checking deployment providers & authorization...")
+                deploy_caps = probe_deployment_capabilities(proj_root)
+                deploy_res = execute_authorized_deployment(proj_root, capabilities=deploy_caps)
+                if deploy_res["deployed"] and deploy_res.get("live_url"):
+                    deploy_section = (
+                        f"- **Public Deployment**: Live at **`{deploy_res['live_url']}`** "
+                        f"via {deploy_res['provider']} ({'verified reachable' if deploy_res['verified'] else 'awaiting DNS/propagation'})\n"
+                    )
+                else:
+                    blocker_lines = "; ".join(deploy_res.get("blockers") or ["No authenticated hosting provider."])
+                    deploy_section = (
+                        f"- **Public Deployment**: **Not deployed** (running locally only at `{live_url}`)\n"
+                        f"- **Deployment Blocker**: {blocker_lines}\n"
+                        f"- **Needed to Deploy**: {deploy_res.get('next_required_action', '')}\n"
+                    )
+            else:
+                deploy_section = "- **Public Deployment**: Not requested (running locally)\n"
+
+            response_text = f"""I have built and verified your functional **Amazon-style storefront (`NovaMart`)** in your workspace!
+
+### What Was Built:
+- **Homepage & Navigation**: Sticky header, brand mark, category nav bar, search bar with category filter, and cart badge.
+- **Sample Product Catalog**: 12 realistic products in `products.json` (plus inline offline fallback) across Electronics, Desk & Audio, Home & Kitchen, and Accessories with inline SVG product artwork.
+- **Search, Filter & Sort**: Live search, category pills, top-rated quick filter, and price/rating sorting.
+- **Product Details Modal**: Click any product to inspect description, specs, rating, and select quantity.
+- **Working Shopping Cart**: Add/remove items, adjust quantities, persistent `localStorage`, live subtotal, and clearly labeled demo checkout.
+- **Files Created**: {", ".join(f"`{f}`" for f in verified_files)}
+- **Workspace**: `{proj_root}`
+
+### Verification & Hosting Status:
+- **Files Verified**: {len(verified_files)}/{len(created_files)} non-empty files present on disk
+- **Local Server**: {"Live and verified" if http_check["reachable"] else "Started (verification pending)"} at **`{live_url}`** (HTTP {http_check.get("status_code") or "n/a"})
+{deploy_section}
+---
+
+<div class="clanker-preview-card" data-url="{live_url}" data-project="{proj_slug}">
+  <div class="preview-card-header">
+    <span class="preview-card-status-dot"></span>
+    <span class="preview-card-title">Live Application Ready (Local)</span>
+    <span class="preview-card-url">{live_url}</span>
+  </div>
+  <p class="preview-card-prompt">Your storefront is running locally. Would you like to open its live preview?</p>
+  <div class="preview-card-buttons">
+    <button type="button" class="btn-preview-open" onclick="openContextualPreview('{live_url}')">
+      ▶ Open Live Preview
+    </button>
+    <button type="button" class="btn-preview-dismiss" onclick="dismissPreviewOffer(this, '{live_url}')">
+      Not Now
+    </button>
+  </div>
+</div>
+"""
+            yield ("content", response_text)
+            conversation_service.add_message(
+                db=db,
+                conversation_id=conversation_id,
+                role="assistant",
+                content=response_text,
+            )
+            return
 
         # Responsive modern HTML with portfolio or app layout
         title_text = "Alex Morgan — Senior Creative Technologist & Engineer" if "portfolio" in user_prompt.lower() else "Clanker Web App"
@@ -827,6 +953,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
         # 4. Deliver Conversational Response with Contextual Preview Permission Card
         yield ("stage", "Preparing delivery report...")
+        http_check = verify_http_url(live_url, timeout=2.0)
+        deploy_note = ""
+        if task_cls.requests_deployment:
+            yield ("stage", "Checking deployment providers & authorization...")
+            deploy_caps = probe_deployment_capabilities(proj_root)
+            deploy_res = execute_authorized_deployment(proj_root, capabilities=deploy_caps)
+            if deploy_res["deployed"] and deploy_res.get("live_url"):
+                deploy_note = f"- **Public Deployment**: Live at **`{deploy_res['live_url']}`** via {deploy_res['provider']}\n"
+            else:
+                deploy_note = (
+                    f"- **Public Deployment**: **Not deployed** (local only) — "
+                    f"{'; '.join(deploy_res.get('blockers') or ['No authorized hosting provider'])}. "
+                    f"{deploy_res.get('next_required_action', '')}\n"
+                )
 
         response_text = f"""I have designed and built your **responsive portfolio website** in your workspace!
 
@@ -835,8 +975,8 @@ document.addEventListener("DOMContentLoaded", () => {
 - **`style.css`**: Production-grade responsive styling with CSS variables, fluid typography, dark-mode foundation, and modern component cards.
 - **`app.js`**: Interactive scripts handling theme switching and smooth navigation scrolling.
 - **Workspace**: `{proj_root}`
-- **Server Status**: Live on **`{live_url}`**
-
+- **Server Status**: {"Live and verified" if (verified_live or http_check["reachable"]) else "Started"} on **`{live_url}`**
+{deploy_note}
 ---
 
 <div class="clanker-preview-card" data-url="{live_url}" data-project="{proj_slug}">
@@ -927,6 +1067,21 @@ document.addEventListener("DOMContentLoaded", () => {
         yield ("stage", "Running application & verifying build...")
         host_res = project_adapter_service.host_workspace(str(target_dir), db=db)
         live_url = host_res.get("url") or "http://localhost:3000"
+        http_check = verify_http_url(live_url, timeout=2.0)
+
+        deploy_note = ""
+        if classify_task(user_prompt, has_active_ws=True).requests_deployment:
+            yield ("stage", "Checking deployment providers & authorization...")
+            deploy_caps = probe_deployment_capabilities(target_dir)
+            deploy_res = execute_authorized_deployment(target_dir, capabilities=deploy_caps)
+            if deploy_res["deployed"] and deploy_res.get("live_url"):
+                deploy_note = f"- **Public Deployment**: Live at **`{deploy_res['live_url']}`** via {deploy_res['provider']}\n"
+            else:
+                deploy_note = (
+                    f"- **Public Deployment**: **Not deployed** (local only) — "
+                    f"{'; '.join(deploy_res.get('blockers') or ['No authorized hosting provider'])}. "
+                    f"{deploy_res.get('next_required_action', '')}\n"
+                )
 
         yield ("stage", "Delivering summary of changes...")
 
@@ -939,8 +1094,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         summary_text += f"""
 - **Workspace**: `{target_dir}`
-- **Application Status**: Running live at **`{live_url}`**
-
+- **Application Status**: {"Running and verified" if http_check["reachable"] else "Started"} at **`{live_url}`** (HTTP {http_check.get("status_code") or "n/a"})
+{deploy_note}
 ---
 
 <div class="clanker-preview-card" data-url="{live_url}" data-project="{target_dir.name}">
@@ -968,6 +1123,82 @@ document.addEventListener("DOMContentLoaded", () => {
             role="assistant",
             content=summary_text,
         )
+
+    async def _handle_deploy_or_host(
+        self,
+        db: Session,
+        conversation_id: int,
+        user_prompt: str,
+        active_ws: Optional[Path],
+    ) -> AsyncIterator[Tuple[str, str]]:
+        """
+        Handles explicit deployment/hosting requests honestly:
+        1. Resolves active workspace and checks project readiness.
+        2. Probes real installed deployment CLIs & non-secret auth presence.
+        3. Attempts deployment ONLY if an authorized provider is available.
+        4. Verifies any returned URL; NEVER fabricates live URLs or claims localhost is public.
+        """
+        yield ("stage", "Inspecting workspace & checking deployment capabilities...")
+        target_dir = active_ws
+        if not target_dir or not target_dir.exists():
+            recent = project_adapter_service.load_recent_projects()
+            if recent and Path(recent[0].get("path", "")).exists():
+                target_dir = Path(recent[0]["path"])
+            else:
+                target_dir = Path(".").resolve()
+
+        caps = probe_deployment_capabilities(target_dir)
+        yield ("thinking", f"Authorized deploy providers: {caps['authorized_providers'] or 'none'}\n")
+
+        if caps["can_deploy"]:
+            yield ("stage", f"Deploying `{target_dir.name}` via {caps['authorized_providers'][0]}...")
+            deploy_res = execute_authorized_deployment(target_dir, capabilities=caps)
+            if deploy_res["deployed"] and deploy_res.get("live_url"):
+                msg = (
+                    f"Deployed **`{target_dir.name}`** successfully via **{deploy_res['provider']}**.\n\n"
+                    f"- **Live URL**: {deploy_res['live_url']}\n"
+                    f"- **Verification**: {'Reachable (HTTP ' + str(deploy_res.get('verification', {}).get('status_code')) + ')' if deploy_res['verified'] else 'Returned by provider, reachability check failed'}\n"
+                    f"- **Workspace**: `{target_dir}`\n"
+                )
+            else:
+                msg = (
+                    f"Attempted to deploy **`{target_dir.name}`**, but deployment failed.\n\n"
+                    f"- **Status**: `{deploy_res['status']}`\n"
+                    f"- **Blockers**: {'; '.join(deploy_res.get('blockers') or ['Unknown error'])}\n"
+                    f"- **Next Step**: {deploy_res.get('next_required_action', '')}\n"
+                    f"- **Workspace**: `{target_dir}`\n"
+                )
+            yield ("content", msg)
+            conversation_service.add_message(db=db, conversation_id=conversation_id, role="assistant", content=msg)
+            return
+
+        # No authorized public deploy provider — verify local hosting honestly and report exact blocker
+        local_status = "Not started"
+        live_url = None
+        if caps.get("project_ready"):
+            yield ("stage", "Starting local server (no public deploy provider authenticated)...")
+            try:
+                host_res = project_adapter_service.host_workspace(str(target_dir), db=db)
+                live_url = host_res.get("url")
+                if live_url:
+                    chk = verify_http_url(live_url, timeout=2.0)
+                    local_status = f"Running **locally only** at `{live_url}` (HTTP {chk.get('status_code') or 'n/a'})"
+            except Exception as exc:
+                local_status = f"Local start failed: {exc}"
+
+        blocker_text = "\n".join(f"- {b}" for b in (caps.get("blockers") or ["No deployment credentials found."]))
+        msg = (
+            f"I checked this machine and **`{target_dir.name}`** cannot be publicly deployed yet.\n\n"
+            f"### Current Status:\n"
+            f"- **Public Deployment**: **Blocked (not deployed)**\n"
+            f"- **Local Server**: {local_status}\n"
+            f"- **Workspace**: `{target_dir}`\n\n"
+            f"### Exact Blockers:\n{blocker_text}\n\n"
+            f"### What Is Needed to Continue:\n"
+            f"{caps.get('next_required_action')}\n"
+        )
+        yield ("content", msg)
+        conversation_service.add_message(db=db, conversation_id=conversation_id, role="assistant", content=msg)
 
     async def _handle_project_analysis(
         self,

@@ -10,6 +10,12 @@ from app.services.conversation_service import conversation_service
 from app.ai.context_manager import build_messages
 from app.ai.tools import registry, extract_tool_calls, strip_tool_calls
 from app.core.logging import get_logger
+from app.runtime.execution_policy import (
+    TaskClass,
+    build_execution_directive,
+    classify_task,
+    looks_like_passive_tutorial,
+)
 
 logger = get_logger(__name__)
 
@@ -117,9 +123,18 @@ async def chat_stream(
         ("memory" in user_lower and any(q in user_lower for q in ("what do you remember", "what is stored", "recall", "from memory", "in memory")))
     ) and not is_memory_save
 
+    # ── Shared V2 Execution-First Task Classification ───────────────────────
+    task_classification = classify_task(
+        user_prompt_only,
+        has_active_ws=has_active_workspace,
+        has_attached_docs=has_doc_context,
+    )
+
     # ── Check for Inquiry vs Action vs Web Research ─────────────────────────
-    # Distinguish general explanations, conceptual questions, and conversation from tool mandates
-    is_inquiry = any(
+    # Distinguish general explanations, conceptual questions, and conversation from tool mandates.
+    # IMPORTANT: Polite phrasing ("Can you build...", "Could you deploy...") must NOT downgrade
+    # actionable CREATE/MODIFY/EXECUTE requests into passive inquiries.
+    is_inquiry = (not task_classification.requires_execution) and any(
         user_lower.startswith(q) for q in (
             "what is", "what are", "what does", "what do", "why does", "why is", "why do",
             "why cant", "why can't", "why couldn't", "why could not", "why did", "why didn't", "why don't",
@@ -171,7 +186,10 @@ async def chat_stream(
     )
 
     is_host_request = has_active_workspace and not has_doc_context and any(k in user_lower for k in ("host the project", "preview the project", "host project", "serve project", "start server", "run dev", "start website", "host website", "launch site", "preview site"))
-    is_action_request = has_active_workspace and not has_doc_context and not is_inquiry and not is_memory_save and not is_memory_recall and not is_web_search and any(k in user_lower for k in action_keywords)
+    is_action_request = has_active_workspace and not has_doc_context and not is_inquiry and not is_memory_save and not is_memory_recall and not is_web_search and (
+        any(k in user_lower for k in action_keywords)
+        or (task_classification.requires_execution and not task_classification.is_automation and not task_classification.is_memory)
+    )
     is_inspect_request = has_active_workspace and not has_doc_context and not is_inquiry and not is_memory_recall and not is_web_search and any(k in user_lower for k in inspect_keywords)
     is_retry = any(k in user_lower for k in ("try again", "retry", "repeat", "redo", "again", "fix", "still", "not working", "fails", "failed", "error"))
 
@@ -251,12 +269,14 @@ async def chat_stream(
             engine_desc = "delegate to Codex CLI"
 
         action_directive = (
-            "\n\n[AUTONOMOUS EXECUTION PROTOCOL (Default to DO, not TELL):\n"
-            "You are working in the active workspace. Execute the requested changes directly using your tools:\n"
+            "\n\n" + build_execution_directive(
+                task_classification,
+                workspace_path=str(active_ws) if active_ws else None,
+            ) + "\n"
             f"1. For multi-file engineering, refactoring, or automated coding tasks, {engine_desc}: {engine_call}\n"
             "2. Or inspect and apply surgical file modifications: <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>\n"
             "3. Verify changes with terminal commands or tests: <TOOL_CALL>{\"tool\": \"run_terminal_command\", \"args\": {\"command\": \"...\"}}</TOOL_CALL>\n"
-            "NEVER output passive instructions like 'Open this file' or 'Run this manually'. Perform the actual tool execution now.]"
+            "Output your <TOOL_CALL> now.]"
         )
         ollama_messages[-1]["content"] += action_directive
     elif is_inspect_request and ollama_messages and ollama_messages[-1]["role"] == "user":
@@ -473,8 +493,14 @@ async def chat_stream(
         # Check for tool calls in the response
         tool_calls = extract_tool_calls(full_response)
         if not tool_calls:
-            # Turn 0 enforcement: If user requested an action, inspection, memory operation, or web search, mandate tool use
-            if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall or is_web_search or is_dual_research):
+            # Turn 0 enforcement: If user requested an action, inspection, memory operation, or web search, mandate tool use.
+            # Also catch passive tutorial replies ("First, create...", "Step 1: ...") for actionable requests.
+            passive_tutorial_detected = (
+                task_classification.requires_execution
+                and not task_classification.is_automation
+                and looks_like_passive_tutorial(full_response)
+            )
+            if turn_idx == 0 and (is_action_request or is_inspect_request or is_memory_save or is_memory_recall or is_web_search or is_dual_research or passive_tutorial_detected):
                 logger.info("Task requiring tool execution detected on turn 0 without tool calls. Enforcing tool execution.")
                 yield ("thinking", "Executing autonomous action...\n")
                 # Clear premature conversational text so it does not pollute the final response or prompt history
@@ -503,9 +529,10 @@ async def chat_stream(
                         f"\n\n[SYSTEM MANDATE: Search or read the Obsidian Brain for: '{user_prompt_only}'. "
                         "Call <TOOL_CALL>{\"tool\": \"search_vault\", \"args\": {\"query\": \"...\"}}</TOOL_CALL> or `read_vault_note` now.]"
                     )
-                elif is_action_request:
+                elif is_action_request or passive_tutorial_detected:
                     enforcement_msg = (
-                        f"\n\n[SYSTEM MANDATE: Execute real tools to perform this action for: '{user_prompt_only}'. "
+                        f"\n\n[SYSTEM MANDATE: Do NOT respond with a tutorial or instructions. "
+                        f"Execute real tools to perform this action for: '{user_prompt_only}'. "
                         "If you need to inspect an existing file, call <TOOL_CALL>{\"tool\": \"read_workspace_file\", \"args\": {\"file_path\": \"...\"}}</TOOL_CALL>. "
                         "If you are modifying a file, call <TOOL_CALL>{\"tool\": \"edit_workspace_file\", \"args\": {\"file_path\": \"...\", \"target_text\": \"...\", \"replacement_text\": \"...\"}}</TOOL_CALL>. "
                         "Output your <TOOL_CALL> now.]"

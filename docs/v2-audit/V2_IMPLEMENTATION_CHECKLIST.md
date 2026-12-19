@@ -33,6 +33,19 @@
 
 ---
 
+## Execution-First Behaviour Overlay (**COMPLETE & VERIFIED**)
+
+- [x] Implement shared task classifier, passive-tutorial detector, deployment pre-flight probe, and safe execution directive in [`app/runtime/execution_policy.py`](file:///c:/Users/win10/Documents/GitHub/Clanker-My-shot-on-Jarvis-/app/runtime/execution_policy.py) (`ANSWER`, `PLAN`, `CREATE`, `MODIFY`, `EXECUTE`, `RESEARCH`).
+- [x] Fix substring collision bug (`"page "` matching `"homepage"`) with word-boundary regex `\bpage\s+\d+\b` in both `execution_policy.py` and `unified_orchestrator.py`.
+- [x] Implement offline-ready functional storefront builder [`app/services/storefront_builder.py`](file:///c:/Users/win10/Documents/GitHub/Clanker-My-shot-on-Jarvis-/app/services/storefront_builder.py) (`index.html`, `style.css`, `app.js`, `products.json`, `README.md` with 12 sample products, live search, categories, sort, product detail modal, cart drawer with `localStorage`, and inline SVG artwork).
+- [x] Wire execution-first routing & honest deployment handling into [`app/services/unified_orchestrator.py`](file:///c:/Users/win10/Documents/GitHub/Clanker-My-shot-on-Jarvis-/app/services/unified_orchestrator.py) (added `IntentType.DEPLOY_OR_HOST`, `_handle_deploy_or_host`, storefront creation, HTTP reachability verification, never fabricates live URLs).
+- [x] Wire execution-first classification & passive-tutorial enforcement retry into [`app/ai/chat_engine.py`](file:///c:/Users/win10/Documents/GitHub/Clanker-My-shot-on-Jarvis-/app/ai/chat_engine.py) (polite phrasing like `"Can you build..."` / `"Could you fix..."` no longer downgrades into passive inquiries).
+- [x] Wire compact execution-first directive & tool-call/error counters into [`app/runtime/dsh_adapter.py`](file:///c:/Users/win10/Documents/GitHub/Clanker-My-shot-on-Jarvis-/app/runtime/dsh_adapter.py) (leaves `ANSWER`/`PLAN`/`RESEARCH` prompts clean inside `num_ctx: 8192`).
+- [x] Expose `GET /api/runtime/capabilities` and `POST /api/runtime/classify` in [`app/routes/runtime_routes.py`](file:///c:/Users/win10/Documents/GitHub/Clanker-My-shot-on-Jarvis-/app/routes/runtime_routes.py) (non-secret presence booleans only).
+- [x] Verified regression & acceptance suite: `tests/test_execution_first.py`, `tests/test_v2_phase1_runtime.py`, `tests/test_unified_conversational_interface.py`, `tests/test_agent_reliability.py`, `tests/test_behavior_and_usefulness.py` (**40 passed** in 10.53s).
+
+---
+
 ## Upcoming Phases
 
 - [ ] **Phase 2 — Brain**: Expose Obsidian Vault FTS5 + wikilink graph + SQLite memory via authenticated loopback MCP server; inject compact Core/memory context; verify persistence & inspect/edit/delete UI.
