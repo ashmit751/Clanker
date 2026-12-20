@@ -56,6 +56,8 @@ def init_db() -> None:
             "ALTER TABLE conversations ADD COLUMN parent_conversation_id INTEGER DEFAULT NULL",
             "ALTER TABLE conversations ADD COLUMN branch_from_message_id INTEGER DEFAULT NULL",
             "ALTER TABLE conversations ADD COLUMN runtime_epoch INTEGER DEFAULT 0",
+            "ALTER TABLE conversations ADD COLUMN seeded_epoch INTEGER DEFAULT 0",
+            "ALTER TABLE conversations ADD COLUMN session_uid VARCHAR(32) DEFAULT NULL",
             "ALTER TABLE messages ADD COLUMN checkpoint_id VARCHAR(100) DEFAULT NULL",
             "ALTER TABLE messages ADD COLUMN versions_json TEXT DEFAULT NULL",
             "ALTER TABLE messages ADD COLUMN active_version INTEGER DEFAULT 0",

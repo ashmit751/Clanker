@@ -144,8 +144,8 @@ class OllamaService:
         opts = {
             "temperature": 0.1,
             "top_p": 0.95,
-            "repeat_penalty": 1.0,
-            "num_ctx": min(getattr(settings, "OLLAMA_NUM_CTX", 4096), 8192),
+            "repeat_penalty": 1.05,
+            "num_ctx": min(getattr(settings, "OLLAMA_NUM_CTX", 8192), 8192),
             "num_thread": 8,
         }
         if options:
@@ -239,8 +239,8 @@ class OllamaService:
         opts = {
             "temperature": 0.1,
             "top_p": 0.95,
-            "repeat_penalty": 1.0,
-            "num_ctx": min(getattr(settings, "OLLAMA_NUM_CTX", 4096), 8192),
+            "repeat_penalty": 1.05,
+            "num_ctx": min(getattr(settings, "OLLAMA_NUM_CTX", 8192), 8192),
             "num_thread": 8,
         }
         if options:
@@ -301,7 +301,7 @@ class OllamaService:
                         "model": model,
                         "keep_alive": getattr(settings, "OLLAMA_KEEP_ALIVE", "24h"),
                         "options": {
-                            "num_ctx": min(getattr(settings, "OLLAMA_NUM_CTX", 4096), 4096),
+                            "num_ctx": min(getattr(settings, "OLLAMA_NUM_CTX", 8192), 8192),
                             "num_thread": 8,
                         },
                     },

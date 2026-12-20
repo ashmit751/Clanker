@@ -234,15 +234,18 @@ def classify_task(
             reason="Explicit planning/roadmap request",
         )
 
-    # 2. Pure conceptual explanations / Q&A (before broad verbs)
-    if any(p.startswith(s) for s in _PURE_ANSWER_STARTERS):
-        # Override only if the user explicitly asks to build/deploy/fix after a greeting
-        if not any(k in p for k in ("and build", "and create", "and fix", "and deploy")):
-            return TaskClassification(
-                task_class=TaskClass.ANSWER,
-                requires_execution=False,
-                reason="Conceptual explanation or factual question",
-            )
+    # 2. Pure conceptual explanations / code-example snippets / Q&A (before broad verbs)
+    is_example_request = bool(
+        re.search(r"\b(give me|show me|provide|write)\s+(a\s+|an\s+)?(concise\s+|short\s+|simple\s+|quick\s+)?(python\s+|js\s+|javascript\s+|json\s+|curl\s+|pytest\s+|code\s+)?example\b", p)
+    )
+    if (any(p.startswith(s) for s in _PURE_ANSWER_STARTERS) or is_example_request) and not any(
+        k in p for k in ("in this file", "in my project", "and build", "and create", "and fix", "and deploy")
+    ):
+        return TaskClassification(
+            task_class=TaskClass.ANSWER,
+            requires_execution=False,
+            reason="Conceptual explanation, example snippet, or factual question",
+        )
 
     # 3. Document Q&A / analysis (non-mutating unless explicitly building a site/reminder)
     if (has_attached_docs or any(sig in p for sig in _DOC_SIGNALS) or _DOC_PAGE_RE.search(p)) and not (

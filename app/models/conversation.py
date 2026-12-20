@@ -18,6 +18,8 @@ class Conversation(Base):
     )
     branch_from_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     runtime_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    seeded_epoch: Mapped[int] = mapped_column(Integer, default=0)
+    session_uid: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow

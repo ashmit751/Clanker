@@ -32,8 +32,9 @@ class TelemetryService:
         context_tokens: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Record timing metrics for a completed generation turn."""
-        eval_tps = round(eval_count / eval_duration_s, 2) if eval_duration_s > 0 else 0.0
-        prompt_tps = round(prompt_eval_count / prompt_eval_duration_s, 2) if prompt_eval_duration_s > 0 else 0.0
+        # Guard against sub-millisecond timer rounding (e.g. 1-token stop reporting fake 1,000,000 tok/s)
+        eval_tps = round(eval_count / eval_duration_s, 2) if eval_duration_s >= 0.001 and eval_count > 1 else 0.0
+        prompt_tps = round(prompt_eval_count / prompt_eval_duration_s, 2) if prompt_eval_duration_s >= 0.001 else 0.0
 
         metrics = {
             "model": model,

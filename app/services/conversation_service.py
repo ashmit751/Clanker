@@ -2,6 +2,7 @@
 Conversation service — CRUD, editing, response versioning, and branching for conversations/messages.
 """
 import json
+import uuid
 from datetime import datetime
 from sqlalchemy import select, delete, func
 from sqlalchemy.orm import Session
@@ -26,6 +27,8 @@ class ConversationService:
             parent_conversation_id=parent_conversation_id,
             branch_from_message_id=branch_from_message_id,
             runtime_epoch=runtime_epoch,
+            seeded_epoch=0,
+            session_uid=uuid.uuid4().hex[:12],
         )
         db.add(conv)
         db.commit()
@@ -156,6 +159,25 @@ class ConversationService:
         db.refresh(conv)
         return conv.runtime_epoch
 
+    def mark_epoch_seeded(self, db: Session, conversation_id: int, epoch: int) -> None:
+        """Record that preceding history has already been seeded into DSH for this epoch."""
+        conv = db.get(Conversation, conversation_id)
+        if not conv:
+            return
+        conv.seeded_epoch = epoch
+        db.commit()
+
+    def ensure_session_uid(self, db: Session, conversation_id: int) -> str:
+        """Ensure legacy conversations have a globally unique DSH session UID."""
+        conv = db.get(Conversation, conversation_id)
+        if not conv:
+            return uuid.uuid4().hex[:12]
+        if not getattr(conv, "session_uid", None):
+            conv.session_uid = uuid.uuid4().hex[:12]
+            db.commit()
+            db.refresh(conv)
+        return conv.session_uid
+
     @staticmethod
     def get_message_versions(msg: Message) -> list[str]:
         raw = getattr(msg, "versions_json", None)
@@ -244,7 +266,9 @@ class ConversationService:
             title=base_title,
             parent_conversation_id=parent.id,
             branch_from_message_id=target_msg.id,
-            runtime_epoch=1,  # Fresh Harness session seeded from copied history
+            runtime_epoch=1,  # Fresh Harness session seeded ONCE from copied history
+            seeded_epoch=0,
+            session_uid=uuid.uuid4().hex[:12],
         )
         db.add(branch)
         db.flush()  # Assign branch.id without committing partially

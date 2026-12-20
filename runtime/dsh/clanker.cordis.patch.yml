@@ -120,15 +120,15 @@
         models: !!js |
           (() => {
             const base = [
-              { id: 'qwen3.5:9b', name: 'Qwen3.5 9B (Primary Local)', contextWindow: 8192, maxTokens: 4096 },
-              { id: 'qwen3:8b', name: 'Qwen3 8B (Local)', contextWindow: 8192, maxTokens: 4096 },
-              { id: 'qwen2.5-coder:7b', name: 'Qwen2.5-Coder 7B (Optional Fallback)', contextWindow: 8192, maxTokens: 4096 },
-              { id: 'qwen3:14b', name: 'Qwen3 14B (Local)', contextWindow: 8192, maxTokens: 4096 },
-              { id: 'qwen2.5-coder:1.5b', name: 'Qwen2.5-Coder 1.5B (Fast Local)', contextWindow: 8192, maxTokens: 2048 },
+              { id: 'qwen3.5:9b', name: 'Qwen3.5 9B (Primary Local)', contextWindow: 8192, maxTokens: 1536 },
+              { id: 'qwen3:8b', name: 'Qwen3 8B (Local)', contextWindow: 8192, maxTokens: 1536 },
+              { id: 'qwen2.5-coder:7b', name: 'Qwen2.5-Coder 7B (Optional Fallback)', contextWindow: 8192, maxTokens: 1536 },
+              { id: 'qwen3:14b', name: 'Qwen3 14B (Local)', contextWindow: 8192, maxTokens: 1536 },
+              { id: 'qwen2.5-coder:1.5b', name: 'Qwen2.5-Coder 1.5B (Fast Local)', contextWindow: 8192, maxTokens: 1024 },
             ];
             const configured = (process.env.CLANKER_OLLAMA_MODEL || '').trim();
             if (configured && !base.some(m => m.id === configured)) {
-              base.unshift({ id: configured, name: configured + ' (Configured)', contextWindow: 8192, maxTokens: 4096 });
+              base.unshift({ id: configured, name: configured + ' (Configured)', contextWindow: 8192, maxTokens: 1536 });
             }
             return base;
           })()

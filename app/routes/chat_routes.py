@@ -97,7 +97,9 @@ def _serialize_message(m: Message) -> dict:
 
 def _dsh_session_key(conv) -> str:
     epoch = int(getattr(conv, "runtime_epoch", 0) or 0)
-    return f"conv-{conv.id}" if epoch <= 0 else f"conv-{conv.id}-e{epoch}"
+    uid = getattr(conv, "session_uid", None)
+    base = f"conv-{conv.id}-{uid}" if uid else f"conv-{conv.id}"
+    return base if epoch <= 0 else f"{base}-e{epoch}"
 
 
 def _build_dsh_prompt_with_history(preceding_messages: list[Message], current_prompt: str, max_chars: int = 6000) -> str:
@@ -279,12 +281,20 @@ async def send_message(
                     chosen_model = route_info["model"]
                     live_conv = conversation_service.get_conversation(stream_db, conversation_id)
                     existing_msgs = conversation_service.get_messages(stream_db, conversation_id)
+                    if live_conv and not getattr(live_conv, "session_uid", None):
+                        conversation_service.ensure_session_uid(stream_db, conversation_id)
+                        live_conv = conversation_service.get_conversation(stream_db, conversation_id)
+                    cur_epoch = int(getattr(live_conv, "runtime_epoch", 0) or 0) if live_conv else 0
+                    cur_seeded = int(getattr(live_conv, "seeded_epoch", 0) or 0) if live_conv else 0
                     session_key = _dsh_session_key(live_conv) if live_conv else f"conv-{conversation_id}"
+                    should_seed = bool(live_conv and cur_epoch > cur_seeded and existing_msgs)
                     dsh_prompt = (
                         _build_dsh_prompt_with_history(existing_msgs, prompt_clean)
-                        if (live_conv and int(getattr(live_conv, "runtime_epoch", 0) or 0) > 0 and existing_msgs)
+                        if should_seed
                         else prompt_clean
                     )
+                    if should_seed:
+                        conversation_service.mark_epoch_seeded(stream_db, conversation_id, cur_epoch)
                     conversation_service.add_message(
                         stream_db,
                         conversation_id,
@@ -428,13 +438,19 @@ async def regenerate_last_message(
         raise HTTPException(status_code=400, detail="No preceding user message found to retry")
 
     last_user_message = user_msgs[-1]
-    context_before_user = [m for m in preceding if m.id < last_user_message.id]
+    last_user_content = str(last_user_message.content)
+    last_user_id = int(last_user_message.id)
+    context_before_user = [m for m in preceding if m.id < last_user_id]
+    retry_dsh_prompt = _build_dsh_prompt_with_history(context_before_user, last_user_content)
     model_name = req.model if req else None
     deliberate_flag = bool(req.deliberate) if req else False
     target_asst_id = target_assistant.id if target_assistant else None
 
     # Bump runtime_epoch so DSH creates a clean resynced session without stale pre-retry answers
     new_epoch = conversation_service.bump_runtime_epoch(db, conversation_id)
+    conversation_service.mark_epoch_seeded(db, conversation_id, new_epoch)
+    retry_uid = conversation_service.ensure_session_uid(db, conversation_id)
+    retry_session_key = f"conv-{conversation_id}-{retry_uid}-e{new_epoch}"
 
     async def event_generator():
         import json
@@ -450,10 +466,9 @@ async def regenerate_last_message(
                 from app.services.workspace_service import workspace_service
                 if dsh_runtime_adapter.is_available():
                     ws = workspace_service.get_active_workspace()
-                    dsh_prompt = _build_dsh_prompt_with_history(context_before_user, last_user_message.content)
                     async for ev in dsh_runtime_adapter.run_stream(
-                        session_id=f"conv-{conversation_id}-e{new_epoch}",
-                        prompt=dsh_prompt,
+                        session_id=retry_session_key,
+                        prompt=retry_dsh_prompt,
                         model=model_name or settings.OLLAMA_MODEL,
                         cwd=str(ws) if ws else None,
                         permission_mode=getattr(settings, "DSH_PERMISSION_MODE", "workspace-write"),
@@ -468,7 +483,7 @@ async def regenerate_last_message(
                 else:
                     had_error = False
                     async for chunk_type, text in chat_stream(
-                        stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False, deliberate=deliberate_flag
+                        stream_db, conversation_id, last_user_content, model_name, save_user_message=False, deliberate=deliberate_flag
                     ):
                         if chunk_type == "content" and text:
                             collected.append(text)
@@ -477,7 +492,7 @@ async def regenerate_last_message(
                 # V1 chat_stream appends a new assistant row internally; keep preceding DB clean by
                 # temporarily letting chat_stream generate, then merging into target_assistant if present.
                 async for chunk_type, text in chat_stream(
-                    stream_db, conversation_id, last_user_message.content, model_name, save_user_message=False, deliberate=deliberate_flag
+                    stream_db, conversation_id, last_user_content, model_name, save_user_message=False, deliberate=deliberate_flag
                 ):
                     if chunk_type == "content" and text:
                         collected.append(text)
@@ -494,7 +509,7 @@ async def regenerate_last_message(
                 updated_msg = conversation_service.record_message_version(stream_db, target_asst_id, "".join(collected))
             elif target_asst_id is None and final_text and not had_error:
                 all_now = conversation_service.get_messages(stream_db, conversation_id)
-                if all_now and all_now[-1].role == "assistant" and all_now[-1].id > last_user_message.id:
+                if all_now and all_now[-1].role == "assistant" and all_now[-1].id > last_user_id:
                     updated_msg = all_now[-1]
                 else:
                     updated_msg = conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected))
@@ -568,7 +583,11 @@ async def edit_and_send(
     conversation_service.update_message(db, req.message_id, cleaned_message)
     # Bump runtime_epoch so DSH never answers using stale post-edit messages
     new_epoch = conversation_service.bump_runtime_epoch(db, conversation_id)
+    conversation_service.mark_epoch_seeded(db, conversation_id, new_epoch)
+    edit_uid = conversation_service.ensure_session_uid(db, conversation_id)
+    edit_session_key = f"conv-{conversation_id}-{edit_uid}-e{new_epoch}"
     preceding = [m for m in conversation_service.get_messages(db, conversation_id) if m.id < req.message_id]
+    edit_dsh_prompt = _build_dsh_prompt_with_history(preceding, cleaned_message)
 
     async def event_generator():
         import json
@@ -582,10 +601,9 @@ async def edit_and_send(
                 if dsh_runtime_adapter.is_available():
                     collected: list[str] = []
                     ws = workspace_service.get_active_workspace()
-                    dsh_prompt = _build_dsh_prompt_with_history(preceding, cleaned_message)
                     async for ev in dsh_runtime_adapter.run_stream(
-                        session_id=f"conv-{conversation_id}-e{new_epoch}",
-                        prompt=dsh_prompt,
+                        session_id=edit_session_key,
+                        prompt=edit_dsh_prompt,
                         model=req.model or settings.OLLAMA_MODEL,
                         cwd=str(ws) if ws else None,
                         permission_mode=getattr(settings, "DSH_PERMISSION_MODE", "workspace-write"),

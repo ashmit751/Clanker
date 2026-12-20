@@ -130,6 +130,83 @@ class OllamaProxyService:
             )
         return {"object": "list", "data": entries}
 
+    @staticmethod
+    def _estimate_tokens(text: str) -> int:
+        if not text:
+            return 0
+        return max(1, int(len(text) / 3.4) + 1)
+
+    @classmethod
+    def _estimate_payload_tokens(cls, messages: list[dict[str, Any]], tools: Any = None) -> int:
+        total = 0
+        for m in messages:
+            total += 4 + cls._estimate_tokens(str(m.get("content") or ""))
+            if m.get("tool_calls"):
+                total += cls._estimate_tokens(json.dumps(m["tool_calls"]))
+        if tools:
+            total += cls._estimate_tokens(json.dumps(tools))
+        return total
+
+    @classmethod
+    def _compact_messages_for_budget(
+        cls,
+        messages: list[dict[str, Any]],
+        tools: Any,
+        max_input_tokens: int,
+    ) -> list[dict[str, Any]]:
+        """
+        Keep system prompt(s), tool schemas, and most recent turns verbatim while
+        deterministically digesting older middle turns whenever estimated input
+        would otherwise overflow `num_ctx` and trigger Ollama silent left-truncation.
+        """
+        if cls._estimate_payload_tokens(messages, tools) <= max_input_tokens:
+            return messages
+
+        # Split leading system messages from conversational turns
+        sys_prefix: list[dict[str, Any]] = []
+        idx = 0
+        while idx < len(messages) and messages[idx].get("role") == "system":
+            sys_prefix.append(messages[idx])
+            idx += 1
+        body = messages[idx:]
+        if len(body) <= 4:
+            return messages
+
+        # Keep the newest turns verbatim (at least last 6 messages when possible)
+        keep_tail = min(len(body), 10)
+        tail = body[-keep_tail:]
+        older = body[:-keep_tail]
+
+        # Build compact extractive digest preserving key identifiers, code names, numbers, and facts
+        while keep_tail > 2 and cls._estimate_payload_tokens(sys_prefix + tail, tools) > int(max_input_tokens * 0.85):
+            older.append(tail.pop(0))
+            keep_tail -= 1
+
+        digest_lines: list[str] = []
+        for m in older:
+            role = "User" if m.get("role") == "user" else ("Assistant" if m.get("role") == "assistant" else "Tool")
+            content = str(m.get("content") or "").strip().replace("\r\n", "\n")
+            if not content:
+                continue
+            compact = " ".join(line.strip() for line in content.splitlines() if line.strip())
+            if len(compact) > 260:
+                compact = compact[:260] + "…"
+            digest_lines.append(f"- {role}: {compact}")
+
+        digest_msg: list[dict[str, Any]] = []
+        if digest_lines:
+            budget_chars = max(600, (max_input_tokens - cls._estimate_payload_tokens(sys_prefix + tail, tools)) * 3)
+            joined = "\n".join(digest_lines)
+            if len(joined) > budget_chars:
+                joined = "…\n" + joined[-(budget_chars - 2):]
+            digest_msg = [
+                {
+                    "role": "system",
+                    "content": "[Earlier conversation digest — preserved to fit local context window without truncation]\n" + joined,
+                }
+            ]
+        return sys_prefix + digest_msg + tail
+
     def _build_ollama_payload(self, req_body: dict[str, Any], stream: bool) -> tuple[str, dict[str, Any]]:
         """Translate OpenAI Chat Completions request body into native Ollama `/api/chat` payload."""
         model = str(req_body.get("model") or settings.OLLAMA_MODEL).strip()
@@ -165,18 +242,40 @@ class OllamaProxyService:
                 out_msg["tool_name"] = msg["name"]
             messages.append(out_msg)
 
+        tools = req_body.get("tools")
+        num_ctx = min(int(settings.OLLAMA_NUM_CTX or 8192), 8192)
+        target_output = 1536
+        # Prevent DSH's conservative token estimator from starving `num_predict` down to 1 token
+        raw_max = req_body.get("max_completion_tokens")
+        if raw_max is None:
+            raw_max = req_body.get("max_tokens")
+
+        # Keep prompt safely inside num_ctx while reserving healthy room for output generation
+        messages = self._compact_messages_for_budget(
+            messages,
+            tools,
+            max_input_tokens=max(1024, num_ctx - target_output - 128),
+        )
+        est_input = self._estimate_payload_tokens(messages, tools)
+        safe_headroom = max(256, num_ctx - est_input - 128)
+
+        if raw_max is not None:
+            requested = int(raw_max)
+            # If DSH clamped output budget below 256 due to conservative estimation, restore real headroom!
+            num_predict = min(safe_headroom, 2048) if requested < 256 else min(requested, safe_headroom, 2048)
+        else:
+            num_predict = min(target_output, safe_headroom)
+
         opts: dict[str, Any] = {
-            "num_ctx": min(int(settings.OLLAMA_NUM_CTX or 8192), 8192),
+            "num_ctx": num_ctx,
             "num_thread": 8,
+            "num_predict": max(256, num_predict),
+            "repeat_penalty": 1.05,
         }
         if req_body.get("temperature") is not None:
             opts["temperature"] = float(req_body["temperature"])
         if req_body.get("top_p") is not None:
             opts["top_p"] = float(req_body["top_p"])
-        if req_body.get("max_completion_tokens") is not None:
-            opts["num_predict"] = min(int(req_body["max_completion_tokens"]), 4096)
-        elif req_body.get("max_tokens") is not None:
-            opts["num_predict"] = min(int(req_body["max_tokens"]), 4096)
 
         payload: dict[str, Any] = {
             "model": model,
@@ -185,7 +284,6 @@ class OllamaProxyService:
             "keep_alive": getattr(settings, "OLLAMA_KEEP_ALIVE", "24h"),
             "options": opts,
         }
-        tools = req_body.get("tools")
         if tools:
             payload["tools"] = tools
 

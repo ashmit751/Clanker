@@ -298,8 +298,8 @@ def build_system_message(
     return "\n".join(parts)
 
 
-def _summarize_older_history(older_messages: list[dict], max_chars: int = 750) -> str:
-    """Create a fast, deterministic extractive summary of earlier conversation turns."""
+def _summarize_older_history(older_messages: list[dict], max_chars: int = 1800) -> str:
+    """Create a fast, deterministic extractive summary preserving key facts, code names, and decisions."""
     if not older_messages:
         return ""
     highlights: list[str] = []
@@ -310,17 +310,22 @@ def _summarize_older_history(older_messages: list[dict], max_chars: int = 750) -
             continue
         if role == "user" and "USER REQUEST:\n" in content:
             content = content.split("USER REQUEST:\n", 1)[1].strip()
-        # Keep first meaningful line/sentence trimmed compactly
-        first_line = content.splitlines()[0].strip()[:120]
+        compact = " ".join(line.strip() for line in content.splitlines() if line.strip())
+        if len(compact) > 220:
+            compact = compact[:220] + "…"
         label = "User" if role == "user" else "Assistant"
-        if first_line:
-            highlights.append(f"- {label}: {first_line}")
+        if compact:
+            highlights.append(f"- {label}: {compact}")
     if not highlights:
         return ""
-    joined = "\n".join(highlights[-8:])
+    joined = "\n".join(highlights)
     if len(joined) > max_chars:
-        joined = joined[-max_chars:]
-    return "[Earlier Conversation Summary — older turns compressed for speed]\n" + joined
+        joined = "…\n" + joined[-(max_chars - 2):]
+    return "[Earlier Conversation Digest — older turns compressed to fit local context window]\n" + joined
+
+
+def _est_tokens(text: str) -> int:
+    return max(1, int(len(text or "") / 3.4) + 1)
 
 
 def build_messages(
@@ -330,35 +335,52 @@ def build_messages(
     document_context: str = "",
 ) -> list[dict]:
     """
-    Build the full message list to send to Ollama.
-    System message + rolling summary of older turns + recent conversation history + new user message.
+    Build the full message list to send to Ollama with real token-budget enforcement
+    so `num_ctx` is never silently left-truncated on long multi-turn conversations.
     """
+    num_ctx = min(int(getattr(settings, "OLLAMA_NUM_CTX", 8192) or 8192), 8192)
+    output_reserve = 1800
+    input_budget = max(1500, num_ctx - output_reserve)
+
     system_content = build_system_message(
         db,
         user_query,
         conversation_history=conversation_messages,
         document_context=document_context,
     )
-    messages = [{"role": "system", "content": system_content}]
+    # Cap bloated system prompt when Vault/docs/project context pile up
+    max_sys_chars = int(input_budget * 0.55 * 3.4)
+    if len(system_content) > max_sys_chars:
+        system_content = system_content[:max_sys_chars] + "\n[…system context trimmed to protect conversation memory]"
 
-    # Keep recent 12 turns verbatim and summarize any older turns compactly
-    MAX_HISTORY = 12
-    if len(conversation_messages) > MAX_HISTORY:
-        older = conversation_messages[:-MAX_HISTORY]
-        older_digest = _summarize_older_history(older)
+    messages = [{"role": "system", "content": system_content}]
+    remaining_tokens = max(600, input_budget - _est_tokens(system_content) - _est_tokens(user_query) - 64)
+
+    # Keep as many recent turns verbatim as fit inside remaining budget, digesting older turns
+    history: list[dict] = []
+    used_tokens = 0
+    split_idx = len(conversation_messages)
+    for i in range(len(conversation_messages) - 1, -1, -1):
+        m = conversation_messages[i]
+        if m.get("role") not in ("user", "assistant"):
+            continue
+        c = m.get("content") or ""
+        if m["role"] == "user" and "USER REQUEST:\n" in c:
+            c = c.split("USER REQUEST:\n", 1)[1].strip()
+        toks = _est_tokens(c) + 4
+        if len(history) >= 16 or (history and used_tokens + toks > int(remaining_tokens * 0.72)):
+            break
+        history.append({"role": m["role"], "content": c})
+        used_tokens += toks
+        split_idx = i
+
+    history.reverse()
+    if split_idx > 0:
+        digest_budget_chars = max(400, (remaining_tokens - used_tokens) * 3)
+        older_digest = _summarize_older_history(conversation_messages[:split_idx], max_chars=min(2000, digest_budget_chars))
         if older_digest:
             messages.append({"role": "system", "content": older_digest})
-        history = conversation_messages[-MAX_HISTORY:]
-    else:
-        history = conversation_messages
 
-    for msg in history:
-        if msg["role"] in ("user", "assistant"):
-            c = msg["content"]
-            if msg["role"] == "user" and "USER REQUEST:\n" in c:
-                c = c.split("USER REQUEST:\n", 1)[1].strip()
-            messages.append({"role": msg["role"], "content": c})
-
-    # Add current user message
+    messages.extend(history)
     messages.append({"role": "user", "content": user_query})
     return messages
