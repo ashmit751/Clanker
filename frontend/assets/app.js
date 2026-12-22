@@ -427,7 +427,71 @@ function renderMessages(messages) {
     renderMinimalMessages(messages);
   }
 
+  renderMermaidDiagrams();
   scrollToBottom(true);
+}
+
+let _mermaidInitialized = false;
+async function renderMermaidDiagrams() {
+  if (typeof window.mermaid === "undefined") return;
+  if (!_mermaidInitialized) {
+    try {
+      window.mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
+      _mermaidInitialized = true;
+    } catch (_) {
+      return;
+    }
+  }
+  const nodes = Array.from(document.querySelectorAll(".mermaid-block pre.mermaid:not([data-processed])"));
+  for (const node of nodes) {
+    try {
+      await window.mermaid.run({ nodes: [node] });
+    } catch (_) {
+      // Safe fallback: leave readable Mermaid source block instead of broken SVG
+      node.setAttribute("data-processed", "error");
+    }
+  }
+}
+
+let _timerHudInterval = null;
+function startActiveTimersHudPoll() {
+  if (_timerHudInterval) return;
+  const poll = async () => {
+    try {
+      const data = await API.get("/api/runtime/timers");
+      const timers = (data && data.timers) || [];
+      let pill = document.getElementById("clanker-active-timer-pill");
+      if (!timers.length) {
+        if (pill) pill.style.display = "none";
+        return;
+      }
+      if (!pill) {
+        pill = document.createElement("div");
+        pill.id = "clanker-active-timer-pill";
+        pill.style.cssText = "position:fixed;bottom:18px;right:18px;z-index:999;background:rgba(15,23,42,0.92);border:1px solid rgba(0,212,255,0.45);color:#e2e8f0;padding:7px 12px;border-radius:999px;font-size:12px;display:flex;align-items:center;gap:8px;box-shadow:0 8px 24px rgba(0,0,0,0.4);";
+        document.body.appendChild(pill);
+      }
+      const next = timers[0];
+      const rem = Math.max(0, Number(next.remaining_seconds || 0));
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, "0");
+      pill.style.display = "flex";
+      pill.innerHTML = `<span>⏱ ${escHtml(next.label)} — <strong>${mm}:${ss}</strong>${timers.length > 1 ? ` (+${timers.length - 1})` : ""}</span><button type="button" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:13px;" title="Cancel timer" onclick="cancelActiveTimerFromHud(${next.timer_id})">✕</button>`;
+    } catch (_) {}
+  };
+  poll();
+  _timerHudInterval = setInterval(poll, 10000);
+}
+
+async function cancelActiveTimerFromHud(timerId) {
+  try {
+    await API.post(`/api/runtime/timers/${timerId}/cancel`, {});
+    toast("Timer cancelled", "info");
+    const pill = document.getElementById("clanker-active-timer-pill");
+    if (pill) pill.style.display = "none";
+  } catch (e) {
+    toast(`Could not cancel timer: ${e.message}`, "error");
+  }
 }
 
 const _retryingMessageIds = new Set();
@@ -563,6 +627,16 @@ function renderMarkdown(text) {
     rendered = html.replace(
       /<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g,
       (_, lang, code) => {
+        const lowerLang = (lang || "").toLowerCase();
+        if (lowerLang === "mermaid") {
+          const decoded = code
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&amp;/g, "&");
+          return `<div class="mermaid-block" data-mermaid-source="${escHtml(decoded)}"><pre class="mermaid">${escHtml(decoded)}</pre></div>`;
+        }
         const langLabel = (lang || "CODE").toUpperCase();
 
         return `<pre>
@@ -575,6 +649,11 @@ function renderMarkdown(text) {
           <code class="language-${lang || ''}">${code}</code>
         </pre>`;
       }
+    );
+    // Ensure inline generated images stay responsive inside chat bubbles
+    rendered = rendered.replace(
+      /<img\s+([^>]*?)>/gi,
+      '<img $1 style="max-width:100%;border-radius:10px;margin:8px 0;display:block;border:1px solid rgba(255,255,255,0.12);" loading="lazy">'
     );
   } catch {
     rendered = escHtml(cleaned).replace(/\n/g, "<br>");
@@ -2113,6 +2192,7 @@ async function init() {
 
   try {
     await Promise.allSettled([loadModels(), checkOllamaStatus(), loadConversations(), loadVoices()]);
+    startActiveTimersHudPoll();
   } catch (err) {
     console.warn("Startup initialization warning:", err);
   } finally {

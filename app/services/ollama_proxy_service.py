@@ -215,17 +215,27 @@ class OllamaProxyService:
         for msg in raw_messages:
             role = str(msg.get("role") or "user")
             content = msg.get("content")
+            images_b64: list[str] = []
             if isinstance(content, list):
                 text_parts: list[str] = []
                 for part in content:
-                    if isinstance(part, dict) and part.get("type") == "text":
-                        text_parts.append(str(part.get("text") or ""))
+                    if isinstance(part, dict):
+                        ptype = part.get("type")
+                        if ptype == "text":
+                            text_parts.append(str(part.get("text") or ""))
+                        elif ptype == "image_url":
+                            img_url = part.get("image_url") or {}
+                            url_str = str(img_url.get("url") if isinstance(img_url, dict) else img_url)
+                            if url_str.startswith("data:") and ";base64," in url_str:
+                                images_b64.append(url_str.split(";base64,", 1)[1].strip())
                     elif isinstance(part, str):
                         text_parts.append(part)
                 content = "\n".join(text_parts)
             elif content is None:
                 content = ""
             out_msg: dict[str, Any] = {"role": role, "content": str(content)}
+            if images_b64:
+                out_msg["images"] = images_b64
             if msg.get("tool_calls"):
                 tc_list = []
                 for tc in msg["tool_calls"]:

@@ -6,27 +6,32 @@ SSE session streaming, cancellation, and explicit human-approval resolution.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
 import uuid
-from typing import Literal, Optional
+from pathlib import Path
+from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Header, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.core.database import SessionLocal
 from app.core.logging import get_logger
 from app.runtime.base import ApprovalOutcome
 from app.runtime.dsh_adapter import dsh_runtime_adapter
 from app.runtime.execution_policy import classify_task, probe_deployment_capabilities
 from app.runtime.router import TaskRole, model_router
 from app.runtime.safe_tools import get_system_snapshot
+from app.services.image_gen_service import GENERATED_DIR, image_gen_service
 from app.services.ollama_proxy_service import ollama_proxy_service
 from app.services.ollama_service import ollama_service
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/runtime", tags=["runtime"])
+media_router = APIRouter(prefix="/api/media", tags=["media"])
 
 
 class RuntimeChatRequest(BaseModel):
@@ -51,6 +56,233 @@ class TaskClassifyRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     has_active_workspace: bool = False
     has_attached_docs: bool = False
+
+
+class McpToolCallRequest(BaseModel):
+    tool: str = Field(..., min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    conversation_id: Optional[int] = None
+
+
+def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Optional[int] = None) -> tuple[bool, dict[str, Any]]:
+    """Execute one Clanker capability tool for DeepSeek Harness MCP against live services."""
+    from app.services.memory_service import memory_service
+    from app.services.obsidian_vault_service import obsidian_vault_service
+    from app.services.reminder_service import reminder_service
+    from app.services.web_search_service import web_search_service
+
+    logger.info(f"[MCP] Executing tool='{tool_name}' keys={sorted(args.keys())}")
+    db = SessionLocal()
+    try:
+        if tool_name == "remember_fact":
+            content = str(args.get("content") or "").strip()
+            if not content:
+                return False, {"error": "content is required"}
+            title = str(args.get("title") or content[:48]).strip()
+            category = str(args.get("category") or "memory").strip().lower()
+            folder = "04 - Projects" if category == "project" else "03 - Memory"
+            saved_vault = None
+            if obsidian_vault_service.is_available() and settings.OBSIDIAN_WRITE_ENABLED:
+                try:
+                    existing = obsidian_vault_service.search_notes(title, limit=2)
+                    if existing and existing[0][0].title.lower() == title.lower():
+                        saved_vault = obsidian_vault_service.append_note(existing[0][0].relative_path, f"\n- {content}")
+                    else:
+                        saved_vault = obsidian_vault_service.create_note(
+                            title=title,
+                            content=f"# {title}\n\n- {content}\n",
+                            folder=folder,
+                        )
+                except Exception as exc:
+                    logger.warning(f"[MCP] Obsidian save failed, falling back to SQLite: {exc}")
+            sql_mem = memory_service.remember(db, content=content, tags=category)
+            return True, {
+                "saved": True,
+                "sqlite_id": sql_mem.id,
+                "title": title,
+                "category": category,
+                "vault_note": saved_vault.get("path") if isinstance(saved_vault, dict) else None,
+            }
+
+        if tool_name == "recall_memory":
+            query = str(args.get("query") or "").strip()
+            if not query:
+                return False, {"error": "query is required"}
+            vault_hits = []
+            if obsidian_vault_service.is_available():
+                try:
+                    vault_hits = obsidian_vault_service.search_notes(query, limit=4)
+                except Exception as exc:
+                    logger.warning(f"[MCP] Vault recall warning: {exc}")
+            sql_hits = memory_service.get_relevant(db, query, limit=5)
+            structured = memory_service.format_context_prompt(db, query=query)
+            return True, {
+                "query": query,
+                "vault_notes": [
+                    {
+                        "title": note.title,
+                        "path": note.relative_path,
+                        "score": round(float(score), 2),
+                        "snippet": str(note.summary or note.content or "")[:400],
+                    }
+                    for note, score in vault_hits
+                ],
+                "sqlite_memories": [
+                    {"id": m.id, "tags": getattr(m, "tags", ""), "content": m.content}
+                    for m in sql_hits
+                ],
+                "structured_summary": structured or "",
+            }
+
+        if tool_name == "set_timer":
+            label = str(args.get("label") or "Timer").strip()
+            try:
+                dur_sec = max(1, min(int(args.get("duration_seconds") or 60), 7 * 24 * 3600))
+            except Exception:
+                return False, {"error": "duration_seconds must be a positive integer"}
+            target_dt = datetime.now() + timedelta(seconds=dur_sec)
+            rem = reminder_service.create_reminder(
+                db=db,
+                title=label,
+                category="specific",
+                description=f"Timer ({dur_sec}s) created via DeepSeek Harness",
+                target_time=target_dt,
+                spoken_phrase=f"Timer complete: {label}",
+                action_type="speak",
+            )
+            return True, {
+                "created": True,
+                "timer_id": rem.id,
+                "label": rem.title,
+                "duration_seconds": dur_sec,
+                "target_time": target_dt.isoformat(timespec="seconds"),
+                "status": rem.status,
+            }
+
+        if tool_name == "list_timers":
+            now = datetime.now()
+            rows = reminder_service.list_reminders(db, category="specific", status="active")
+            items = []
+            for r in rows:
+                rem_sec = int((r.target_time - now).total_seconds()) if r.target_time else None
+                items.append(
+                    {
+                        "timer_id": r.id,
+                        "label": r.title,
+                        "target_time": r.target_time.isoformat(timespec="seconds") if r.target_time else None,
+                        "remaining_seconds": rem_sec,
+                        "status": r.status,
+                    }
+                )
+            return True, {"count": len(items), "timers": items}
+
+        if tool_name == "cancel_timer":
+            tid = args.get("timer_id")
+            label = str(args.get("label") or "").strip().lower()
+            if tid is not None:
+                ok = reminder_service.dismiss(db, int(tid))
+                return ok, {"cancelled": ok, "timer_id": int(tid)}
+            if label:
+                rows = reminder_service.list_reminders(db, category="specific", status="active")
+                for r in rows:
+                    if label in r.title.lower():
+                        reminder_service.dismiss(db, r.id)
+                        return True, {"cancelled": True, "timer_id": r.id, "label": r.title}
+                return False, {"cancelled": False, "error": f"No active timer matching '{label}'"}
+            return False, {"error": "Provide timer_id or label"}
+
+        if tool_name == "web_search":
+            query = str(args.get("query") or "").strip()
+            max_res = int(args.get("max_results") or 5)
+            res = web_search_service.search(query, max_results=max_res)
+            return (not bool(res.get("error"))), res
+
+        if tool_name == "read_webpage":
+            url = str(args.get("url") or "").strip()
+            max_chars = int(args.get("max_chars") or 3500)
+            res = web_search_service.fetch_page(url, max_chars=max_chars)
+            return (not bool(res.get("error"))), res
+
+        if tool_name == "generate_image":
+            prompt = str(args.get("prompt") or "").strip()
+            size = str(args.get("size") or "1024x1024").strip()
+            res = image_gen_service.generate(prompt, size=size, conversation_id=conversation_id)
+            return bool(res.get("success")), res
+
+        return False, {"error": f"Unsupported MCP tool: {tool_name}"}
+    except Exception as exc:
+        logger.error(f"[MCP] Tool '{tool_name}' failed: {exc}")
+        return False, {"error": str(exc)}
+    finally:
+        db.close()
+
+
+@router.post("/mcp/call")
+def call_mcp_tool(
+    req: McpToolCallRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Loopback-authenticated MCP tool execution endpoint used by `clanker_mcp_server.py`."""
+    if not ollama_proxy_service.verify_auth(authorization):
+        raise HTTPException(status_code=401, detail="Invalid or missing loopback MCP token.")
+    ok, result = _execute_mcp_tool(req.tool, req.arguments, req.conversation_id)
+    return {"ok": ok, "tool": req.tool, "result": result}
+
+
+@router.get("/timers")
+def list_active_timers():
+    """Return active timed reminders with remaining seconds for lightweight UI HUD display."""
+    _ok, result = _execute_mcp_tool("list_timers", {})
+    return result
+
+
+@router.post("/timers/{timer_id}/cancel")
+def cancel_active_timer(timer_id: int):
+    """Cancel an active timer by ID."""
+    ok, result = _execute_mcp_tool("cancel_timer", {"timer_id": timer_id})
+    if not ok:
+        raise HTTPException(status_code=404, detail=result.get("error") or "Timer not found.")
+    return result
+
+
+@router.get("/capabilities/summary")
+async def capabilities_summary():
+    """Return honest live readiness status for every integrated Clanker V2 capability."""
+    from app.services.obsidian_vault_service import obsidian_vault_service
+    caps = await ollama_proxy_service.probe_model_capabilities(settings.OLLAMA_MODEL)
+    img_status = image_gen_service.get_status()
+    return {
+        "harness_enabled": bool(settings.V2_RUNTIME_ENABLED),
+        "harness_available": dsh_runtime_adapter.is_available(),
+        "primary_model": settings.OLLAMA_MODEL,
+        "model_capabilities": caps,
+        "capabilities": {
+            "image_understanding": {
+                "ready": bool(caps.get("vision")) or bool(settings.DOC_VISION_MODEL),
+                "provider": settings.OLLAMA_MODEL if caps.get("vision") else (settings.DOC_VISION_MODEL or "ocr-fallback"),
+                "vision_native": bool(caps.get("vision")),
+            },
+            "image_generation": img_status,
+            "timers": {"ready": True, "provider": "sqlite+apscheduler"},
+            "memory": {
+                "ready": True,
+                "obsidian_available": obsidian_vault_service.is_available(),
+                "vault_path": str(obsidian_vault_service.get_vault_path()) if obsidian_vault_service.is_available() else None,
+            },
+            "web_search": {"ready": True, "provider": "ddgs+bs4"},
+            "diagrams": {"ready": True, "provider": "mermaid"},
+        },
+    }
+
+
+@media_router.get("/generated/{filename}")
+def serve_generated_image(filename: str):
+    """Safely serve generated image assets stored in `data/generated_images/`."""
+    base = GENERATED_DIR.resolve()
+    target = (base / filename).resolve()
+    if not target.is_relative_to(base) or not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Generated image not found.")
+    return FileResponse(str(target))
 
 
 @router.get("/health")

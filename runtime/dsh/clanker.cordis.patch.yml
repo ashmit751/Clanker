@@ -147,3 +147,18 @@
 - id: approval
   config:
     policy: !!js "(process.env.DSH_PERMISSION_MODE ?? 'workspace-write') === 'danger-full-access' ? 'never' : 'ask'"
+
+# ── Clanker Native Capability MCP Server (Memory, Timers, Web, Image Gen) ──
+- id: mcp-manager
+  config:
+    servers:
+      clanker:
+        transport: stdio
+        command: !!js "process.env.CLANKER_PYTHON || 'python'"
+        args:
+          - !!js "process.env.CLANKER_MCP_SCRIPT || 'app/runtime/clanker_mcp_server.py'"
+        env:
+          CLANKER_GATEWAY_URL: !!js "process.env.CLANKER_GATEWAY_URL || 'http://127.0.0.1:7842'"
+          CLANKER_OLLAMA_KEY: !!js "process.env.CLANKER_OLLAMA_KEY || ''"
+        startupTimeoutMs: 15000
+        toolLoading: eager

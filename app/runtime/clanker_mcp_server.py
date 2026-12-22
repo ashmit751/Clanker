@@ -1,0 +1,213 @@
+"""
+Clanker V2 — Lightweight Stdio MCP Server (Zero Extra Dependencies).
+
+Mounted natively inside DeepSeek Harness (`dsh-mcp-manager`) so the Harness
+agent loop directly invokes Clanker's real existing services:
+- Memory (Obsidian Brain + SQLite): `remember_fact`, `recall_memory`
+- Timers & Reminders (APScheduler + SQLite): `set_timer`, `list_timers`, `cancel_timer`
+- Live Internet Research (DDGS + BeautifulSoup): `web_search`, `read_webpage`
+- Image Generation (configurable backend adapter): `generate_image`
+
+All calls bridge over loopback HTTP (`Authorization: Bearer $CLANKER_OLLAMA_KEY`)
+to the running Clanker FastAPI gateway — zero duplicate schedulers or DB locks!
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+GATEWAY_URL = (os.environ.get("CLANKER_GATEWAY_URL") or "http://127.0.0.1:7842").rstrip("/")
+PROXY_KEY = os.environ.get("CLANKER_OLLAMA_KEY") or ""
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "remember_fact",
+        "description": "Save a user preference, fact, or project detail to persistent Clanker Brain memory.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short topic/note title"},
+                "content": {"type": "string", "description": "Exact fact or preference to remember"},
+                "category": {"type": "string", "description": "memory | project | preference", "default": "memory"},
+            },
+            "required": ["content"],
+        },
+    },
+    {
+        "name": "recall_memory",
+        "description": "Search persistent Obsidian Brain and SQLite memory for saved facts, preferences, or project notes.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "set_timer",
+        "description": "Create a real persistent timer or reminder (seconds, minutes, or hours) that notifies the user.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "label": {"type": "string", "description": "Short label/reminder message"},
+                "duration_seconds": {"type": "integer", "description": "Duration in seconds (e.g. 600 for 10 min)"},
+            },
+            "required": ["label", "duration_seconds"],
+        },
+    },
+    {
+        "name": "list_timers",
+        "description": "List active timers and reminders with remaining time.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "cancel_timer",
+        "description": "Cancel an active timer or reminder by numeric id or label match.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "timer_id": {"type": "integer"},
+                "label": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "web_search",
+        "description": "Search the live internet (DuckDuckGo) for current info, docs, products, or comparisons. Always cite returned URLs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "max_results": {"type": "integer", "default": 5},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "read_webpage",
+        "description": "Fetch readable text content from an http/https webpage URL.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "max_chars": {"type": "integer", "default": 3500},
+            },
+            "required": ["url"],
+        },
+    },
+    {
+        "name": "generate_image",
+        "description": "Generate a real original image using a configured local/API backend. Never fake images with text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "size": {"type": "string", "default": "1024x1024"},
+            },
+            "required": ["prompt"],
+        },
+    },
+]
+
+
+def _call_gateway(tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
+    url = f"{GATEWAY_URL}/api/runtime/mcp/call"
+    payload = json.dumps({"tool": tool_name, "arguments": arguments}).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {PROXY_KEY}",
+    }
+    req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=130) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        ok = bool(data.get("ok", True))
+        result = data.get("result", data)
+        return ok, json.dumps(result, ensure_ascii=False, indent=2)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        return False, json.dumps({"error": f"Gateway HTTP {exc.code}: {body[:400]}"})
+    except Exception as exc:
+        return False, json.dumps({"error": f"Gateway call failed: {exc}"})
+
+
+def _write_frame(msg: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def main() -> None:
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            frame = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        req_id = frame.get("id")
+        method = frame.get("method")
+        params = frame.get("params") or {}
+
+        # Notifications have no id
+        if req_id is None:
+            continue
+
+        if method == "initialize":
+            _write_frame(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "protocolVersion": params.get("protocolVersion") or "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "clanker-mcp", "version": "2.0.0"},
+                    },
+                }
+            )
+        elif method == "ping":
+            _write_frame({"jsonrpc": "2.0", "id": req_id, "result": {}})
+        elif method == "tools/list":
+            _write_frame({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}})
+        elif method == "tools/call":
+            tname = str(params.get("name") or "")
+            targs = params.get("arguments") or {}
+            if not any(t["name"] == tname for t in TOOLS):
+                _write_frame(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "isError": True,
+                            "content": [{"type": "text", "text": f"Unknown Clanker MCP tool: {tname}"}],
+                        },
+                    }
+                )
+                continue
+            ok, text_out = _call_gateway(tname, targs if isinstance(targs, dict) else {})
+            _write_frame(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "isError": not ok,
+                        "content": [{"type": "text", "text": text_out}],
+                    },
+                }
+            )
+        else:
+            _write_frame(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": f"Method not supported: {method}"},
+                }
+            )
+
+
+if __name__ == "__main__":
+    main()

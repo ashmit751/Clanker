@@ -281,17 +281,127 @@ async def send_message(
                     chosen_model = route_info["model"]
                     live_conv = conversation_service.get_conversation(stream_db, conversation_id)
                     existing_msgs = conversation_service.get_messages(stream_db, conversation_id)
+
+                    # Check for attached images (multimodal vision) or documents (RAG excerpts)
+                    attached_image_blocks: list[dict] = []
+                    attached_doc_notes: list[str] = []
+                    if req.document_ids:
+                        import base64
+                        from pathlib import Path as _P
+                        from app.models.document import Document as _Doc
+                        from app.services.document_retrieval_service import document_retrieval_service
+                        img_exts = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+                        for doc_id in req.document_ids:
+                            doc_obj = stream_db.get(_Doc, doc_id)
+                            if not doc_obj:
+                                continue
+                            ext = (doc_obj.file_ext or "").lower()
+                            orig_path = _P(doc_obj.stored_path or "")
+                            if ext in img_exts and orig_path.exists():
+                                try:
+                                    from PIL import Image as _PILImage
+                                    with _PILImage.open(orig_path) as _im:
+                                        _im.verify()
+                                    raw_bytes = orig_path.read_bytes()
+                                    b64 = base64.b64encode(raw_bytes).decode("ascii")
+                                    mime = doc_obj.mime_type or f"image/{ext.lstrip('.')}"
+                                    attached_image_blocks.append({
+                                        "type": "image_url",
+                                        "image_url": {"url": f"data:{mime};base64,{b64}"},
+                                    })
+                                    attached_doc_notes.append(f"[Attached image: {doc_obj.filename}]")
+                                except Exception as img_err:
+                                    attached_doc_notes.append(f"[Image '{doc_obj.filename}' could not be read: {img_err}]")
+                            else:
+                                try:
+                                    hits = document_retrieval_service.search_chunks(stream_db, prompt_clean, document_ids=[doc_id], top_k=4)
+                                    if hits:
+                                        excerpts = "\n".join(f"- [{doc_obj.filename} p.{h.get('page_number', '?')}]: {str(h.get('content', ''))[:400]}" for h in hits)
+                                        attached_doc_notes.append(f"[Document context from {doc_obj.filename}]\n{excerpts}")
+                                except Exception:
+                                    pass
+
+                    # If image(s) are attached, route through vision-capable local model via loopback Ollama proxy
+                    if attached_image_blocks:
+                        from app.services.ollama_proxy_service import ollama_proxy_service
+                        vision_route = await model_router.route(
+                            task_role="general",
+                            requested_model=settings.DOC_VISION_MODEL or None,
+                            require_vision=True,
+                        )
+                        vision_model = vision_route["model"]
+                        if not (vision_route.get("capabilities") or {}).get("vision"):
+                            yield f"data: {json.dumps({'type': 'stage', 'text': 'No vision-capable model detected; using OCR text fallback...'})}\n\n"
+                            try:
+                                ocr_hits = document_retrieval_service.search_chunks(
+                                    stream_db,
+                                    prompt_clean or "text",
+                                    document_ids=req.document_ids,
+                                    top_k=4,
+                                )
+                                if ocr_hits:
+                                    ocr_excerpts = "\n".join(
+                                        f"- [{h.get('filename', 'image')} p.{h.get('page_number', 1)}]: {str(h.get('content', ''))[:600]}"
+                                        for h in ocr_hits
+                                    )
+                                    attached_doc_notes.append(f"[OCR extracted text fallback]\n{ocr_excerpts}")
+                            except Exception:
+                                pass
+                        else:
+                            yield f"data: {json.dumps({'type': 'stage', 'text': f'Analyzing {len(attached_image_blocks)} image(s) with {vision_model}...'})}\n\n"
+                            conversation_service.add_message(
+                                stream_db,
+                                conversation_id,
+                                "user",
+                                prompt_clean + ("\n" + "\n".join(attached_doc_notes) if attached_doc_notes else ""),
+                                checkpoint_id=req.checkpoint_id,
+                            )
+                            user_content = [{"type": "text", "text": prompt_clean}, *attached_image_blocks]
+                            vision_msgs = [
+                                {"role": "system", "content": "You are Clanker. Analyze attached image(s) carefully, read visible text accurately, and answer the user directly. Use Mermaid ```mermaid blocks if a diagram helps explain."},
+                                {"role": "user", "content": user_content},
+                            ]
+                            collected_v: list[str] = []
+                            async for sse_line in ollama_proxy_service.chat_completions_stream({"model": vision_model, "messages": vision_msgs, "max_completion_tokens": 1536}):
+                                if not sse_line.startswith("data: "):
+                                    continue
+                                raw_p = sse_line[6:].strip()
+                                if raw_p == "[DONE]":
+                                    break
+                                try:
+                                    obj = json.loads(raw_p)
+                                except Exception:
+                                    continue
+                                if obj.get("error"):
+                                    yield f"data: {json.dumps({'type': 'error', 'text': obj['error'].get('message', str(obj['error']))})}\n\n"
+                                    break
+                                delta = ((obj.get("choices") or [{}])[0].get("delta") or {})
+                                if delta.get("content"):
+                                    collected_v.append(delta["content"])
+                                    yield f"data: {json.dumps({'type': 'content', 'text': delta['content']})}\n\n"
+                            if collected_v:
+                                conversation_service.add_message(stream_db, conversation_id, "assistant", "".join(collected_v))
+                            yield "data: [DONE]\n\n"
+                            return
+
                     if live_conv and not getattr(live_conv, "session_uid", None):
                         conversation_service.ensure_session_uid(stream_db, conversation_id)
                         live_conv = conversation_service.get_conversation(stream_db, conversation_id)
                     cur_epoch = int(getattr(live_conv, "runtime_epoch", 0) or 0) if live_conv else 0
                     cur_seeded = int(getattr(live_conv, "seeded_epoch", 0) or 0) if live_conv else 0
                     session_key = _dsh_session_key(live_conv) if live_conv else f"conv-{conversation_id}"
+                    effective_user_prompt = prompt_clean
+                    if attached_doc_notes:
+                        effective_user_prompt = "\n\n".join(attached_doc_notes) + "\n\n" + prompt_clean
+                    # Compact hint only when user asks for diagrams/visual explanations
+                    _low_p = prompt_clean.lower()
+                    if any(k in _low_p for k in ("diagram", "flowchart", "architecture diagram", "sequence diagram", "mermaid", "decision tree")):
+                        effective_user_prompt += "\n\n[Format hint: include a valid ```mermaid diagram block that renders directly in chat.]"
                     should_seed = bool(live_conv and cur_epoch > cur_seeded and existing_msgs)
                     dsh_prompt = (
-                        _build_dsh_prompt_with_history(existing_msgs, prompt_clean)
+                        _build_dsh_prompt_with_history(existing_msgs, effective_user_prompt)
                         if should_seed
-                        else prompt_clean
+                        else effective_user_prompt
                     )
                     if should_seed:
                         conversation_service.mark_epoch_seeded(stream_db, conversation_id, cur_epoch)

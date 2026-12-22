@@ -40,6 +40,10 @@ READ_TOOLS: frozenset[str] = frozenset(
         "search_reference_library",
         "read_reference_file",
         "read_image",
+        "recall_memory",
+        "list_timers",
+        "web_search",
+        "read_webpage",
     }
 )
 
@@ -60,6 +64,9 @@ CONTROLLED_WRITE_TOOLS: frozenset[str] = frozenset(
         "create_project",
         "import_project_blueprint",
         "git_commit",
+        "remember_fact",
+        "set_timer",
+        "cancel_timer",
     }
 )
 

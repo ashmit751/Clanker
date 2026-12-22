@@ -98,6 +98,10 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         env["CLANKER_OLLAMA_KEY"] = self.proxy_key
         env["CLANKER_OLLAMA_PROXY_URL"] = self.proxy_url
         env["CLANKER_OLLAMA_MODEL"] = model
+        env["CLANKER_GATEWAY_URL"] = f"http://127.0.0.1:{settings.APP_PORT}"
+        venv_py = self.repo_root / "venv" / "Scripts" / "python.exe"
+        env["CLANKER_PYTHON"] = str(venv_py) if venv_py.exists() else "python"
+        env["CLANKER_MCP_SCRIPT"] = str((self.repo_root / "app" / "runtime" / "clanker_mcp_server.py").resolve())
         return env
 
     async def start(

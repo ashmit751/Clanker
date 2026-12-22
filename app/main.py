@@ -77,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(bonsai_routes.router)
     app.include_router(document_routes.router)
     app.include_router(runtime_routes.router)
+    app.include_router(runtime_routes.media_router)
 
     # Serve static frontend
     static_dir = Path("frontend")
