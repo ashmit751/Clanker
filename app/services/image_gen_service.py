@@ -754,6 +754,12 @@ class ImageGenService:
                         "prompt_id": prompt_id,
                         "error": f"Failed to retrieve image from ComfyUI /view (HTTP {r_img.status_code}).",
                     }
+                # Release ComfyUI VRAM after fetching image so Ollama reloads cleanly on 8 GB GPUs
+                if self._comfy_unload_ollama():
+                    try:
+                        client.post(f"{base}/free", json={"unload_models": True, "free_memory": True}, timeout=5.0)
+                    except Exception:
+                        pass
         except httpx.TimeoutException:
             return {
                 "success": False,
