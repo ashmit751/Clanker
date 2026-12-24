@@ -43,7 +43,7 @@ _STOPWORDS = {
     "what", "when", "where", "which", "who", "how", "why", "into", "onto",
     "then", "than", "their", "there", "these", "those", "does", "did", "use",
     "using", "used", "also", "all", "any", "both", "each", "more", "most",
-    "please", "tell", "explain", "show", "give", "find", "from", "notes",
+    "please", "tell", "explain", "show", "give", "find", "notes",
     "document", "file", "pdf", "docx", "csv",
 }
 
