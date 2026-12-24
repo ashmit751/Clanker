@@ -160,6 +160,7 @@ def test_comfyui_missing_models_and_oom_and_empty_outputs(tmp_path: Path):
     try:
         svc = ImageGenService(output_dir=tmp_path)
         with patch.object(svc, "_comfy_workflow_path", return_value=""), \
+             patch.object(svc, "_comfy_model", return_value=""), \
              patch.object(svc, "_comfy_unload_ollama", return_value=False), \
              patch.object(svc, "_configured_provider", return_value="comfyui"):
             with patch.object(svc, "_comfy_url", return_value=url_empty):
@@ -216,7 +217,8 @@ def test_comfyui_unreachable_and_config_persistence(tmp_path: Path):
     env_file = tmp_path / ".env"
     env_file.write_text("OLLAMA_MODEL=qwen3:8b\nCOMFYUI_URL=http://127.0.0.1:8188\n", encoding="utf-8")
     svc = ImageGenService(output_dir=tmp_path)
-    with patch.object(svc, "_check_http_alive", return_value=False), \
+    with patch.object(svc, "check_comfyui_health", return_value={"url": "http://127.0.0.1:8188", "reachable": False, "ready": False, "checkpoints": [], "selected_checkpoint": None, "error": "ComfyUI is not reachable at http://127.0.0.1:8188."}), \
+         patch.object(svc, "_check_http_alive", return_value=False), \
          patch.object(svc, "_openai_key", return_value=""), \
          patch.object(svc, "_gemini_key", return_value=""):
         res = svc.generate("futuristic city", provider="comfyui")
