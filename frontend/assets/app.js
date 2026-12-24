@@ -650,10 +650,17 @@ function renderMarkdown(text) {
         </pre>`;
       }
     );
-    // Ensure inline generated images stay responsive inside chat bubbles
+    // Ensure inline generated images stay responsive and clickable to open full resolution
     rendered = rendered.replace(
       /<img\s+([^>]*?)>/gi,
-      '<img $1 style="max-width:100%;border-radius:10px;margin:8px 0;display:block;border:1px solid rgba(255,255,255,0.12);" loading="lazy">'
+      (full, attrs) => {
+        const srcMatch = attrs.match(/src="([^"]+)"/i);
+        const imgTag = `<img ${attrs} style="max-width:100%;border-radius:10px;margin:8px 0;display:block;border:1px solid rgba(255,255,255,0.12);cursor:zoom-in;" loading="lazy">`;
+        if (srcMatch && srcMatch[1]) {
+          return `<a href="${srcMatch[1]}" target="_blank" rel="noopener noreferrer" title="Open full image" style="display:inline-block;max-width:100%;">${imgTag}</a>`;
+        }
+        return imgTag;
+      }
     );
   } catch {
     rendered = escHtml(cleaned).replace(/\n/g, "<br>");
