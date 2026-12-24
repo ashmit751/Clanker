@@ -67,3 +67,12 @@ def test_reference_library_dir_honors_explicit_config(tmp_path: Path):
     s = Settings(_env_file=None, REFERENCE_LIBRARY_DIR=str(target))
     assert s.get_reference_library_dir() == target.resolve()
     assert target.exists()
+
+
+def test_reference_routes_no_duplicate_search_route():
+    paths = [
+        (r.path, tuple(sorted(getattr(r, "methods", set()))))
+        for r in app.routes
+        if getattr(r, "path", "") == "/api/references/search"
+    ]
+    assert len(paths) == 1

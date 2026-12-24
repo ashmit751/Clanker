@@ -145,28 +145,6 @@ def delete_repository(
     return {"success": True, "repo_id": repo_id, "deleted_files": delete_files}
 
 
-@router.get("/search")
-def search_references(
-    q: str = Query(..., description="Keywords, code symbols, or architectural pattern"),
-    framework: Optional[str] = Query(None, description="Filter by framework"),
-    language: Optional[str] = Query(None, description="Filter by programming language"),
-    category: Optional[str] = Query(None, description="Filter by snippet category"),
-    limit: int = Query(6, ge=1, le=20, description="Max results"),
-) -> List[Dict[str, Any]]:
-    """Search code snippets and architectural patterns across reference repositories."""
-    try:
-        return reference_library_service.search_references(
-            query=q,
-            framework=framework,
-            language=language,
-            category=category,
-            limit=limit,
-        )
-    except Exception as e:
-        logger.error(f"Search failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 @router.get("/file")
 def read_reference_file(
     repo_id: str = Query(..., description="Repository ID"),
