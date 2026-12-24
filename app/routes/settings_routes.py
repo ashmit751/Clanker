@@ -104,11 +104,19 @@ def get_ollama_settings():
 
 @router.patch("/ollama")
 def update_ollama_settings(req: OllamaSettingsUpdate):
-    if req.host:
-        settings.OLLAMA_HOST = req.host
-    if req.model:
-        settings.OLLAMA_MODEL = req.model
-    if req.timeout:
+    from urllib.parse import urlparse
+
+    if req.host is not None:
+        host = req.host.strip()
+        parsed = urlparse(host)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise HTTPException(status_code=400, detail="OLLAMA_HOST must be a valid http:// or https:// URL.")
+        settings.OLLAMA_HOST = host
+    if req.model is not None and req.model.strip():
+        settings.OLLAMA_MODEL = req.model.strip()
+    if req.timeout is not None:
+        if req.timeout < 1 or req.timeout > 600:
+            raise HTTPException(status_code=400, detail="OLLAMA_TIMEOUT must be between 1 and 600 seconds.")
         settings.OLLAMA_TIMEOUT = req.timeout
     return {"host": settings.OLLAMA_HOST, "model": settings.OLLAMA_MODEL, "timeout": settings.OLLAMA_TIMEOUT}
 

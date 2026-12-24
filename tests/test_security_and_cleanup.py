@@ -51,3 +51,13 @@ def test_reference_git_clone_rejects_unsafe_urls(bad_git_url: str):
             reference_library_service.add_repository_by_url(bad_git_url)
         mock_run.assert_not_called()
 
+
+def test_settings_ollama_patch_validates_host_and_timeout():
+    client = TestClient(app)
+    r_bad_host = client.patch("/api/settings/ollama", json={"host": "file:///etc/passwd"})
+    assert r_bad_host.status_code == 400
+    r_bad_timeout = client.patch("/api/settings/ollama", json={"timeout": 0})
+    assert r_bad_timeout.status_code == 400
+    r_huge_timeout = client.patch("/api/settings/ollama", json={"timeout": 9999})
+    assert r_huge_timeout.status_code == 400
+
