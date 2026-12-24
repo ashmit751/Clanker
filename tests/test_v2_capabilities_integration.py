@@ -74,7 +74,8 @@ def test_ollama_proxy_translates_image_url_to_images_b64():
 
 def test_image_gen_honest_blocker_when_unconfigured(tmp_path: Path):
     svc = ImageGenService(output_dir=tmp_path)
-    with patch.object(svc, "_check_http_alive", return_value=False), \
+    with patch.object(svc, "check_comfyui_health", return_value={"url": "http://127.0.0.1:8188", "reachable": False, "ready": False, "checkpoints": [], "selected_checkpoint": None, "error": "ComfyUI is not reachable"}), \
+         patch.object(svc, "_check_http_alive", return_value=False), \
          patch.object(svc, "_openai_key", return_value=""), \
          patch.object(svc, "_gemini_key", return_value=""), \
          patch.object(svc, "_configured_provider", return_value="auto"):

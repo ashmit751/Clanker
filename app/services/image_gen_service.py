@@ -613,7 +613,7 @@ class ImageGenService:
                 )
                 model_label = self._comfy_model() or Path(wf_path).name
             else:
-                if not selected_ckpt:
+                if not health["checkpoints"]:
                     return {
                         "success": False,
                         "status": "missing_models",
@@ -623,7 +623,7 @@ class ImageGenService:
                             "and no COMFYUI_WORKFLOW_PATH is configured."
                         ),
                     }
-                if health["checkpoints"] and selected_ckpt not in health["checkpoints"]:
+                if selected_ckpt not in health["checkpoints"]:
                     return {
                         "success": False,
                         "status": "missing_models",
