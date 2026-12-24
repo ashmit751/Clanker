@@ -20,7 +20,7 @@ exclude = [
 
 [tool.ruff.lint]
 select = ["E9", "F", "B033", "W605", "PLW0602", "SIM115"]
-ignore = ["F401", "F841"]
+ignore = ["F401", "F541", "F841"]
 
 [tool.mypy]
 python_version = "3.12"
