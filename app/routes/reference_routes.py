@@ -66,7 +66,7 @@ def list_repositories() -> List[Dict[str, Any]]:
 
 @router.post("/repos/add")
 def add_repository(req: AddRepoRequest) -> Dict[str, Any]:
-    """Clone and index a public GitHub repository into the isolated reference library on E:\AI\references."""
+    r"""Clone and index a public GitHub repository into the isolated reference library on E:\AI\references."""
     try:
         return reference_library_service.add_repository_by_url(
             url=req.git_url,

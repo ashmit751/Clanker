@@ -590,13 +590,20 @@ This repository serves as an architectural benchmark and implementation referenc
         custom_name: Optional[str] = None,
         category: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """
+        r"""
         Clone a public Git repository into the reference library under E:\AI\references\<category>
         and build its search index and Brain documentation.
         """
+        from urllib.parse import urlparse
+
         clean_url = url.strip()
         if not clean_url:
             raise ValueError("Repository URL cannot be empty.")
+        if clean_url.startswith("-") or any(ch.isspace() for ch in clean_url):
+            raise ValueError("Invalid repository URL.")
+        parsed_url = urlparse(clean_url)
+        if parsed_url.scheme not in ("https", "http") or not parsed_url.hostname:
+            raise ValueError("Only http:// and https:// Git repository URLs are allowed.")
 
         # Determine safe folder name
         repo_name = custom_name.strip() if custom_name else ""
@@ -624,8 +631,8 @@ This repository serves as an architectural benchmark and implementation referenc
             raise FileExistsError(f"Reference repository '{repo_name}' already exists locally in category '{chosen_cat}'.")
 
         logger.info(f"Cloning reference repository from '{clean_url}' into '{resolved}'...")
-        # Clone with depth 1 for maximum speed and minimal disk space
-        cmd = ["git", "clone", "--depth", "1", clean_url, str(resolved)]
+        # Clone with depth 1 for maximum speed and minimal disk space (`--` blocks option injection)
+        cmd = ["git", "clone", "--depth", "1", "--", clean_url, str(resolved)]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if proc.returncode != 0:
             if resolved.exists():

@@ -33,3 +33,21 @@ def test_fetch_page_blocks_ssrf_and_internal_urls(bad_url: str):
     res = web_search_service.fetch_page(bad_url)
     assert "error" in res
 
+
+@pytest.mark.parametrize(
+    "bad_git_url",
+    [
+        "",
+        "file:///C:/Windows/System32",
+        "ext::sh -c id",
+        "-uext::evil",
+        "--upload-pack=evil https://github.com/a/b.git",
+        "ssh://git@github.com/a/b.git",
+    ],
+)
+def test_reference_git_clone_rejects_unsafe_urls(bad_git_url: str):
+    with patch("app.services.reference_library_service.subprocess.run") as mock_run:
+        with pytest.raises(ValueError):
+            reference_library_service.add_repository_by_url(bad_git_url)
+        mock_run.assert_not_called()
+
