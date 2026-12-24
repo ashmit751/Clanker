@@ -283,6 +283,22 @@ class ImageGenConfigRequest(BaseModel):
     comfyui_unload_ollama: Optional[bool] = None
 
 
+@router.get("/gpu/status")
+def get_gpu_resource_status(refresh: bool = False):
+    """Return live GPU temp, utilization, VRAM, RAM, memory pressure, and FIFO queue state."""
+    from app.services.gpu_resource_manager import gpu_resource_manager
+
+    return gpu_resource_manager.get_status(force_refresh=refresh)
+
+
+@router.post("/gpu/release")
+def release_gpu_resources():
+    """Gracefully unload cached Ollama and ComfyUI models from GPU VRAM."""
+    from app.services.gpu_resource_manager import gpu_resource_manager
+
+    return gpu_resource_manager.release_all()
+
+
 @router.get("/brain/maintenance")
 def get_brain_maintenance():
     """Return read-only Obsidian Brain health report (duplicates, broken wikilinks, stale checkpoints)."""

@@ -102,6 +102,8 @@ def main():
         env = os.environ.copy()
         if not env.get("OLLAMA_MODELS") and Path("E:/OllamaModels").exists():
             env["OLLAMA_MODELS"] = "E:\\OllamaModels"
+        env.setdefault("OLLAMA_NUM_PARALLEL", "1")
+        env.setdefault("OLLAMA_MAX_LOADED_MODELS", "1")
         detected_ollama = shutil.which("ollama")
         ollama_cmd = [detected_ollama, "serve"] if detected_ollama else ["ollama", "serve"]
         subprocess.Popen(

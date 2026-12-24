@@ -127,7 +127,7 @@ class HardwareService:
         try:
             cmd = [
                 "nvidia-smi",
-                "--query-gpu=name,memory.total,memory.free,driver_version,temperature.gpu",
+                "--query-gpu=name,memory.total,memory.used,memory.free,driver_version,temperature.gpu,utilization.gpu",
                 "--format=csv,noheader,nounits",
             ]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
@@ -136,18 +136,22 @@ class HardwareService:
                 lines = res.stdout.strip().splitlines()
                 for idx, line in enumerate(lines):
                     parts = [p.strip() for p in line.split(",")]
-                    if len(parts) >= 4:
+                    if len(parts) >= 5:
                         name = parts[0]
                         try:
                             total_mb = float(parts[1])
-                            free_mb = float(parts[2])
-                            driver_ver = parts[3]
-                            temp = float(parts[4]) if len(parts) >= 5 and parts[4].replace(".", "").isdigit() else None
+                            used_mb = float(parts[2])
+                            free_mb = float(parts[3])
+                            driver_ver = parts[4]
+                            temp = float(parts[5]) if len(parts) >= 6 and parts[5].replace(".", "").isdigit() else None
+                            util_pct = float(parts[6]) if len(parts) >= 7 and parts[6].replace(".", "").isdigit() else None
                         except (ValueError, IndexError):
                             total_mb = 0.0
+                            used_mb = 0.0
                             free_mb = 0.0
-                            driver_ver = parts[3] if len(parts) > 3 else "Unknown"
+                            driver_ver = parts[4] if len(parts) > 4 else "Unknown"
                             temp = None
+                            util_pct = None
 
                         total_gb = round(total_mb / 1024.0, 2)
                         free_gb = round(free_mb / 1024.0, 2)
@@ -158,10 +162,13 @@ class HardwareService:
                             "model": name,
                             "vram_total_mb": total_mb,
                             "vram_total_gb": total_gb,
+                            "vram_used_mb": used_mb,
+                            "vram_used_gb": round(used_mb / 1024.0, 2),
                             "vram_free_mb": free_mb,
                             "vram_free_gb": free_gb,
                             "driver_version": driver_ver,
                             "temperature_c": temp,
+                            "utilization_pct": util_pct,
                             "cuda_supported": True,
                         })
         except Exception as e:

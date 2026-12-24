@@ -77,9 +77,20 @@ class Settings(BaseSettings):
     COMFYUI_TIMEOUT: int = 180
     COMFYUI_STEPS: int = 20
     COMFYUI_UNLOAD_OLLAMA: bool = True
+    COMFYUI_RESERVE_VRAM_GB: float = 1.0
     A1111_URL: str = "http://127.0.0.1:7860"
     OPENAI_API_KEY: str = ""
     GEMINI_API_KEY: str = ""
+
+    # Conservative GPU Resource Management (RTX 5060 8 GB / 16 GB RAM; never modifies driver/clocks/voltage)
+    GPU_SINGLE_SLOT_ENABLED: bool = True
+    GPU_VRAM_RESERVE_MB: int = 1024
+    GPU_QUEUE_TIMEOUT_S: int = 240
+    GPU_RELEASE_COMFY_AFTER_JOB: bool = True
+    GPU_UNLOAD_OLLAMA_FOR_IMAGE: bool = True
+    GPU_HIGH_PRESSURE_RAM_GB: float = 2.0
+    OLLAMA_NUM_PARALLEL: int = 1
+    OLLAMA_MAX_LOADED_MODELS: int = 1
 
     def get_reference_library_dir(self) -> Path:
         configured = (self.REFERENCE_LIBRARY_DIR or "").strip()

@@ -651,115 +651,109 @@ class ImageGenService:
                 "error": str(exc),
             }
 
-        if self._comfy_unload_ollama():
-            self._unload_ollama_for_vram()
+        from app.services.gpu_resource_manager import gpu_resource_manager
 
         client_id = f"clanker-{uuid.uuid4().hex[:8]}"
         timeout_s = self._comfy_timeout()
 
         try:
-            with httpx.Client(timeout=30.0) as client:
-                r_sub = client.post(f"{base}/prompt", json={"prompt": workflow, "client_id": client_id})
-                if r_sub.status_code >= 400:
-                    body = r_sub.text[:800]
-                    status_code = "workflow_invalid"
-                    if "ckpt_name" in body or "not in" in body.lower():
-                        status_code = "missing_models"
-                    return {
-                        "success": False,
-                        "status": status_code,
-                        "provider": "comfyui",
-                        "error": f"ComfyUI rejected workflow (HTTP {r_sub.status_code}): {body}",
-                    }
-                sub_data = r_sub.json()
-                node_errors = sub_data.get("node_errors")
-                if node_errors:
-                    return {
-                        "success": False,
-                        "status": "workflow_invalid",
-                        "provider": "comfyui",
-                        "error": f"ComfyUI workflow node validation failed: {json.dumps(node_errors)[:600]}",
-                    }
-                prompt_id = str(sub_data.get("prompt_id") or "").strip()
-                if not prompt_id:
-                    return {
-                        "success": False,
-                        "status": "generation_failed",
-                        "provider": "comfyui",
-                        "error": "ComfyUI accepted request but returned no prompt_id.",
-                    }
+            with gpu_resource_manager.acquire_sync("comfyui", f"img:{width}x{height}:{run_steps}s"):
+                with httpx.Client(timeout=30.0) as client:
+                    r_sub = client.post(f"{base}/prompt", json={"prompt": workflow, "client_id": client_id})
+                    if r_sub.status_code >= 400:
+                        body = r_sub.text[:800]
+                        status_code = "workflow_invalid"
+                        if "ckpt_name" in body or "not in" in body.lower():
+                            status_code = "missing_models"
+                        return {
+                            "success": False,
+                            "status": status_code,
+                            "provider": "comfyui",
+                            "error": f"ComfyUI rejected workflow (HTTP {r_sub.status_code}): {body}",
+                        }
+                    sub_data = r_sub.json()
+                    node_errors = sub_data.get("node_errors")
+                    if node_errors:
+                        return {
+                            "success": False,
+                            "status": "workflow_invalid",
+                            "provider": "comfyui",
+                            "error": f"ComfyUI workflow node validation failed: {json.dumps(node_errors)[:600]}",
+                        }
+                    prompt_id = str(sub_data.get("prompt_id") or "").strip()
+                    if not prompt_id:
+                        return {
+                            "success": False,
+                            "status": "generation_failed",
+                            "provider": "comfyui",
+                            "error": "ComfyUI accepted request but returned no prompt_id.",
+                        }
 
-                logger.info(f"[ImageGen] ComfyUI job submitted: prompt_id={prompt_id}, model={model_label}, {width}x{height}, steps={run_steps}")
-                deadline = time.monotonic() + timeout_s
-                entry: Optional[dict[str, Any]] = None
-                while time.monotonic() < deadline:
-                    r_hist = client.get(f"{base}/history/{prompt_id}", timeout=10.0)
-                    if r_hist.status_code == 200:
-                        hist = r_hist.json()
-                        if prompt_id in hist:
-                            entry = hist[prompt_id]
-                            st = entry.get("status") or {}
-                            if st.get("status_str") == "error":
-                                err_detail = json.dumps(st.get("messages") or st)[:800]
-                                code = "insufficient_resources" if _is_oom_error(err_detail) else "generation_failed"
-                                return {
-                                    "success": False,
-                                    "status": code,
-                                    "provider": "comfyui",
-                                    "prompt_id": prompt_id,
-                                    "error": f"ComfyUI execution failed: {err_detail}",
-                                }
-                            if entry.get("outputs"):
-                                break
-                    time.sleep(0.5)
-                else:
-                    return {
-                        "success": False,
-                        "status": "generation_timeout",
-                        "provider": "comfyui",
-                        "prompt_id": prompt_id,
-                        "error": f"ComfyUI generation timed out after {int(timeout_s)}s (prompt_id={prompt_id}).",
-                    }
+                    logger.info(f"[ImageGen] ComfyUI job submitted: prompt_id={prompt_id}, model={model_label}, {width}x{height}, steps={run_steps}")
+                    deadline = time.monotonic() + timeout_s
+                    entry: Optional[dict[str, Any]] = None
+                    while time.monotonic() < deadline:
+                        r_hist = client.get(f"{base}/history/{prompt_id}", timeout=10.0)
+                        if r_hist.status_code == 200:
+                            hist = r_hist.json()
+                            if prompt_id in hist:
+                                entry = hist[prompt_id]
+                                st = entry.get("status") or {}
+                                if st.get("status_str") == "error":
+                                    err_detail = json.dumps(st.get("messages") or st)[:800]
+                                    code = "insufficient_resources" if _is_oom_error(err_detail) else "generation_failed"
+                                    return {
+                                        "success": False,
+                                        "status": code,
+                                        "provider": "comfyui",
+                                        "prompt_id": prompt_id,
+                                        "error": f"ComfyUI execution failed: {err_detail}",
+                                    }
+                                if entry.get("outputs"):
+                                    break
+                        time.sleep(0.5)
+                    else:
+                        return {
+                            "success": False,
+                            "status": "generation_timeout",
+                            "provider": "comfyui",
+                            "prompt_id": prompt_id,
+                            "error": f"ComfyUI generation timed out after {int(timeout_s)}s (prompt_id={prompt_id}).",
+                        }
 
-                # Extract first generated image from SaveImage outputs
-                img_ref: Optional[dict[str, Any]] = None
-                for node_out in (entry.get("outputs") or {}).values():
-                    images = node_out.get("images") or []
-                    if images:
-                        img_ref = images[0]
-                        break
-                if not img_ref or not img_ref.get("filename"):
-                    return {
-                        "success": False,
-                        "status": "retrieval_failed",
-                        "provider": "comfyui",
-                        "prompt_id": prompt_id,
-                        "error": "ComfyUI completed, but produced no output images (ensure workflow contains a SaveImage node).",
-                    }
+                    # Extract first generated image from SaveImage outputs
+                    img_ref: Optional[dict[str, Any]] = None
+                    for node_out in (entry.get("outputs") or {}).values():
+                        images = node_out.get("images") or []
+                        if images:
+                            img_ref = images[0]
+                            break
+                    if not img_ref or not img_ref.get("filename"):
+                        return {
+                            "success": False,
+                            "status": "retrieval_failed",
+                            "provider": "comfyui",
+                            "prompt_id": prompt_id,
+                            "error": "ComfyUI completed, but produced no output images (ensure workflow contains a SaveImage node).",
+                        }
 
-                r_img = client.get(
-                    f"{base}/view",
-                    params={
-                        "filename": img_ref["filename"],
-                        "subfolder": img_ref.get("subfolder", ""),
-                        "type": img_ref.get("type", "output"),
-                    },
-                    timeout=30.0,
-                )
-                if r_img.status_code != 200 or not r_img.content:
-                    return {
-                        "success": False,
-                        "status": "retrieval_failed",
-                        "provider": "comfyui",
-                        "prompt_id": prompt_id,
-                        "error": f"Failed to retrieve image from ComfyUI /view (HTTP {r_img.status_code}).",
-                    }
-                # Release ComfyUI VRAM after fetching image so Ollama reloads cleanly on 8 GB GPUs
-                if self._comfy_unload_ollama():
-                    try:
-                        client.post(f"{base}/free", json={"unload_models": True, "free_memory": True}, timeout=5.0)
-                    except Exception:
-                        pass
+                    r_img = client.get(
+                        f"{base}/view",
+                        params={
+                            "filename": img_ref["filename"],
+                            "subfolder": img_ref.get("subfolder", ""),
+                            "type": img_ref.get("type", "output"),
+                        },
+                        timeout=30.0,
+                    )
+                    if r_img.status_code != 200 or not r_img.content:
+                        return {
+                            "success": False,
+                            "status": "retrieval_failed",
+                            "provider": "comfyui",
+                            "prompt_id": prompt_id,
+                            "error": f"Failed to retrieve image from ComfyUI /view (HTTP {r_img.status_code}).",
+                        }
         except httpx.TimeoutException:
             return {
                 "success": False,

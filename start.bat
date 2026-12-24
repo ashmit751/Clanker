@@ -10,8 +10,10 @@ echo   CLANKER — ADVANCED LOCAL AI DESKTOP ASSISTANT
 echo ============================================================
 echo.
 
-REM ── Set Ollama model path (only default if not already set) ──
+REM ── Conservative Ollama & GPU defaults (single model, 1 parallel request) ──
 if not defined OLLAMA_MODELS if exist "E:\OllamaModels" set "OLLAMA_MODELS=E:\OllamaModels"
+if not defined OLLAMA_NUM_PARALLEL set "OLLAMA_NUM_PARALLEL=1"
+if not defined OLLAMA_MAX_LOADED_MODELS set "OLLAMA_MAX_LOADED_MODELS=1"
 
 REM ── Check/Start Ollama ───────────────────────────────────────
 echo [1/3] Verifying Ollama service...

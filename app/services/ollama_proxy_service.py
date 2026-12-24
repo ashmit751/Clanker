@@ -331,14 +331,17 @@ class OllamaProxyService:
 
     async def chat_completions_complete(self, req_body: dict[str, Any]) -> dict[str, Any]:
         """Execute a non-streaming OpenAI Chat Completions call through Ollama."""
+        from app.services.gpu_resource_manager import gpu_resource_manager
+
         model, payload = self._build_ollama_payload(req_body, stream=False)
-        await ollama_service._ensure_vram_headroom(model)
-        client = ollama_service._get_client()
-        started = time.perf_counter()
-        resp = await client.post("/api/chat", json=payload)
-        if resp.status_code >= 400:
-            raise OllamaError(f"Ollama error ({resp.status_code}): {resp.text}")
-        data = resp.json()
+        async with gpu_resource_manager.acquire_async("ollama", f"chat:{model}"):
+            await ollama_service._ensure_vram_headroom(model)
+            client = ollama_service._get_client()
+            started = time.perf_counter()
+            resp = await client.post("/api/chat", json=payload)
+            if resp.status_code >= 400:
+                raise OllamaError(f"Ollama error ({resp.status_code}): {resp.text}")
+            data = resp.json()
         msg = data.get("message") or {}
         tool_calls = self._convert_tool_calls_to_openai(msg.get("tool_calls") or [])
         prompt_tokens = int(data.get("prompt_eval_count") or 0)
@@ -384,9 +387,9 @@ class OllamaProxyService:
 
     async def chat_completions_stream(self, req_body: dict[str, Any]) -> AsyncIterator[str]:
         """Yield OpenAI SSE chunks (`data: {...}\\n\\n`) streamed live from Ollama."""
+        from app.services.gpu_resource_manager import gpu_resource_manager
+
         model, payload = self._build_ollama_payload(req_body, stream=True)
-        await ollama_service._ensure_vram_headroom(model)
-        client = ollama_service._get_client()
         completion_id = f"chatcmpl-{secrets.token_hex(8)}"
         created = int(time.time())
         started = time.perf_counter()
@@ -395,88 +398,91 @@ class OllamaProxyService:
         include_usage = bool((req_body.get("stream_options") or {}).get("include_usage"))
 
         try:
-            async with client.stream("POST", "/api/chat", json=payload) as resp:
-                if resp.status_code >= 400:
-                    err_bytes = await resp.aread()
-                    err_msg = err_bytes.decode("utf-8", errors="replace") or f"HTTP {resp.status_code}"
-                    err_payload = {"error": {"message": f"Ollama error ({resp.status_code}): {err_msg}", "type": "server_error"}}
-                    yield f"data: {json.dumps(err_payload)}\n\n"
-                    yield "data: [DONE]\n\n"
-                    return
-
-                async for line in resp.aiter_lines():
-                    if not line:
-                        continue
-                    try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-
-                    msg = chunk.get("message") or {}
-                    delta: dict[str, Any] = {}
-                    thinking = msg.get("thinking")
-                    content = msg.get("content")
-                    raw_calls = msg.get("tool_calls") or []
-
-                    if (thinking or content or raw_calls) and ttft_s is None:
-                        ttft_s = time.perf_counter() - started
-                    if thinking:
-                        delta["reasoning_content"] = thinking
-                        await self._emit_token("thinking", thinking)
-                    if content:
-                        delta["content"] = content
-                        await self._emit_token("content", content)
-                    if raw_calls:
-                        oa_calls = self._convert_tool_calls_to_openai(raw_calls, tool_call_count)
-                        tool_call_count += len(oa_calls)
-                        delta["tool_calls"] = oa_calls
-
-                    if delta:
-                        event = {
-                            "id": completion_id,
-                            "object": "chat.completion.chunk",
-                            "created": created,
-                            "model": model,
-                            "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
-                        }
-                        yield f"data: {json.dumps(event)}\n\n"
-
-                    if chunk.get("done"):
-                        prompt_tokens = int(chunk.get("prompt_eval_count") or 0)
-                        completion_tokens = int(chunk.get("eval_count") or 0)
-                        telemetry_service.record_inference(
-                            model=model,
-                            total_duration_s=(chunk.get("total_duration") or 0) / 1e9 or (time.perf_counter() - started),
-                            prompt_eval_duration_s=(chunk.get("prompt_eval_duration") or 0) / 1e9,
-                            prompt_eval_count=prompt_tokens,
-                            eval_duration_s=(chunk.get("eval_duration") or 0) / 1e9,
-                            eval_count=completion_tokens,
-                            ttft_s=ttft_s if ttft_s is not None else (time.perf_counter() - started),
-                            load_duration_s=(chunk.get("load_duration") or 0) / 1e9,
-                            context_tokens=payload["options"].get("num_ctx"),
-                        )
-                        final_event: dict[str, Any] = {
-                            "id": completion_id,
-                            "object": "chat.completion.chunk",
-                            "created": created,
-                            "model": model,
-                            "choices": [
-                                {
-                                    "index": 0,
-                                    "delta": {},
-                                    "finish_reason": "tool_calls" if tool_call_count > 0 else "stop",
-                                }
-                            ],
-                        }
-                        if include_usage:
-                            final_event["usage"] = {
-                                "prompt_tokens": prompt_tokens,
-                                "completion_tokens": completion_tokens,
-                                "total_tokens": prompt_tokens + completion_tokens,
-                            }
-                        yield f"data: {json.dumps(final_event)}\n\n"
+            async with gpu_resource_manager.acquire_async("ollama", f"stream:{model}"):
+                await ollama_service._ensure_vram_headroom(model)
+                client = ollama_service._get_client()
+                async with client.stream("POST", "/api/chat", json=payload) as resp:
+                    if resp.status_code >= 400:
+                        err_bytes = await resp.aread()
+                        err_msg = err_bytes.decode("utf-8", errors="replace") or f"HTTP {resp.status_code}"
+                        err_payload = {"error": {"message": f"Ollama error ({resp.status_code}): {err_msg}", "type": "server_error"}}
+                        yield f"data: {json.dumps(err_payload)}\n\n"
                         yield "data: [DONE]\n\n"
                         return
+
+                    async for line in resp.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+
+                        msg = chunk.get("message") or {}
+                        delta: dict[str, Any] = {}
+                        thinking = msg.get("thinking")
+                        content = msg.get("content")
+                        raw_calls = msg.get("tool_calls") or []
+
+                        if (thinking or content or raw_calls) and ttft_s is None:
+                            ttft_s = time.perf_counter() - started
+                        if thinking:
+                            delta["reasoning_content"] = thinking
+                            await self._emit_token("thinking", thinking)
+                        if content:
+                            delta["content"] = content
+                            await self._emit_token("content", content)
+                        if raw_calls:
+                            oa_calls = self._convert_tool_calls_to_openai(raw_calls, tool_call_count)
+                            tool_call_count += len(oa_calls)
+                            delta["tool_calls"] = oa_calls
+
+                        if delta:
+                            event = {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": model,
+                                "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+                            }
+                            yield f"data: {json.dumps(event)}\n\n"
+
+                        if chunk.get("done"):
+                            prompt_tokens = int(chunk.get("prompt_eval_count") or 0)
+                            completion_tokens = int(chunk.get("eval_count") or 0)
+                            telemetry_service.record_inference(
+                                model=model,
+                                total_duration_s=(chunk.get("total_duration") or 0) / 1e9 or (time.perf_counter() - started),
+                                prompt_eval_duration_s=(chunk.get("prompt_eval_duration") or 0) / 1e9,
+                                prompt_eval_count=prompt_tokens,
+                                eval_duration_s=(chunk.get("eval_duration") or 0) / 1e9,
+                                eval_count=completion_tokens,
+                                ttft_s=ttft_s if ttft_s is not None else (time.perf_counter() - started),
+                                load_duration_s=(chunk.get("load_duration") or 0) / 1e9,
+                                context_tokens=payload["options"].get("num_ctx"),
+                            )
+                            final_event: dict[str, Any] = {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": model,
+                                "choices": [
+                                    {
+                                        "index": 0,
+                                        "delta": {},
+                                        "finish_reason": "tool_calls" if tool_call_count > 0 else "stop",
+                                    }
+                                ],
+                            }
+                            if include_usage:
+                                final_event["usage"] = {
+                                    "prompt_tokens": prompt_tokens,
+                                    "completion_tokens": completion_tokens,
+                                    "total_tokens": prompt_tokens + completion_tokens,
+                                }
+                            yield f"data: {json.dumps(final_event)}\n\n"
+                            yield "data: [DONE]\n\n"
+                            return
         except httpx.ConnectError:
             err_payload = {"error": {"message": "Cannot connect to Ollama at " + ollama_service.host, "type": "connection_error"}}
             yield f"data: {json.dumps(err_payload)}\n\n"
