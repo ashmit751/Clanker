@@ -44,7 +44,7 @@ _EXPLAIN_OR_META_PATTERNS = (
     r"\bwhat(?:'s| is)\s+(?:wrong\s+with|in|inside|shown\s+in|depicted\s+in)\s+(?:this|the)\s+(?:image|picture|photo|screenshot|diagram)\b",
     r"\b(?:analyse|analyze|inspect|review|critique|read|ocr|extract\s+text\s+from)\s+(?:this|the|my|uploaded)\s*(?:uploaded\s+)?(?:image|picture|photo|screenshot|diagram|sketch)?\b",
     r"\bfeedback\s+on\s+(?:this|the|my)\s+(?:image|picture|design|logo|poster)\b",
-    r"\b(?:write|give|show)\s+(?:me\s+)?(?:python|js|javascript|html|css|code|a\s+script)\s+(?:to|that)\s+(?:generate|create|draw|render)\b",
+    r"\b(?:write|give|show)\s+(?:me\s+)?(?:(?:python|js|javascript|html|css|c\+\+|rust|go)\s+)?(?:code|a\s+script)\s+(?:to|that)\s+(?:generate|create|draw|render)\b",
 )
 
 _DIAGRAM_PATTERNS = (
