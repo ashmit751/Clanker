@@ -1,30 +1,19 @@
 {
-  "dependencies": {
-    "chalk": "^6.0.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
-  "devDependencies": {
-    "react-scripts": "^0.0.0"
-  },
-  "name": "clanker-my-shot-on-jarvis-",
-  "version": "1.0.0",
-  "description": "> Like Jarvis from Iron Man, but yours. Private, local, and actually useful.",
-  "main": "hello.js",
-  "directories": {
-    "test": "tests"
-  },
+  "name": "clanker",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Local-first AI desktop assistant powered by DeepSeek Harness, Ollama, and FastAPI.",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "check:frontend": "node --check frontend/assets/app.js && node --check frontend/assets/documents.js && node --check frontend/assets/automation.js",
+    "test": "npm run check:frontend",
+    "runtime:install": "npm --prefix runtime/dsh install"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ashmit751/Clanker.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
+  "author": "Ashmit",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/ashmit751/Clanker/issues"
   },
