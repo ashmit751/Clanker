@@ -283,6 +283,32 @@ class ImageGenConfigRequest(BaseModel):
     comfyui_unload_ollama: Optional[bool] = None
 
 
+@router.get("/mobile/info")
+def get_mobile_access_info():
+    """Return dynamic LAN IPv4 mobile URL, firewall status, isolation check, and voice HTTPS note."""
+    from app.services.mobile_service import get_mobile_info
+
+    return get_mobile_info()
+
+
+@router.get("/mobile/health")
+def get_mobile_access_health():
+    """End-to-end health check for mobile clients connecting through Clanker's single backend port."""
+    from app.services.mobile_service import get_mobile_health
+
+    return get_mobile_health()
+
+
+@router.get("/mobile/qr")
+def get_mobile_access_qr():
+    """Serve a crisp scannable SVG QR code containing the dynamic LAN URL."""
+    from fastapi.responses import Response
+    from app.services.mobile_service import detect_lan_ipv4, render_qr_svg
+
+    lan_url = f"http://{detect_lan_ipv4()}:{int(settings.APP_PORT)}"
+    return Response(content=render_qr_svg(lan_url), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/gpu/status")
 def get_gpu_resource_status(refresh: bool = False):
     """Return live GPU temp, utilization, VRAM, RAM, memory pressure, and FIFO queue state."""
