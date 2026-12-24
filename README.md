@@ -1,293 +1,204 @@
-# Clanker — Local AI Desktop Assistant
+# Clanker
 
-> Like Jarvis from Iron Man, but yours. Private, local, and actually useful.
-
-Clanker is a fully local AI desktop assistant built on [Ollama](https://ollama.com). No cloud APIs, no subscription, no data leaving your machine. It runs as a local web app — open it in your browser like any other app.
+Local-first AI desktop assistant built on **FastAPI**, **DeepSeek Harness** (`@deepseek-ai/dsh`), **Ollama**, and a Vanilla HTML/CSS/JS workspace interface.
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-brightgreen.svg)
+![Node 20+](https://img.shields.io/badge/Node-20%2B-brightgreen.svg)
 
 ---
 
-## Features
+## What Clanker Is
 
-| Category | What it does |
-|---|---|
-| 💬 **Chat** | Streaming chat with any locally installed Ollama model |
-| 🧠 **Memory** | Explicit long-term memory — you control what's stored |
-| ✅ **Tasks** | Full task manager with priorities, due dates, and projects |
-| 📦 **Projects** | Lightweight project system with optional folder links |
-| 📁 **File Access** | Read-only access to pre-approved local folders |
-| 📄 **Document Intelligence** | Local-first ingestion, OCR, hybrid vector+FTS5 retrieval & page-cited Q&A (PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, Images) |
-| ⚡ **PC Actions** | Open configured folders/URLs/apps by name |
-| 🏠 **Dashboard** | At-a-glance view of today's tasks, overdue items, projects |
-| ⚙️ **Settings** | All configuration in the UI — no YAML editing required |
+Clanker combines a single conversational UI (**Minimal Mode** and **Classic Mode**) with a real local agent runtime:
+
+- **Primary Runtime:** `@deepseek-ai/dsh@0.3.0-rc.4` (isolated under `runtime/dsh/`), running the agent loop, tool invocation, session durability, workspace sandbox (`workspace-write`), and approval flow (`ask`).
+- **Local Models:** Ollama (`http://127.0.0.1:11434`) routed through Clanker's loopback-authenticated OpenAI-compatible proxy (`/api/ollama/v1/*`) with context compaction and VRAM management.
+- **Clanker Capabilities via MCP:** A zero-dependency stdio MCP bridge (`app/runtime/clanker_mcp_server.py`) exposes Clanker's existing services to DeepSeek Harness over loopback HTTP.
+
+---
+
+## Verified Capabilities
+
+| Capability | Status | Notes |
+|---|---|---|
+| **Streaming Chat & Controls** | Working | SSE streaming, Edit Message, Retry Response (version pager `< 1/N >`), Branch Conversation (persistent independent threads), context compaction for long conversations. |
+| **DeepSeek Harness Agent Runtime** | Working | Default runtime (`V2_RUNTIME_ENABLED=true`) with file/workspace tools (`read`, `write`, `edit`, `glob`, `grep`, `pwsh`) and inline approval UI. Instant V1 rollback via `V2_RUNTIME_ENABLED=false`. |
+| **Persistent Memory (Obsidian Brain + SQLite)** | Working | `remember_fact` / `recall_memory` MCP tools backed by Obsidian Markdown notes (with read-only core folders) and SQLite operational memory. |
+| **Timers & Reminders** | Working | `set_timer` / `list_timers` / `cancel_timer` MCP tools persisted in SQLite via APScheduler, plus an unobtrusive active-timer HUD pill. |
+| **Web Search & Webpage Reading** | Working | `web_search` (DuckDuckGo `ddgs`) and `read_webpage` (BeautifulSoup with SSRF protection blocking private/loopback/link-local IPs). |
+| **Image Understanding** | Working (with vision model) | Uploaded images validated with Pillow and routed to native Ollama vision (tested live with `qwen3.5:9b`), with RapidOCR text fallback when no vision model is configured. |
+| **Diagrams** | Working | Generates ```` ```mermaid ```` diagrams rendered inline (CDN-loaded `mermaid@10` with raw code fallback offline). |
+| **Document Intelligence** | Working | Local ingestion, RapidOCR, SQLite FTS5 + hybrid retrieval, and page-cited excerpts for PDF, DOCX, TXT, MD, CSV, XLSX, PPTX, and images. |
+| **IDE, Terminal & Coding Engines** | Working | Multi-tab editor, file explorer, Git tools, integrated PowerShell PTY terminal, optional Codex CLI / mini-SWE integrations, and standalone `clanker-forge/`. |
+| **Image Generation** | Adapter ready (unconfigured by default) | Configurable for local ComfyUI (`:8188`), Automatic1111 (`:7860 --api`), Gemini Imagen (`GEMINI_API_KEY`), or OpenAI (`OPENAI_API_KEY`). Returns an honest `provider_unavailable` blocker when no backend is available. |
+| **Voice TTS / Automation** | Included (partial) | `edge-tts` speech output and n8n / local workflow engine exist as V1 services (not yet migrated onto MCP). |
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────┐
-│  Browser (Vanilla JS + CSS)   localhost:7842         │
-│  Dashboard │ Chat │ Tasks │ Memory │ Settings        │
-└────────────────────┬────────────────────────────────┘
-                     │ HTTP + SSE
-┌────────────────────▼────────────────────────────────┐
-│  FastAPI Backend (Python 3.12)                       │
-│  ┌──────────┐ ┌─────────┐ ┌────────┐ ┌──────────┐  │
-│  │ Ollama   │ │Context  │ │Tool    │ │ Routes   │  │
-│  │ Service  │ │Manager  │ │Registry│ │ API      │  │
-│  └──────────┘ └─────────┘ └────────┘ └──────────┘  │
-│  ┌──────────────────────────────────────────────┐   │
-│  │  SQLite (SQLAlchemy 2.x)                     │   │
-│  │  conversations | messages | memories         │   │
-│  │  tasks | projects | folders | actions        │   │
-│  └──────────────────────────────────────────────┘   │
-└───────────────────────────┬─────────────────────────┘
-                            │ HTTP
-┌───────────────────────────▼─────────────────────────┐
-│  Ollama   (localhost:11434)                          │
-│  qwen3:8b (or any installed model)                   │
-└─────────────────────────────────────────────────────┘
+Browser (frontend/index.html + Vanilla JS/CSS)
+  Minimal Mode & Classic Mode | SSE | Mermaid | Active Timer HUD
+              |
+              v
+FastAPI Gateway (app/main.py — default 127.0.0.1:7842)
+  chat_routes | runtime_routes | document_routes | workspace_routes | ...
+    |                             |                         |
+    v                             v                         v
+DshRuntimeAdapter           OllamaProxyService       Domain Services
+  runtime/dsh (@deepseek-ai/dsh)  Bearer auth          Obsidian Vault + SQLite
+  + clanker_mcp_server.py (stdio) Context compaction   APScheduler Timers
+    |                             image_url -> images  DDGS + BS4 (SSRF-safe)
+    |                             |                    RapidOCR + Hybrid RAG
+    +---- loopback HTTP ---------+                     ImageGen Adapter
+                                  v
+                       Ollama (127.0.0.1:11434)
 ```
 
-### Project Structure
-
-```
-clanker/
-├── app/
-│   ├── ai/               # LLM pipeline
-│   │   ├── chat_engine.py     # Streaming orchestration
-│   │   ├── context_manager.py # Context assembly
-│   │   └── tools.py           # Tool registry (12 tools)
-│   ├── core/
-│   │   ├── config.py          # Settings (pydantic-settings)
-│   │   ├── database.py        # SQLAlchemy engine + session
-│   │   └── logging.py         # Logging setup
-│   ├── models/            # SQLAlchemy ORM models
-│   ├── routes/            # FastAPI routers
-│   ├── services/          # Business logic
-│   └── main.py            # FastAPI app factory
-├── frontend/
-│   ├── index.html         # Single-page app shell
-│   └── assets/
-│       ├── style.css      # Complete design system
-│       └── app.js         # All UI logic (~600 lines)
-├── config/
-│   └── system_prompt.txt  # Editable assistant personality
-├── data/                  # SQLite database (auto-created)
-├── logs/                  # Log files (auto-created)
-├── .env                   # Local config (not committed)
-├── .env.example
-├── requirements.txt
-├── run.py
-└── start.bat              # Windows launcher
-```
+For full module boundaries, see [docs/engineering/ARCHITECTURE.md](docs/engineering/ARCHITECTURE.md) and [docs/v2-release/CORE_RUNTIME_ARCHITECTURE.md](docs/v2-release/CORE_RUNTIME_ARCHITECTURE.md).
 
 ---
 
-## Tech Stack
+## Requirements
 
-| Layer | Technology |
-|---|---|
-| LLM Backend | Ollama (local inference) |
-| API Server | FastAPI + Uvicorn |
-| Database | SQLite via SQLAlchemy 2.x |
-| Validation | Pydantic v2 |
-| Frontend | Vanilla HTML/CSS/JS |
-| Markdown | marked.js (CDN) |
-| Streaming | Server-Sent Events (SSE) |
+- **OS:** Windows 10/11 recommended (PowerShell PTY, `.bat` launchers, Windows autostart); core FastAPI backend is standard Python.
+- **Python:** 3.12+
+- **Node.js:** 20+ (required to run `@deepseek-ai/dsh` under `runtime/dsh/`)
+- **Ollama:** Local installation running at `http://127.0.0.1:11434`
+- **Hardware reference:** Tested on Intel i5-12400F, NVIDIA RTX 5060 (8 GB VRAM), 16 GB RAM:
+  - `qwen3:8b` — ~5.2 GB disk, ~100% GPU at `num_ctx=8192` (~63 tok/s), text + tools (no vision)
+  - `qwen3.5:9b` — ~6.6 GB disk, ~85% GPU / ~15% CPU at `num_ctx=8192` (`6,917 MiB` used / `980 MiB` free VRAM), native text + tools + **vision** + thinking
 
 ---
 
 ## Installation
 
-### Prerequisites
-- **Python 3.12+** — [python.org](https://www.python.org/downloads/)
-- **Ollama** — [ollama.com](https://ollama.com) (must be running)
-- A model installed: `ollama pull qwen3:8b`
-
-### Setup
-
 ```bash
-# 1. Clone the repo
-git clone https://github.com/ashmit751/Clanker-My-shot-on-Jarvis-.git
-cd Clanker-My-shot-on-Jarvis-
+# 1. Clone
+git clone https://github.com/ashmit751/Clanker.git
+cd Clanker
 
-# 2. Create a virtual environment
+# 2. Create and activate Python virtual environment
 python -m venv venv
+venv\Scripts\activate      # Windows
+# source venv/bin/activate # macOS/Linux
 
-# 3. Activate it
-# Windows:
-venv\Scripts\activate
-# macOS/Linux:
-source venv/bin/activate
-
-# 4. Install dependencies
+# 3. Install Python dependencies (and dev tools if running tests/lint)
 pip install -r requirements.txt
+# Optional for development:
+# pip install -r requirements-dev.txt
 
-# 5. Copy the example env file
-copy .env.example .env   # Windows
-# cp .env.example .env   # macOS/Linux
+# 4. Install isolated DeepSeek Harness runtime dependencies
+npm --prefix runtime/dsh install
 
-# 6. Start the app
-python run.py
+# 5. Create local environment file
+copy .env.example .env     # Windows
+# cp .env.example .env     # macOS/Linux
+
+# 6. Pull a local Ollama model (choose one)
+ollama pull qwen3:8b       # fast text + tools
+# or for native image understanding:
+ollama pull qwen3.5:9b     # text + tools + native vision
 ```
 
-Then open **http://localhost:7842** in your browser.
-
-### Windows Quick Start & Deployment Options
-
-| Launcher Script | What it does |
-|---|---|
-| `start.bat` | Standard launcher: starts Ollama GPU engine, binds to `0.0.0.0`, opens browser, and displays local + Wi-Fi network endpoints. |
-| `start.bat --tunnel` or `tunnel.bat` | **Instant Global Remote Access**: Automatically sets up a secure HTTPS tunnel via Cloudflare Quick Tunnels (`https://*.trycloudflare.com`) so you can access Clanker from your phone anywhere in the world on cellular data. |
-| `install_autostart.bat` | Sets up Clanker to boot silently in the background whenever Windows starts. |
-| `uninstall_autostart.bat` | Removes Clanker from Windows Startup. |
-
-### Mobile & Remote Access (PWA)
-1. Ensure your phone is connected to the same Wi-Fi network as your PC (or use `tunnel.bat`).
-2. Open the URL shown in the console (`http://<YOUR_IP>:7842` or your Cloudflare tunnel link) in Safari (iOS) or Chrome (Android).
-3. Tap **Share / Menu** → **Add to Home Screen** to use Clanker as a standalone full-screen web app.
+> **Note on `cloudflared`:** Optional remote HTTPS tunneling requires `cloudflared.exe` placed in `bin/cloudflared.exe` (or installed system-wide). It is intentionally not committed to Git.
 
 ---
 
 ## Configuration
 
-Edit `.env` to configure:
+Copy `.env.example` to `.env` and adjust as needed. Key settings:
 
-```env
-OLLAMA_HOST=http://127.0.0.1:11434  # Ollama API location
-OLLAMA_MODEL=qwen3:8b              # Default model
-OLLAMA_TIMEOUT=120                 # Request timeout in seconds
-
-APP_HOST=0.0.0.0                   # Bind to all interfaces (LAN & tunnel ready)
-APP_PORT=7842                      # Port
-
-DATABASE_URL=sqlite:///./data/clanker.db
-SYSTEM_PROMPT_FILE=config/system_prompt.txt
-```
-
-You can also change all Ollama settings and the system prompt from the **Settings** page in the UI.
+- `OLLAMA_HOST=http://127.0.0.1:11434` — Ollama server URL
+- `OLLAMA_MODEL=qwen3:8b` — Default model (`qwen3.5:9b` enables native vision)
+- `OLLAMA_NUM_CTX=8192` — Local context limit (keep ≤8192 on 8 GB VRAM)
+- `V2_RUNTIME_ENABLED=true` — Route chat through DeepSeek Harness (`false` falls back to V1)
+- `APP_HOST=127.0.0.1` — Loopback default (set `0.0.0.0` explicitly only when you want LAN/mobile access)
+- `APP_PORT=7842` — Web server port
+- `DOC_VISION_MODEL=` — Optional explicit vision model for attached images
+- `IMAGE_GEN_PROVIDER=auto` — `auto | comfyui | a1111 | gemini | openai`
 
 ---
 
-## How Ollama is Used
-
-- The app connects to Ollama via its HTTP API at `OLLAMA_HOST`
-- On startup it checks if Ollama is running (`GET /`) and lists available models (`GET /api/tags`)
-- Chat uses `POST /api/chat` with `stream: true` for real-time streaming
-- The active model is configurable and switchable in the UI
-- If Ollama is offline, the app shows a clear error and keeps running
-
----
-
-## Tool System
-
-The assistant has an explicit tool architecture — the LLM decides when to use tools, but the application executes them:
-
-| Tool | Description |
-|---|---|
-| `get_current_time` | Current date/time |
-| `create_task` | Create a task |
-| `list_tasks` | List tasks (today / overdue / all) |
-| `complete_task` | Mark task done |
-| `delete_task` | Delete a task |
-| `create_project` | Create a project |
-| `list_projects` | List projects |
-| `remember_information` | Store a memory |
-| `search_memory` | Search memories |
-| `delete_memory` | Delete a memory |
-| `search_files` | Find files in approved folders |
-| `read_file` | Read a file (approved folders only) |
-| `open_action` | Open a configured folder/URL/app |
-| `list_uploaded_documents` | List indexed documents in the Document Library |
-| `search_documents` | Hybrid semantic + keyword retrieval across uploaded documents with page citations |
-| `get_document_pages` | Retrieve specific extracted pages/tables from an uploaded document |
-| `compare_documents` | Retrieve balanced excerpts from two uploaded documents for comparison |
-
----
-
-## Document Intelligence (V1)
-
-Clanker supports local-first document ingestion, OCR, vector indexing, and grounded Q&A with exact page citations inside both **Minimal Mode** and **Classic Mode**:
-
-- **Supported Formats**:
-  - **Priority 1**: PDF (multi-page text, headings, Markdown table extraction), DOCX, TXT, Markdown (`.md`), CSV
-  - **Priority 2**: XLSX (sheet-by-sheet tables, read-only/no macros), PPTX (slide text, tables, notes, image OCR), Scanned PDFs & Image documents (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.tif`)
-- **Offline OCR & Visual Limitations**:
-  - Pages with insufficient selectable text automatically trigger local **RapidOCR** (`rapidocr-onnxruntime`, offline ONNX PP-OCR).
-  - Non-text diagrams, charts, and schematics are flagged clearly unless a local Ollama vision model (`DOC_VISION_MODEL`) is configured.
-- **Storage & Retrieval**:
-  - Original binaries are stored under `data/documents/originals/` and extracted page JSON under `data/documents/extracted/`.
-  - Local hybrid retrieval combines 384-dim feature-hashed dense cosine similarity with SQLite **FTS5 BM25** search, SHA-256 deduplication, and explicit page-number lookup.
-  - Document contents are wrapped as untrusted data and sanitized against prompt injection (`<TOOL_CALL>` / system tag neutralization).
-- **Configuration (`.env`)**:
-  - `DOCUMENTS_DIR=data/documents`
-  - `DOC_MAX_FILE_SIZE_MB=50`
-  - `DOC_OCR_ENABLED=true`
-  - `DOC_VISION_MODEL=` (optional Ollama vision model name, e.g. `qwen2.5vl`)
-  - `DOC_EMBEDDING_MODEL=` (optional Ollama embedding model name)
-
----
-
-## Security Model
-
-Clanker is designed with future powerful access in mind:
-
-- ✅ **No arbitrary shell execution** — no `os.system()`, no `subprocess` with LLM-generated commands
-- ✅ **No arbitrary file access** — filesystem reads are restricted to user-approved folders only
-- ✅ **No file writes or deletes** — Phase 1 is read-only for files
-- ✅ **No cloud APIs** — everything runs locally
-- ✅ **No automatic data accumulation** — memory is only stored explicitly
-- ✅ **Validated tool arguments** — all tool inputs are validated before execution
-- ✅ **PC actions are pre-configured** — LLM can only open things you've added to the allowlist
-
----
-
-## Windows Startup
-
-To launch Clanker automatically with Windows:
-
-1. Press `Win + R`, type `shell:startup`
-2. Create a shortcut to `start.bat` in that folder
-
-Or use Task Scheduler to run `start.bat` on login.
-
----
-
-## Future Roadmap (Phase 2+)
-
-- [ ] **Voice input** — microphone → speech-to-text → existing pipeline
-- [ ] **Voice output** — response → text-to-speech
-- [ ] **Wake word detection** — "Hey Clanker"
-- [ ] **Vector memory** — semantic search with embeddings
-- [ ] **More PC tools** — clipboard, window management
-- [ ] **Browser extension** — send pages to Clanker
-- [ ] **Scheduled tasks** — "remind me every Monday"
-- [ ] **More LLM backends** — LM Studio, etc.
-
-The voice layer is designed to feed text into the existing pipeline without any changes to the core assistant.
-
----
-
-## Development
+## Starting Clanker
 
 ```bash
-# Run in debug mode with auto-reload
-APP_DEBUG=true python run.py
+# Standard launch
+python run.py
 
-# Logs
-tail -f logs/clanker.log   # macOS/Linux
-Get-Content logs\clanker.log -Wait   # PowerShell
+# Windows launcher (starts Ollama if stopped, opens browser)
+start.bat
+
+# Windows host orchestrator (with optional Cloudflare tunnel if bin/cloudflared.exe exists)
+HOST_CLANKER.bat
 ```
 
-API documentation is available at `http://localhost:7842/docs` when `APP_DEBUG=true`.
+Open **http://127.0.0.1:7842** in your browser.
+
+---
+
+## Testing & Verification
+
+```bash
+# Backend tests (no cloud API keys required)
+venv\Scripts\python.exe -m pytest tests/test_v2_capabilities_integration.py tests/test_v2_phase1_runtime.py tests/test_security_and_cleanup.py tests/test_chat_message_controls.py tests/test_multiturn_stability.py
+
+# Frontend JS syntax checks
+npm run check:frontend
+
+# Static checks (configured in pyproject.toml)
+venv\Scripts\python.exe -m ruff check app/
+```
+
+See [docs/engineering/DEVELOPMENT.md](docs/engineering/DEVELOPMENT.md) for full developer workflow and known pre-existing test isolation items.
+
+---
+
+## Security Notes
+
+- **Loopback by default:** Code and `.env.example` default to `127.0.0.1` with localhost-only CORS. Only bind `0.0.0.0` when you intentionally want LAN access.
+- **Authenticated internal bridges:** `/api/ollama/v1/*` and `/api/runtime/mcp/call` enforce per-process bearer tokens using constant-time `secrets.compare_digest`.
+- **Workspace & tool permissions:** DeepSeek Harness defaults to `workspace-write` and `approval.policy: ask`; `app/runtime/safe_tools.py` classifies unknown tools (and `generate_image`) as `PRIVILEGED_EXECUTION`.
+- **SSRF & Git clone protections:** `web_search_service.fetch_page()` blocks non-HTTP(S) schemes, loopback/private/link-local/reserved IPs, and validates redirect hops. Reference repo cloning permits only `http://` / `https://` URLs with `--` option separation.
+- **Cloud opt-out:** DeepSeek cloud/telemetry plugins are disabled in `runtime/dsh/clanker.cordis.patch.yml` (`DSH_TELEMETRY_DISABLED=1`). Note that optional features (`edge-tts`, `ddgs` web search, CDN UI libraries, `GEMINI_API_KEY` / `OPENAI_API_KEY` image generation, Cloudflare tunnel) do make outbound network requests when used.
+- **Real shell execution exists:** Unlike early V1 prototypes, Clanker includes controlled terminal/PTY and coding-agent tools. Keep permission prompts enabled and treat untrusted documents/prompts cautiously.
+
+---
+
+## Known Limitations
+
+- **Image generation** requires installing/starting ComfyUI or Automatic1111, or configuring `GEMINI_API_KEY` / `OPENAI_API_KEY`.
+- **CDN UI libraries** (`marked@9`, `mermaid@10`, `xterm@5.3.0`, `monaco-editor@0.45.0`) load from `cdn.jsdelivr.net`; offline mode degrades gracefully for Mermaid diagrams.
+- **DeepSeek Harness upstream gaps:** No native mid-turn JSON-RPC cancel yet; `pwsh-sandbox` ACL confinement still needs dedicated verification; nonexistent-model SSE error propagation is limited.
+- **Single GPU slot on 8 GB VRAM:** Do not run a local diffusion server (ComfyUI/A1111) simultaneously with a 8B–9B Ollama model.
+- **Pre-existing test isolation:** `test_document_intelligence.py::test_11` touches shared `data/clanker.db`, and `test_clanker_ide_sprint_acceptance.py` reads an external sandbox folder.
+
+---
+
+## Troubleshooting
+
+- **Ollama unreachable:** Ensure `ollama serve` is running and `OLLAMA_HOST` matches (`http://127.0.0.1:11434`). Clanker still boots without Ollama and reports status honestly.
+- **Images not understood visually:** Verify your configured model advertises `vision` (`curl http://127.0.0.1:7842/api/runtime/capabilities/summary`). Switch `OLLAMA_MODEL=qwen3.5:9b` or set `DOC_VISION_MODEL=qwen3.5:9b`.
+- **UI looks stale after an update:** Restart `run.py` and hard-refresh the browser (`Ctrl+F5`).
+- **Logs:** Inspect `logs/clanker.log`.
+
+---
+
+## Documentation Index
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)
+- [docs/engineering/ARCHITECTURE.md](docs/engineering/ARCHITECTURE.md)
+- [docs/engineering/DEVELOPMENT.md](docs/engineering/DEVELOPMENT.md)
+- [docs/engineering/CODEBASE_AUDIT.md](docs/engineering/CODEBASE_AUDIT.md)
+- [docs/engineering/IMPROVEMENT_PLAN.md](docs/engineering/IMPROVEMENT_PLAN.md)
+- [docs/v2-release/CAPABILITY_INTEGRATION_MAP.md](docs/v2-release/CAPABILITY_INTEGRATION_MAP.md)
+- [docs/v2-release/PHASE_1_TEST_RESULTS.md](docs/v2-release/PHASE_1_TEST_RESULTS.md)
 
 ---
 
 ## License
 
-MIT — do whatever you want with it.
+[MIT](LICENSE)
