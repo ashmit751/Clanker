@@ -17,7 +17,6 @@ active_notifications: list[dict] = []
 
 def check_reminders():
     """Check database for tasks and classified reminders (daily morning & specific)."""
-    global active_notifications
     db = SessionLocal()
     try:
         now = datetime.utcnow()

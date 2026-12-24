@@ -16,7 +16,6 @@ def get_notifications():
 @router.post("/dismiss/{key}")
 def dismiss_notification(key: str):
     """Dismiss a notification once shown/spoken."""
-    global active_notifications
     for i, n in enumerate(active_notifications):
         if str(n.get("key")) == str(key) or str(n.get("task_id")) == str(key) or str(n.get("reminder_id")) == str(key):
             active_notifications.pop(i)
