@@ -4192,17 +4192,21 @@ function attachInteractiveTerminalSession(sessionInfo) {
   attachTerminalLinkSupport(term);
   term.open(sessionDiv);
 
-  // Setup WebSocket connection
+  // Setup WebSocket connection with bounded automatic reconnect for transient Wi-Fi drops
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}/api/workspace/terminal/session/${sessionId}/ws`;
   let ws = null;
   let heartbeatTimer = null;
+  let reconnectTimer = null;
+  let reconnectAttempts = 0;
+  const MAX_RECONNECT_ATTEMPTS = 5;
   let isManuallyClosed = false;
 
   function connectWs() {
     ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
+      reconnectAttempts = 0;
       try {
         fitAddon.fit();
         const dims = fitAddon.proposeDimensions();
@@ -4240,7 +4244,16 @@ function attachInteractiveTerminalSession(sessionInfo) {
         heartbeatTimer = null;
       }
       if (!isManuallyClosed) {
-        term.write("\r\n\x1b[31m[Terminal session disconnected]\x1b[0m\r\n");
+        if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+          reconnectAttempts += 1;
+          const delayMs = Math.min(16000, 1000 * Math.pow(2, reconnectAttempts - 1));
+          term.write(`\r\n\x1b[33m[Terminal reconnecting (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS}) in ${delayMs / 1000}s...]\x1b[0m\r\n`);
+          reconnectTimer = setTimeout(() => {
+            if (!isManuallyClosed) connectWs();
+          }, delayMs);
+        } else {
+          term.write("\r\n\x1b[31m[Terminal session disconnected]\x1b[0m\r\n");
+        }
       }
     };
   }
@@ -4266,6 +4279,7 @@ function attachInteractiveTerminalSession(sessionInfo) {
     close: () => {
       isManuallyClosed = true;
       if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     },
   };
