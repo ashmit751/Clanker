@@ -7,6 +7,7 @@ import os
 import sys
 import time
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -53,7 +54,7 @@ def wait_for_server(port: int = 7842, timeout: float = 6.0) -> bool:
 def copy_to_clipboard(text: str):
     """Copy text to Windows clipboard instantly without external dependencies."""
     try:
-        proc = subprocess.Popen(["clip"], stdin=subprocess.PIPE, shell=True)
+        proc = subprocess.Popen(["clip"], stdin=subprocess.PIPE)
         proc.communicate(input=text.strip().encode("utf-8"), timeout=1.0)
     except Exception:
         pass
@@ -99,11 +100,12 @@ def main():
     if not ollama_was_running:
         print("\033[93m[1/3] Launching Ollama daemon (RTX 5060 + Qwen3)...\033[0m")
         env = os.environ.copy()
-        env["OLLAMA_MODELS"] = "E:\\OllamaModels"
-        ollama_bin = "C:\\Users\\win10\\AppData\\Local\\Programs\\Ollama\\ollama.exe"
-        cmd = [ollama_bin, "serve"] if Path(ollama_bin).exists() else ["ollama", "serve"]
+        if not env.get("OLLAMA_MODELS") and Path("E:/OllamaModels").exists():
+            env["OLLAMA_MODELS"] = "E:\\OllamaModels"
+        detected_ollama = shutil.which("ollama")
+        ollama_cmd = [detected_ollama, "serve"] if detected_ollama else ["ollama", "serve"]
         subprocess.Popen(
-            cmd,
+            ollama_cmd,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

@@ -10,8 +10,8 @@ echo   CLANKER — ADVANCED LOCAL AI DESKTOP ASSISTANT
 echo ============================================================
 echo.
 
-REM ── Set Ollama model path ────────────────────────────────────
-set OLLAMA_MODELS=E:\OllamaModels
+REM ── Set Ollama model path (only default if not already set) ──
+if not defined OLLAMA_MODELS if exist "E:\OllamaModels" set "OLLAMA_MODELS=E:\OllamaModels"
 
 REM ── Check/Start Ollama ───────────────────────────────────────
 echo [1/3] Verifying Ollama service...
