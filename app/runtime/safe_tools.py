@@ -44,6 +44,7 @@ READ_TOOLS: frozenset[str] = frozenset(
         "list_timers",
         "web_search",
         "read_webpage",
+        "brain_maintenance",
     }
 )
 
@@ -67,6 +68,7 @@ CONTROLLED_WRITE_TOOLS: frozenset[str] = frozenset(
         "remember_fact",
         "set_timer",
         "cancel_timer",
+        "update_project_checkpoint",
     }
 )
 

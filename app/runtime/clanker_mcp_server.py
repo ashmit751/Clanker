@@ -26,13 +26,21 @@ PROXY_KEY = os.environ.get("CLANKER_OLLAMA_KEY") or ""
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "remember_fact",
-        "description": "Save a user preference, fact, or project detail to persistent Clanker Brain memory.",
+        "description": "Save a durable preference, project memory, decision, technical fact, workflow, or checkpoint to Obsidian Brain + SQLite. Reports conflicts with prior decisions.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Short topic/note title"},
-                "content": {"type": "string", "description": "Exact fact or preference to remember"},
-                "category": {"type": "string", "description": "memory | project | preference", "default": "memory"},
+                "content": {"type": "string", "description": "Exact durable fact, preference, or decision"},
+                "category": {
+                    "type": "string",
+                    "description": "user_preference | project_memory | technical_knowledge | workflow_memory | decision | task_checkpoint",
+                    "default": "user_preference",
+                },
+                "project": {"type": "string", "description": "Related project name", "default": ""},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "links": {"type": "array", "items": {"type": "string"}, "description": "Related [[WikiLink]] note titles"},
+                "source": {"type": "string", "default": "user_explicit"},
             },
             "required": ["content"],
         },
@@ -44,6 +52,38 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {"query": {"type": "string"}},
             "required": ["query"],
+        },
+    },
+    {
+        "name": "update_project_checkpoint",
+        "description": "Append a structured checkpoint (summary, completed, remaining, decisions, constraints) to a project's Brain checkpoint note.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string"},
+                "summary": {"type": "string"},
+                "completed": {"type": "array", "items": {"type": "string"}},
+                "remaining": {"type": "array", "items": {"type": "string"}},
+                "decisions": {"type": "array", "items": {"type": "string"}},
+                "constraints": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["project", "summary"],
+        },
+    },
+    {
+        "name": "brain_maintenance",
+        "description": "Run a read-only Obsidian Brain health check (duplicates, broken wikilinks, stale checkpoints, folder counts).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "forget_memory",
+        "description": "Safely delete a memory note (backed up to .clanker_backups) and matching SQLite memory rows.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title_or_path": {"type": "string"},
+                "query": {"type": "string"},
+            },
         },
     },
     {

@@ -313,78 +313,108 @@ class ObsidianVaultService:
 
     # ─── Indexing ────────────────────────────────────────────────────────────
 
+    def _parse_single_note(self, file_path: Path, vault_root: Path, mtime: float) -> Optional[VaultNote]:
+        """Parse a single Markdown note from disk into a VaultNote."""
+        try:
+            raw_text = file_path.read_text(encoding="utf-8", errors="replace")
+        except Exception as e:
+            logger.warning(f"Failed reading note {file_path}: {e}")
+            return None
+
+        rel_path = str(file_path.relative_to(vault_root)).replace("\\", "/")
+        parts = rel_path.split("/")
+        category = parts[0] if len(parts) > 1 else "Root"
+        is_ro = any(category.lower() == ro.lower() for ro in READONLY_FOLDERS)
+
+        fm, body = self._parse_frontmatter(raw_text)
+
+        tags: Set[str] = set()
+        fm_tags = fm.get("tags", [])
+        if isinstance(fm_tags, list):
+            tags.update(str(t).strip().lstrip("#").lower() for t in fm_tags)
+        elif isinstance(fm_tags, str):
+            tags.update(t.strip().lstrip("#").lower() for t in fm_tags.split(","))
+
+        for match in TAG_PATTERN.finditer(body):
+            tags.add(match.group(1).lower())
+
+        wikilinks: List[str] = []
+        for match in WIKILINK_PATTERN.finditer(raw_text):
+            target = match.group(1).strip()
+            target_clean = Path(target.replace("\\", "/")).name
+            wikilinks.append(target_clean)
+
+        summary = fm.get("summary") or self._extract_summary(body)
+        return VaultNote(
+            title=file_path.stem,
+            path=str(file_path.resolve()),
+            relative_path=rel_path,
+            category=category,
+            frontmatter=fm,
+            tags=sorted(list(tags)),
+            wikilinks=wikilinks,
+            summary=str(summary),
+            content=raw_text,
+            mtime=mtime,
+            is_readonly=is_ro,
+        )
+
     def refresh_index(self, force: bool = False) -> int:
         """
-        Scan all Markdown notes in the vault and rebuild in-memory search index.
+        Incrementally synchronize the in-memory & FTS5 index with the vault on disk.
+        Detects external edits made by Obsidian or Antigravity via file mtime without
+        unnecessarily re-reading unchanged notes.
         """
         vault_root = self.get_vault_path()
         if not vault_root:
             return 0
 
         now = datetime.now(timezone.utc).timestamp()
-        if not force and self._initialized and (now - self._last_index_time < self._index_ttl_seconds):
-            return len(self._notes_by_path)
-
         with self._lock:
-            notes_by_path: Dict[str, VaultNote] = {}
-            notes_by_title: Dict[str, VaultNote] = {}
-
             try:
+                disk_files: Dict[str, Tuple[Path, float]] = {}
                 for file_path in vault_root.rglob("*.md"):
                     if ".obsidian" in file_path.parts or ".clanker_backups" in file_path.parts or file_path.name.startswith("."):
                         continue
-
                     try:
                         stat = file_path.stat()
-                        raw_text = file_path.read_text(encoding="utf-8", errors="replace")
-                    except Exception as e:
-                        logger.warning(f"Failed reading note {file_path}: {e}")
+                    except OSError:
                         continue
-
                     rel_path = str(file_path.relative_to(vault_root)).replace("\\", "/")
-                    parts = rel_path.split("/")
-                    category = parts[0] if len(parts) > 1 else "Root"
-                    is_ro = any(category.lower() == ro.lower() for ro in READONLY_FOLDERS)
+                    disk_files[rel_path] = (file_path, stat.st_mtime)
 
-                    fm, body = self._parse_frontmatter(raw_text)
+                changed = False
+                if force or not self._initialized:
+                    changed = True
+                else:
+                    if set(disk_files.keys()) != set(self._notes_by_path.keys()):
+                        changed = True
+                    else:
+                        for rel_path, (_fp, mtime) in disk_files.items():
+                            cached = self._notes_by_path.get(rel_path)
+                            if cached is None or cached.mtime != mtime:
+                                changed = True
+                                break
 
-                    # Extract tags from both frontmatter and content body
-                    tags: Set[str] = set()
-                    fm_tags = fm.get("tags", [])
-                    if isinstance(fm_tags, list):
-                        tags.update(str(t).strip().lstrip("#").lower() for t in fm_tags)
-                    elif isinstance(fm_tags, str):
-                        tags.update(t.strip().lstrip("#").lower() for t in fm_tags.split(","))
+                if not changed:
+                    self._last_index_time = now
+                    return len(self._notes_by_path)
 
-                    for match in TAG_PATTERN.finditer(body):
-                        tags.add(match.group(1).lower())
-
-                    # Extract wikilinks
-                    wikilinks: List[str] = []
-                    for match in WIKILINK_PATTERN.finditer(raw_text):
-                        target = match.group(1).strip()
-                        target_clean = Path(target.replace("\\", "/")).name
-                        wikilinks.append(target_clean)
-
-                    summary = fm.get("summary") or self._extract_summary(body)
-
-                    note = VaultNote(
-                        title=file_path.stem,
-                        path=str(file_path.resolve()),
-                        relative_path=rel_path,
-                        category=category,
-                        frontmatter=fm,
-                        tags=sorted(list(tags)),
-                        wikilinks=wikilinks,
-                        summary=str(summary),
-                        content=raw_text,
-                        mtime=stat.st_mtime,
-                        is_readonly=is_ro,
-                    )
+                notes_by_path: Dict[str, VaultNote] = {}
+                notes_by_title: Dict[str, VaultNote] = {}
+                reparsed = 0
+                for rel_path, (file_path, mtime) in disk_files.items():
+                    cached = None if force else self._notes_by_path.get(rel_path)
+                    if cached is not None and cached.mtime == mtime:
+                        note = cached
+                    else:
+                        note = self._parse_single_note(file_path, vault_root, mtime)
+                        if note is None:
+                            continue
+                        reparsed += 1
 
                     notes_by_path[rel_path] = note
                     notes_by_title[note.title.lower()] = note
-                    # Also map relative path stem without extension for ambiguous links
                     rel_stem = str(Path(rel_path).with_suffix("")).lower()
                     notes_by_title[rel_stem] = note
 
@@ -393,7 +423,7 @@ class ObsidianVaultService:
                 self._last_index_time = now
                 self._rebuild_fts(notes_by_path)
                 self._initialized = True
-                logger.info(f"Obsidian Vault indexed {len(notes_by_path)} notes from '{vault_root}'")
+                logger.info(f"Obsidian Vault synced {len(notes_by_path)} notes ({reparsed} updated) from '{vault_root}'")
                 return len(notes_by_path)
 
             except Exception as e:
@@ -1440,6 +1470,37 @@ class ObsidianVaultService:
     def append_memory_note(self, relative_path: str, addition: str) -> Dict[str, Any]:
         """Backward-compatibility wrapper for append_note."""
         return self.append_note(title_or_path=relative_path, content=addition)
+
+    def delete_note(self, title_or_path: str) -> Dict[str, Any]:
+        """Safely delete a note from a permitted folder after creating a backup copy."""
+        vault_root = self.get_vault_path()
+        if not vault_root:
+            raise RuntimeError("Obsidian vault is not available or unconfigured.")
+
+        note = self.get_note(title_or_path)
+        if not note:
+            raise FileNotFoundError(f"Note '{title_or_path}' not found in Obsidian Brain vault.")
+
+        allowed, perm_err = self.validate_write_permission(note.relative_path)
+        if not allowed:
+            raise PermissionError(perm_err)
+
+        resolved = Path(note.path).resolve()
+        is_safe, safe_path, path_err = self.validate_note_path(resolved, vault_root)
+        if not is_safe:
+            raise PermissionError(path_err)
+
+        backup_path = self._create_backup(safe_path)
+        safe_path.unlink()
+        self.refresh_index(force=True)
+        logger.info(f"Deleted note '{note.relative_path}' (backup: {backup_path})")
+        return {
+            "success": True,
+            "deleted": True,
+            "title": note.title,
+            "relative_path": note.relative_path,
+            "backup": str(backup_path) if backup_path else None,
+        }
 
 
 # Global singleton instance

@@ -75,34 +75,62 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
     db = SessionLocal()
     try:
         if tool_name == "remember_fact":
+            from app.runtime.brain_intelligence import save_structured_memory
+
             content = str(args.get("content") or "").strip()
             if not content:
                 return False, {"error": "content is required"}
             title = str(args.get("title") or content[:48]).strip()
-            category = str(args.get("category") or "memory").strip().lower()
-            folder = "04 - Projects" if category == "project" else "03 - Memory"
-            saved_vault = None
-            if obsidian_vault_service.is_available() and settings.OBSIDIAN_WRITE_ENABLED:
+            category = str(args.get("category") or "user_preference").strip().lower()
+            tags = args.get("tags") if isinstance(args.get("tags"), list) else None
+            links = args.get("links") if isinstance(args.get("links"), list) else None
+            res = save_structured_memory(
+                db,
+                title=title,
+                content=content,
+                category=category,
+                project=str(args.get("project") or ""),
+                tags=[str(t) for t in tags] if tags else None,
+                links=[str(lk) for lk in links] if links else None,
+                source=str(args.get("source") or "user_explicit"),
+            )
+            return bool(res.get("saved")), res
+
+        if tool_name == "update_project_checkpoint":
+            from app.runtime.brain_intelligence import update_project_checkpoint
+
+            res = update_project_checkpoint(
+                project=str(args.get("project") or ""),
+                summary=str(args.get("summary") or ""),
+                completed=args.get("completed") if isinstance(args.get("completed"), list) else None,
+                remaining=args.get("remaining") if isinstance(args.get("remaining"), list) else None,
+                decisions=args.get("decisions") if isinstance(args.get("decisions"), list) else None,
+                constraints=args.get("constraints") if isinstance(args.get("constraints"), list) else None,
+            )
+            return bool(res.get("success")), res
+
+        if tool_name == "brain_maintenance":
+            from app.runtime.brain_intelligence import run_brain_maintenance
+
+            res = run_brain_maintenance()
+            return bool(res.get("available")), res
+
+        if tool_name == "forget_memory":
+            title_or_path = str(args.get("title_or_path") or "").strip()
+            q = str(args.get("query") or "").strip()
+            deleted_vault = None
+            deleted_sql = 0
+            if title_or_path and obsidian_vault_service.is_available():
                 try:
-                    existing = obsidian_vault_service.search_notes(title, limit=2)
-                    if existing and existing[0][0].title.lower() == title.lower():
-                        saved_vault = obsidian_vault_service.append_note(existing[0][0].relative_path, f"\n- {content}")
-                    else:
-                        saved_vault = obsidian_vault_service.create_note(
-                            title=title,
-                            content=f"# {title}\n\n- {content}\n",
-                            folder=folder,
-                        )
-                except Exception as exc:
-                    logger.warning(f"[MCP] Obsidian save failed, falling back to SQLite: {exc}")
-            sql_mem = memory_service.remember(db, content=content, tags=category)
-            return True, {
-                "saved": True,
-                "sqlite_id": sql_mem.id,
-                "title": title,
-                "category": category,
-                "vault_note": saved_vault.get("path") if isinstance(saved_vault, dict) else None,
-            }
+                    deleted_vault = obsidian_vault_service.delete_note(title_or_path)
+                except FileNotFoundError:
+                    deleted_vault = {"deleted": False, "error": f"Note '{title_or_path}' not found"}
+            if q or title_or_path:
+                term = q or title_or_path
+                for m in memory_service.search(db, term, limit=10):
+                    if memory_service.delete(db, m.id):
+                        deleted_sql += 1
+            return True, {"vault": deleted_vault, "sqlite_deleted": deleted_sql}
 
         if tool_name == "recall_memory":
             query = str(args.get("query") or "").strip()
@@ -253,6 +281,14 @@ class ImageGenConfigRequest(BaseModel):
     comfyui_timeout: Optional[int] = None
     comfyui_steps: Optional[int] = None
     comfyui_unload_ollama: Optional[bool] = None
+
+
+@router.get("/brain/maintenance")
+def get_brain_maintenance():
+    """Return read-only Obsidian Brain health report (duplicates, broken wikilinks, stale checkpoints)."""
+    from app.runtime.brain_intelligence import run_brain_maintenance
+
+    return run_brain_maintenance()
 
 
 @router.get("/image-gen/status")
