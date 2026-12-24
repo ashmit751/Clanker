@@ -77,14 +77,17 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
 
     def get_reference_library_dir(self) -> Path:
-        # Prioritize dedicated E:\AI\references storage
+        configured = (self.REFERENCE_LIBRARY_DIR or "").strip()
+        if configured:
+            p = Path(configured).resolve()
+            p.mkdir(parents=True, exist_ok=True)
+            return p
         e_path = Path("E:/AI/references")
-        if e_path.exists() or Path("E:/").exists():
-            e_path.mkdir(parents=True, exist_ok=True)
+        if e_path.exists():
             return e_path.resolve()
-        p = Path(self.REFERENCE_LIBRARY_DIR).resolve()
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        fallback = Path("data/reference_library").resolve()
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
 
     # System prompt
     SYSTEM_PROMPT_FILE: str = "config/system_prompt.txt"

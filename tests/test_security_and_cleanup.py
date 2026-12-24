@@ -61,3 +61,9 @@ def test_settings_ollama_patch_validates_host_and_timeout():
     r_huge_timeout = client.patch("/api/settings/ollama", json={"timeout": 9999})
     assert r_huge_timeout.status_code == 400
 
+
+def test_reference_library_dir_honors_explicit_config(tmp_path: Path):
+    target = tmp_path / "custom_refs"
+    s = Settings(_env_file=None, REFERENCE_LIBRARY_DIR=str(target))
+    assert s.get_reference_library_dir() == target.resolve()
+    assert target.exists()
