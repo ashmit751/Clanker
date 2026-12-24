@@ -287,18 +287,16 @@ class BonsaiService:
 
         try:
             log_path = self.demo_dir / "bonsai_server.log"
-            log_file = open(log_path, "a", encoding="utf-8")
-
-            # CREATE_NO_WINDOW allows standalone daemon execution
             creation_flags = 0x08000000  # CREATE_NO_WINDOW
-            self._server_proc = subprocess.Popen(
-                cmd,
-                cwd=str(bin_dir),
-                env=env,
-                stdout=log_file,
-                stderr=log_file,
-                creationflags=creation_flags,
-            )
+            with open(log_path, "a", encoding="utf-8") as log_file:
+                self._server_proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(bin_dir),
+                    env=env,
+                    stdout=log_file,
+                    stderr=log_file,
+                    creationflags=creation_flags,
+                )
             logger.info(f"Launched Bonsai 2 llama-server (PID {self._server_proc.pid}) on port {port}")
             return True
         except Exception as e:
