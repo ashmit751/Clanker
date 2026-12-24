@@ -311,7 +311,7 @@ class ImageGenService:
                         info["queue_pending"] = len(qd.get("queue_pending") or [])
                 except Exception:
                     pass
-        except httpx.ConnectError:
+        except (httpx.ConnectError, httpx.ConnectTimeout):
             info["error"] = f"ComfyUI is not reachable at {base}. Start ComfyUI (`python main.py --listen 127.0.0.1 --port 8188`)."
             return info
         except Exception as exc:
@@ -925,13 +925,14 @@ class ImageGenService:
         if chosen == "auto":
             avail = status["available_providers"]
             if not avail:
-                comfy_err = status["probes"]["comfyui"].get("error")
+                comfy_err = (status["probes"]["comfyui"].get("error") or "").strip()
+                comfy_detail = f"ComfyUI check: {comfy_err.rstrip('.')}. " if comfy_err else ""
                 return {
                     "success": False,
                     "status": "provider_unavailable",
                     "error": (
                         "No ready image-generation backend was found on this machine. "
-                        + (f"ComfyUI check: {comfy_err} " if comfy_err else "")
+                        + comfy_detail
                         + "I cannot pretend a text description is a generated image."
                     ),
                     "setup_options": [
