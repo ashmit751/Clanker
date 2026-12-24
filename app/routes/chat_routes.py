@@ -322,6 +322,7 @@ async def send_message(
                                     pass
 
                     # If image(s) are attached, route through vision-capable local model via loopback Ollama proxy
+                    from app.runtime.brain_intelligence import build_brain_context
                     if attached_image_blocks:
                         from app.services.ollama_proxy_service import ollama_proxy_service
                         vision_route = await model_router.route(
@@ -391,12 +392,22 @@ async def send_message(
                     cur_seeded = int(getattr(live_conv, "seeded_epoch", 0) or 0) if live_conv else 0
                     session_key = _dsh_session_key(live_conv) if live_conv else f"conv-{conversation_id}"
                     effective_user_prompt = prompt_clean
+                    context_prefix_blocks: list[str] = []
                     if attached_doc_notes:
-                        effective_user_prompt = "\n\n".join(attached_doc_notes) + "\n\n" + prompt_clean
                     # Compact hint only when user asks for diagrams/visual explanations
                     _low_p = prompt_clean.lower()
                     if any(k in _low_p for k in ("diagram", "flowchart", "architecture diagram", "sequence diagram", "mermaid", "decision tree")):
                         effective_user_prompt += "\n\n[Format hint: include a valid ```mermaid diagram block that renders directly in chat.]"
+                        context_prefix_blocks.extend(attached_doc_notes)
+                    # Adaptive Obsidian Brain recall (skips trivial greetings/unrelated questions)
+                    try:
+                        brain_ctx = build_brain_context(stream_db, prompt_clean)
+                        if brain_ctx:
+                            context_prefix_blocks.append(brain_ctx)
+                    except Exception:
+                        pass
+                    if context_prefix_blocks:
+                        effective_user_prompt = "\n\n".join(context_prefix_blocks) + "\n\n" + prompt_clean
                     should_seed = bool(live_conv and cur_epoch > cur_seeded and existing_msgs)
                     dsh_prompt = (
                         _build_dsh_prompt_with_history(existing_msgs, effective_user_prompt)
