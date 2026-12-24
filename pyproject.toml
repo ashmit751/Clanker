@@ -1,0 +1,35 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = [
+    ".clanker",
+    ".git",
+    "__pycache__",
+    "clanker-forge/data",
+    "data",
+    "node_modules",
+    "runtime/dsh/node_modules",
+    "scratch",
+    "venv",
+]
+
+[tool.ruff.lint]
+select = ["E9", "F", "B033", "W605", "PLW0602", "SIM115"]
+ignore = ["F401", "F841"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = false
+exclude = [
+    "^venv/",
+    "^runtime/",
+    "^scratch/",
+    "^clanker-forge/",
+    "^\\.clanker/",
+]
