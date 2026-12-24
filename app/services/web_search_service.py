@@ -3,8 +3,11 @@ Web Search and Webpage Fetching Service.
 Provides live internet search via DDGS and clean webpage extraction via BeautifulSoup.
 Zero paid API keys, zero external Docker dependencies.
 """
+import ipaddress
 import re
+import socket
 from typing import Any
+from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 from app.core.logging import get_logger
@@ -16,6 +19,33 @@ USER_AGENT = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
 )
+
+
+def _validate_public_url(url: str) -> tuple[bool, str]:
+    """Allow only http(s) URLs whose hostnames resolve exclusively to public global IPs (SSRF guard)."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False, "Invalid URL. Must start with http:// or https://"
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False, "Invalid URL: missing hostname."
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        return False, "Access to local or internal hosts is blocked."
+    try:
+        addr_infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        return False, f"Could not resolve hostname '{host}': {exc}"
+    if not addr_infos:
+        return False, f"Could not resolve hostname '{host}'."
+    for info in addr_infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False, f"Invalid resolved IP address: {ip_str}"
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            return False, "Access to private, loopback, or reserved IP addresses is blocked."
+    return True, ""
 
 
 class WebSearchService:
@@ -73,8 +103,9 @@ class WebSearchService:
         Strips navigation, scripts, ads, and boilerplate elements.
         """
         url = url.strip()
-        if not url.startswith(("http://", "https://")):
-            return {"url": url, "error": "Invalid URL. Must start with http:// or https://"}
+        is_safe, err = _validate_public_url(url)
+        if not is_safe:
+            return {"url": url, "error": err}
 
         logger.info(f"Fetching webpage content for: {url}")
         try:
@@ -83,8 +114,21 @@ class WebSearchService:
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.9",
             }
-            with httpx.Client(timeout=self.timeout, follow_redirects=True, headers=headers) as client:
-                resp = client.get(url)
+            current_url = url
+            with httpx.Client(timeout=self.timeout, follow_redirects=False, headers=headers) as client:
+                for _hop in range(5):
+                    resp = client.get(current_url)
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("location")
+                        if not loc:
+                            break
+                        next_url = urljoin(current_url, loc.strip())
+                        ok_redir, err_redir = _validate_public_url(next_url)
+                        if not ok_redir:
+                            return {"url": url, "error": f"Redirect blocked: {err_redir}"}
+                        current_url = next_url
+                        continue
+                    break
                 resp.raise_for_status()
                 html_content = resp.text
 

@@ -1,0 +1,35 @@
+"""Regression tests for security hardening and cleanup fixes."""
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.main import app
+from app.services.reference_library_service import reference_library_service
+from app.services.web_search_service import _validate_public_url, web_search_service
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "file:///etc/passwd",
+        "ftp://example.com/file",
+        "http://127.0.0.1:7842/api/settings/ollama",
+        "http://localhost:11434/api/tags",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/admin",
+        "http://192.168.1.1/",
+        "http://0.0.0.0:8000/",
+    ],
+)
+def test_fetch_page_blocks_ssrf_and_internal_urls(bad_url: str):
+    ok, err = _validate_public_url(bad_url)
+    assert ok is False
+    assert err
+    res = web_search_service.fetch_page(bad_url)
+    assert "error" in res
+
