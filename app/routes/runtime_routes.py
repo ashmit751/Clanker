@@ -373,7 +373,8 @@ def serve_generated_image(filename: str):
     target = (base / filename).resolve()
     if not target.is_relative_to(base) or not target.exists() or not target.is_file():
         raise HTTPException(status_code=404, detail="Generated image not found.")
-    return FileResponse(str(target))
+    media_type = "image/svg+xml" if target.suffix.lower() == ".svg" else None
+    return FileResponse(str(target), media_type=media_type)
 
 
 @router.get("/health")
