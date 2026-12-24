@@ -322,7 +322,29 @@ async def send_message(
                                     pass
 
                     # If image(s) are attached, route through vision-capable local model via loopback Ollama proxy
+                    from app.runtime.image_intelligence import classify_visual_request, render_structured_svg
                     from app.runtime.brain_intelligence import build_brain_context
+                    import re as _re
+
+                    # Extract caption/prompt of the most recent generated image in this thread (for iterative refinement)
+                    previous_image_prompt = ""
+                    for _m in reversed(existing_msgs or []):
+                        if _m.role == "assistant" and "/api/media/generated/" in (_m.content or ""):
+                            _mm = _re.search(r"!\[([^\]]*)\]\(/api/media/generated/[^\)]+\)", _m.content or "")
+                            if _mm and _mm.group(1).strip():
+                                previous_image_prompt = _mm.group(1).strip()
+                                break
+
+                    pre_plan = classify_visual_request(
+                        prompt_clean,
+                        has_image_attachment=bool(attached_image_blocks),
+                        previous_image_prompt=previous_image_prompt,
+                    )
+
+                    # If image(s) are attached, analyze via vision model first.
+                    # For reference-based generation ("turn this sketch into..."), feed analysis into Harness/ComfyUI.
+                    # For analysis-only requests, return the vision answer directly without generating.
+                    reference_description = ""
                     if attached_image_blocks:
                         from app.services.ollama_proxy_service import ollama_proxy_service
                         vision_route = await model_router.route(
@@ -345,9 +367,37 @@ async def send_message(
                                         f"- [{h.get('filename', 'image')} p.{h.get('page_number', 1)}]: {str(h.get('content', ''))[:600]}"
                                         for h in ocr_hits
                                     )
+                                    reference_description = ocr_excerpts[:400]
                                     attached_doc_notes.append(f"[OCR extracted text fallback]\n{ocr_excerpts}")
                             except Exception:
                                 pass
+                        elif pre_plan.action == "reference_transform":
+                            yield f"data: {json.dumps({'type': 'stage', 'text': f'Analyzing reference image with {vision_model}...'})}\n\n"
+                            ref_prompt = (
+                                "Describe the attached reference image concisely for recreation: "
+                                "main subject, layout, shapes, colors, linework/style, and key details to preserve. "
+                                "Do not invent unreadable details."
+                            )
+                            ref_msgs = [
+                                {"role": "user", "content": [{"type": "text", "text": ref_prompt}, *attached_image_blocks]},
+                            ]
+                            ref_parts: list[str] = []
+                            async for sse_line in ollama_proxy_service.chat_completions_stream({"model": vision_model, "messages": ref_msgs, "max_completion_tokens": 384}):
+                                if not sse_line.startswith("data: "):
+                                    continue
+                                raw_p = sse_line[6:].strip()
+                                if raw_p == "[DONE]":
+                                    break
+                                try:
+                                    obj = json.loads(raw_p)
+                                except Exception:
+                                    continue
+                                delta = ((obj.get("choices") or [{}])[0].get("delta") or {})
+                                if delta.get("content"):
+                                    ref_parts.append(delta["content"])
+                            reference_description = "".join(ref_parts).strip()
+                            if reference_description:
+                                attached_doc_notes.append(f"[Reference image analysis]\n{reference_description[:600]}")
                         else:
                             yield f"data: {json.dumps({'type': 'stage', 'text': f'Analyzing {len(attached_image_blocks)} image(s) with {vision_model}...'})}\n\n"
                             conversation_service.add_message(
@@ -385,6 +435,35 @@ async def send_message(
                             yield "data: [DONE]\n\n"
                             return
 
+                    # Re-plan with any extracted reference image description
+                    visual_plan = classify_visual_request(
+                        prompt_clean,
+                        has_image_attachment=bool(attached_image_blocks),
+                        previous_image_prompt=previous_image_prompt,
+                        reference_description=reference_description,
+                    )
+
+                    # Deterministic SVG rendering for exact-text posters, exact-text logos, and technical blueprints
+                    if visual_plan.action in ("svg_poster", "svg_logo", "svg_blueprint"):
+                        svg_label = visual_plan.action.replace("_", " ")
+                        yield f"data: {json.dumps({'type': 'stage', 'text': f'Rendering structured {svg_label}...'})}\n\n"
+                        conversation_service.add_message(
+                            stream_db,
+                            conversation_id,
+                            "user",
+                            prompt_clean,
+                            checkpoint_id=req.checkpoint_id,
+                        )
+                        svg_res = render_structured_svg(visual_plan, prompt_clean, conversation_id=conversation_id)
+                        reply_text = (
+                            f"Created a structured SVG {visual_plan.action.replace('svg_', '')} preserving exact wording (`{svg_res['exact_text']}`):\n\n"
+                            f"{svg_res['markdown']}"
+                        )
+                        conversation_service.add_message(stream_db, conversation_id, "assistant", reply_text)
+                        yield f"data: {json.dumps({'type': 'content', 'text': reply_text})}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
+
                     if live_conv and not getattr(live_conv, "session_uid", None):
                         conversation_service.ensure_session_uid(stream_db, conversation_id)
                         live_conv = conversation_service.get_conversation(stream_db, conversation_id)
@@ -394,10 +473,6 @@ async def send_message(
                     effective_user_prompt = prompt_clean
                     context_prefix_blocks: list[str] = []
                     if attached_doc_notes:
-                    # Compact hint only when user asks for diagrams/visual explanations
-                    _low_p = prompt_clean.lower()
-                    if any(k in _low_p for k in ("diagram", "flowchart", "architecture diagram", "sequence diagram", "mermaid", "decision tree")):
-                        effective_user_prompt += "\n\n[Format hint: include a valid ```mermaid diagram block that renders directly in chat.]"
                         context_prefix_blocks.extend(attached_doc_notes)
                     # Adaptive Obsidian Brain recall (skips trivial greetings/unrelated questions)
                     try:
@@ -408,6 +483,12 @@ async def send_message(
                         pass
                     if context_prefix_blocks:
                         effective_user_prompt = "\n\n".join(context_prefix_blocks) + "\n\n" + prompt_clean
+                    visual_directive = visual_plan.to_internal_directive()
+                    if visual_directive:
+                        if visual_plan.action in ("diffusion", "reference_transform"):
+                            ar = visual_plan.metadata.get("aspect_ratio", "square")
+                            yield f"data: {json.dumps({'type': 'stage', 'text': f'Planning {ar} image ({visual_plan.size})...'})}\n\n"
+                        effective_user_prompt += "\n\n" + visual_directive
                     should_seed = bool(live_conv and cur_epoch > cur_seeded and existing_msgs)
                     dsh_prompt = (
                         _build_dsh_prompt_with_history(existing_msgs, effective_user_prompt)
