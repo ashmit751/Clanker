@@ -1,3 +1,0 @@
-"""
-Clanker Test Package.
-"""
