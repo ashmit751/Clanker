@@ -100,12 +100,15 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "generate_image",
-        "description": "Generate a real original image using a configured local/API backend. Never fake images with text.",
+        "description": "Generate a real original image using ComfyUI (or configured provider). When it succeeds, ALWAYS include the returned `markdown` image embed verbatim in your response. Never fake images with text.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "prompt": {"type": "string"},
-                "size": {"type": "string", "default": "1024x1024"},
+                "prompt": {"type": "string", "description": "Detailed visual prompt"},
+                "negative_prompt": {"type": "string", "description": "Things to avoid", "default": ""},
+                "size": {"type": "string", "description": "WxH e.g. 512x512 or 768x512", "default": "512x512"},
+                "steps": {"type": "integer", "description": "Sampling steps (1-60)"},
+                "seed": {"type": "integer", "description": "Optional integer seed"},
             },
             "required": ["prompt"],
         },

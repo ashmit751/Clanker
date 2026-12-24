@@ -69,9 +69,14 @@ class Settings(BaseSettings):
     DOC_EMBEDDING_MODEL: str = ""  # Optional Ollama embedding model (e.g. nomic-embed-text); local hybrid vector engine always active
     DOC_VISION_MODEL: str = ""     # Optional Ollama vision model (e.g. qwen3.5:9b, llava, qwen2.5vl) for diagrams/charts
 
-    # Image Generation (optional local ComfyUI/A1111 or API provider; honest blocker if unconfigured)
+    # Image Generation (local ComfyUI primary; optional A1111/Gemini/OpenAI; honest blocker if unconfigured)
     IMAGE_GEN_PROVIDER: str = "auto"
     COMFYUI_URL: str = "http://127.0.0.1:8188"
+    COMFYUI_MODEL: str = ""
+    COMFYUI_WORKFLOW_PATH: str = ""
+    COMFYUI_TIMEOUT: int = 180
+    COMFYUI_STEPS: int = 20
+    COMFYUI_UNLOAD_OLLAMA: bool = True
     A1111_URL: str = "http://127.0.0.1:7860"
     OPENAI_API_KEY: str = ""
     GEMINI_API_KEY: str = ""

@@ -412,36 +412,51 @@ async def send_message(
                         prompt_clean,
                         checkpoint_id=req.checkpoint_id,
                     )
+                    from app.services.image_gen_service import image_gen_service
                     collected_content: list[str] = []
                     perm_mode = getattr(settings, "DSH_PERMISSION_MODE", "workspace-write")
-                    async for ev in dsh_runtime_adapter.run_stream(
-                        session_id=session_key,
-                        prompt=dsh_prompt,
-                        model=chosen_model,
-                        cwd=active_ws,
-                        permission_mode=perm_mode,
-                    ):
-                        if ev.type == "content" and ev.text:
-                            collected_content.append(ev.text)
-                        if ev.type == "done":
-                            break
-                        if ev.type == "tool_call":
-                            yield f"data: {json.dumps({'type': 'tool_call', 'text': ev.text, 'data': ev.data})}\n\n"
-                            yield f"data: {json.dumps({'type': 'thinking', 'text': f'🔧 {ev.text}\\n'})}\n\n"
-                        elif ev.type == "tool_result":
-                            yield f"data: {json.dumps({'type': 'tool_result', 'text': ev.text, 'data': ev.data})}\n\n"
-                            status_icon = "⚠️" if ev.data.get("is_error") else "✓"
-                            yield f"data: {json.dumps({'type': 'thinking', 'text': f'{status_icon} {ev.text}\\n'})}\n\n"
-                        elif ev.type == "approval_request":
-                            yield f"data: {json.dumps({'type': 'approval_request', 'text': ev.text, 'data': ev.data})}\n\n"
-                        else:
-                            yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
+                    img_marker = image_gen_service.mark_turn_start()
+                    image_gen_service.set_active_conversation(conversation_id)
+                    try:
+                        async for ev in dsh_runtime_adapter.run_stream(
+                            session_id=session_key,
+                            prompt=dsh_prompt,
+                            model=chosen_model,
+                            cwd=active_ws,
+                            permission_mode=perm_mode,
+                        ):
+                            if ev.type == "content" and ev.text:
+                                collected_content.append(ev.text)
+                            if ev.type == "done":
+                                break
+                            if ev.type == "tool_call":
+                                yield f"data: {json.dumps({'type': 'tool_call', 'text': ev.text, 'data': ev.data})}\n\n"
+                                yield f"data: {json.dumps({'type': 'thinking', 'text': f'🔧 {ev.text}\\n'})}\n\n"
+                            elif ev.type == "tool_result":
+                                yield f"data: {json.dumps({'type': 'tool_result', 'text': ev.text, 'data': ev.data})}\n\n"
+                                status_icon = "⚠️" if ev.data.get("is_error") else "✓"
+                                yield f"data: {json.dumps({'type': 'thinking', 'text': f'{status_icon} {ev.text}\\n'})}\n\n"
+                            elif ev.type == "approval_request":
+                                yield f"data: {json.dumps({'type': 'approval_request', 'text': ev.text, 'data': ev.data})}\n\n"
+                            else:
+                                yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
+                    finally:
+                        image_gen_service.set_active_conversation(None)
+                    # Guarantee any generated image is embedded inline & persisted even if the model omits its URL
+                    final_text = "".join(collected_content)
+                    for asset in image_gen_service.collect_since(img_marker):
+                        asset_url = str(asset.get("url") or "")
+                        if asset_url and asset_url not in final_text:
+                            embed = f"\n\n{asset.get('markdown') or f'![Generated image]({asset_url})'}"
+                            collected_content.append(embed)
+                            final_text += embed
+                            yield f"data: {json.dumps({'type': 'content', 'text': embed})}\n\n"
                     if collected_content:
                         conversation_service.add_message(
                             stream_db,
                             conversation_id,
                             "assistant",
-                            "".join(collected_content),
+                            final_text,
                         )
                     yield "data: [DONE]\n\n"
                     return

@@ -205,8 +205,24 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
 
         if tool_name == "generate_image":
             prompt = str(args.get("prompt") or "").strip()
-            size = str(args.get("size") or "1024x1024").strip()
-            res = image_gen_service.generate(prompt, size=size, conversation_id=conversation_id)
+            size = str(args.get("size") or "512x512").strip()
+            neg = str(args.get("negative_prompt") or "").strip() or None
+            steps_arg = args.get("steps")
+            seed_arg = args.get("seed")
+            kwargs: dict[str, Any] = {"size": size, "conversation_id": conversation_id}
+            if neg is not None:
+                kwargs["negative_prompt"] = neg
+            if steps_arg is not None:
+                try:
+                    kwargs["steps"] = int(steps_arg)
+                except (TypeError, ValueError):
+                    return False, {"error": "steps must be an integer between 1 and 60."}
+            if seed_arg is not None:
+                try:
+                    kwargs["seed"] = int(seed_arg)
+                except (TypeError, ValueError):
+                    return False, {"error": "seed must be an integer."}
+            res = image_gen_service.generate(prompt, **kwargs)
             return bool(res.get("success")), res
 
         return False, {"error": f"Unsupported MCP tool: {tool_name}"}
@@ -227,6 +243,45 @@ def call_mcp_tool(
         raise HTTPException(status_code=401, detail="Invalid or missing loopback MCP token.")
     ok, result = _execute_mcp_tool(req.tool, req.arguments, req.conversation_id)
     return {"ok": ok, "tool": req.tool, "result": result}
+
+
+class ImageGenConfigRequest(BaseModel):
+    provider: Optional[str] = None
+    comfyui_url: Optional[str] = None
+    comfyui_model: Optional[str] = None
+    comfyui_workflow_path: Optional[str] = None
+    comfyui_timeout: Optional[int] = None
+    comfyui_steps: Optional[int] = None
+    comfyui_unload_ollama: Optional[bool] = None
+
+
+@router.get("/image-gen/status")
+def get_image_gen_status():
+    """Return live image-generation backend status and non-secret configuration."""
+    return image_gen_service.get_status()
+
+
+@router.patch("/image-gen/config")
+def update_image_gen_config(req: ImageGenConfigRequest):
+    """Persist non-secret image-generation provider settings to `.env` and live config."""
+    try:
+        return image_gen_service.update_config(
+            provider=req.provider,
+            comfyui_url=req.comfyui_url,
+            comfyui_model=req.comfyui_model,
+            comfyui_workflow_path=req.comfyui_workflow_path,
+            comfyui_timeout=req.comfyui_timeout,
+            comfyui_steps=req.comfyui_steps,
+            comfyui_unload_ollama=req.comfyui_unload_ollama,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/image-gen/gallery")
+def list_generated_images(conversation_id: Optional[int] = None, limit: int = 40):
+    """List persisted generated images stored under `data/generated_images/`."""
+    return {"images": image_gen_service.list_generated_images(conversation_id=conversation_id, limit=limit)}
 
 
 @router.get("/timers")
