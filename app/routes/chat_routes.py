@@ -95,6 +95,28 @@ def _serialize_message(m: Message) -> dict:
     }
 
 
+def _extract_previous_image_context(messages: list[Message]) -> tuple[str, dict]:
+    """
+    Find the most recent generated image in `messages` (strictly within the same conversation).
+    Prefers full untruncated sidecar metadata JSON over legacy 80-char markdown alt text.
+    """
+    import re as _re
+    from app.services.image_gen_service import image_gen_service
+
+    for _m in reversed(messages or []):
+        if _m.role == "assistant" and "/api/media/generated/" in (_m.content or ""):
+            _mm = _re.search(r"!\[([^\]]*)\]\(/api/media/generated/([^\)\s]+)\)", _m.content or "")
+            if not _mm:
+                continue
+            alt_text = (_mm.group(1) or "").strip()
+            filename = (_mm.group(2) or "").strip()
+            sidecar = image_gen_service.get_image_metadata(filename)
+            if sidecar:
+                return str(sidecar.get("prompt") or alt_text).strip(), sidecar
+            return alt_text, {"filename": filename, "prompt": alt_text}
+    return "", {}
+
+
 def _dsh_session_key(conv) -> str:
     epoch = int(getattr(conv, "runtime_epoch", 0) or 0)
     uid = getattr(conv, "session_uid", None)
@@ -326,19 +348,14 @@ async def send_message(
                     from app.runtime.brain_intelligence import build_brain_context
                     import re as _re
 
-                    # Extract caption/prompt of the most recent generated image in this thread (for iterative refinement)
-                    previous_image_prompt = ""
-                    for _m in reversed(existing_msgs or []):
-                        if _m.role == "assistant" and "/api/media/generated/" in (_m.content or ""):
-                            _mm = _re.search(r"!\[([^\]]*)\]\(/api/media/generated/[^\)]+\)", _m.content or "")
-                            if _mm and _mm.group(1).strip():
-                                previous_image_prompt = _mm.group(1).strip()
-                                break
+                    # Extract full untruncated metadata of the most recent generated image in THIS thread only
+                    previous_image_prompt, previous_image_meta = _extract_previous_image_context(existing_msgs or [])
 
                     pre_plan = classify_visual_request(
                         prompt_clean,
                         has_image_attachment=bool(attached_image_blocks),
                         previous_image_prompt=previous_image_prompt,
+                        previous_image_meta=previous_image_meta,
                     )
 
                     # If image(s) are attached, analyze via vision model first.
@@ -440,6 +457,7 @@ async def send_message(
                         prompt_clean,
                         has_image_attachment=bool(attached_image_blocks),
                         previous_image_prompt=previous_image_prompt,
+                        previous_image_meta=previous_image_meta,
                         reference_description=reference_description,
                     )
 
@@ -483,9 +501,23 @@ async def send_message(
                         pass
                     if context_prefix_blocks:
                         effective_user_prompt = "\n\n".join(context_prefix_blocks) + "\n\n" + prompt_clean
-                    visual_directive = visual_plan.to_internal_directive()
+                    from app.services.image_gen_service import image_gen_service
+                    is_diffusion_plan = visual_plan.action in ("diffusion", "reference_transform")
+                    req_id = image_gen_service.begin_request(
+                        conversation_id,
+                        expected_subject=visual_plan.subject if is_diffusion_plan else "",
+                        expected_prompt=visual_plan.enhanced_prompt if is_diffusion_plan else "",
+                        expected_negative=visual_plan.negative_prompt if is_diffusion_plan else "",
+                        expected_size=visual_plan.size if is_diffusion_plan else "",
+                        expected_steps=visual_plan.steps if is_diffusion_plan else None,
+                        user_prompt=prompt_clean,
+                    )
+                    visual_directive = visual_plan.to_internal_directive(
+                        conversation_id=conversation_id,
+                        request_id=req_id,
+                    )
                     if visual_directive:
-                        if visual_plan.action in ("diffusion", "reference_transform"):
+                        if is_diffusion_plan:
                             ar = visual_plan.metadata.get("aspect_ratio", "square")
                             yield f"data: {json.dumps({'type': 'stage', 'text': f'Planning {ar} image ({visual_plan.size})...'})}\n\n"
                         effective_user_prompt += "\n\n" + visual_directive
@@ -504,11 +536,9 @@ async def send_message(
                         prompt_clean,
                         checkpoint_id=req.checkpoint_id,
                     )
-                    from app.services.image_gen_service import image_gen_service
                     collected_content: list[str] = []
                     perm_mode = getattr(settings, "DSH_PERMISSION_MODE", "workspace-write")
-                    img_marker = image_gen_service.mark_turn_start()
-                    image_gen_service.set_active_conversation(conversation_id)
+                    had_dsh_error = False
                     try:
                         async for ev in dsh_runtime_adapter.run_stream(
                             session_id=session_key,
@@ -519,6 +549,8 @@ async def send_message(
                         ):
                             if ev.type == "content" and ev.text:
                                 collected_content.append(ev.text)
+                            elif ev.type == "error":
+                                had_dsh_error = True
                             if ev.type == "done":
                                 break
                             if ev.type == "tool_call":
@@ -532,14 +564,47 @@ async def send_message(
                                 yield f"data: {json.dumps({'type': 'approval_request', 'text': ev.text, 'data': ev.data})}\n\n"
                             else:
                                 yield f"data: {json.dumps(ev.to_sse_dict())}\n\n"
-                    finally:
-                        image_gen_service.set_active_conversation(None)
-                    # Guarantee any generated image is embedded inline & persisted even if the model omits its URL
+                        req_assets = image_gen_service.end_request(req_id)
+                    except Exception:
+                        image_gen_service.end_request(req_id)
+                        raise
+
+                    # If DSH skipped calling generate_image on an explicit/follow-up diffusion plan
+                    # (e.g. "try again" returning chat text), execute the planned generation directly.
+                    if is_diffusion_plan and not req_assets and not had_dsh_error:
+                        import asyncio as _asyncio
+                        img_label = visual_plan.subject or "image"
+                        logger.info(
+                            f"[Chat] DSH omitted generate_image on {visual_plan.action} (conv={conversation_id}, "
+                            f"req={req_id}, subject={visual_plan.subject!r}); executing planned generation directly."
+                        )
+                        yield f"data: {json.dumps({'type': 'stage', 'text': f'Generating {img_label} ({visual_plan.size})...'})}\n\n"
+                        fallback_res = await _asyncio.to_thread(
+                            image_gen_service.generate,
+                            visual_plan.enhanced_prompt,
+                            size=visual_plan.size,
+                            conversation_id=conversation_id,
+                            request_id=req_id,
+                            negative_prompt=visual_plan.negative_prompt,
+                            steps=visual_plan.steps,
+                            subject=visual_plan.subject,
+                            user_prompt=prompt_clean,
+                        )
+                        if fallback_res.get("success") and fallback_res.get("url"):
+                            req_assets = [fallback_res]
+                            collected_content = []
+                        elif fallback_res.get("error"):
+                            err_note = f"\n\nImage generation failed: {fallback_res['error']}"
+                            collected_content.append(err_note)
+                            yield f"data: {json.dumps({'type': 'content', 'text': err_note})}\n\n"
+
+                    # Guarantee ONLY THIS request's generated image(s) are embedded inline & persisted
                     final_text = "".join(collected_content)
-                    for asset in image_gen_service.collect_since(img_marker):
+                    for asset in req_assets:
                         asset_url = str(asset.get("url") or "")
                         if asset_url and asset_url not in final_text:
-                            embed = f"\n\n{asset.get('markdown') or f'![Generated image]({asset_url})'}"
+                            fallback_alt = visual_plan.subject or "Generated image"
+                            embed = ("" if not final_text else "\n\n") + (asset.get("markdown") or f"![{fallback_alt}]({asset_url})")
                             collected_content.append(embed)
                             final_text += embed
                             yield f"data: {json.dumps({'type': 'content', 'text': embed})}\n\n"
@@ -658,10 +723,28 @@ async def regenerate_last_message(
     last_user_content = str(last_user_message.content)
     last_user_id = int(last_user_message.id)
     context_before_user = [m for m in preceding if m.id < last_user_id]
-    retry_dsh_prompt = _build_dsh_prompt_with_history(context_before_user, last_user_content)
     model_name = req.model if req else None
     deliberate_flag = bool(req.deliberate) if req else False
     target_asst_id = target_assistant.id if target_assistant else None
+
+    # Preserve exact stored image prompt/metadata on Retry (never reconstruct blindly from history!)
+    from app.runtime.image_intelligence import classify_visual_request
+    from app.services.image_gen_service import image_gen_service
+    target_img_prompt, target_img_meta = _extract_previous_image_context([target_assistant] if target_assistant else [])
+    prev_img_prompt, prev_img_meta = _extract_previous_image_context(context_before_user)
+    if target_img_prompt:
+        retry_visual_plan = classify_visual_request(
+            "try again",
+            previous_image_prompt=target_img_prompt,
+            previous_image_meta=target_img_meta,
+        )
+    else:
+        retry_visual_plan = classify_visual_request(
+            last_user_content,
+            previous_image_prompt=prev_img_prompt,
+            previous_image_meta=prev_img_meta,
+        )
+    is_retry_image = retry_visual_plan.action in ("diffusion", "reference_transform")
 
     # Bump runtime_epoch so DSH creates a clean resynced session without stale pre-retry answers
     new_epoch = conversation_service.bump_runtime_epoch(db, conversation_id)
@@ -670,6 +753,7 @@ async def regenerate_last_message(
     retry_session_key = f"conv-{conversation_id}-{retry_uid}-e{new_epoch}"
 
     async def event_generator():
+        import asyncio as _asyncio
         import json
         from app.core.database import SessionLocal
         stream_db = SessionLocal()
@@ -678,9 +762,53 @@ async def regenerate_last_message(
             collected: list[str] = []
             had_error = False
 
-            if getattr(settings, "V2_RUNTIME_ENABLED", False):
+            if is_retry_image:
+                # Deterministic isolated regeneration: exact same intended subject/prompt/params, fresh seed
+                req_id = image_gen_service.begin_request(
+                    conversation_id,
+                    expected_subject=retry_visual_plan.subject,
+                    expected_prompt=retry_visual_plan.enhanced_prompt,
+                    expected_negative=retry_visual_plan.negative_prompt,
+                    expected_size=retry_visual_plan.size,
+                    expected_steps=retry_visual_plan.steps,
+                    user_prompt=last_user_content,
+                )
+                try:
+                    retry_label = retry_visual_plan.subject or "image"
+                    logger.info(
+                        f"[Retry] Regenerating image for conv={conversation_id}, target_msg={target_asst_id}, "
+                        f"req={req_id}, subject={retry_visual_plan.subject!r}, size={retry_visual_plan.size}, "
+                        f"steps={retry_visual_plan.steps}"
+                    )
+                    yield f"data: {json.dumps({'type': 'stage', 'text': f'Regenerating {retry_label} ({retry_visual_plan.size})...'})}\n\n"
+                    regen_res = await _asyncio.to_thread(
+                        image_gen_service.generate,
+                        retry_visual_plan.enhanced_prompt,
+                        size=retry_visual_plan.size,
+                        conversation_id=conversation_id,
+                        request_id=req_id,
+                        negative_prompt=retry_visual_plan.negative_prompt,
+                        steps=retry_visual_plan.steps,
+                        seed=None,  # Fresh seed for natural visual variation on same subject
+                        subject=retry_visual_plan.subject,
+                        user_prompt=last_user_content,
+                    )
+                    image_gen_service.end_request(req_id)
+                except Exception:
+                    image_gen_service.end_request(req_id)
+                    raise
+                if regen_res.get("success") and regen_res.get("markdown"):
+                    md = regen_res["markdown"]
+                    collected.append(md)
+                    yield f"data: {json.dumps({'type': 'content', 'text': md})}\n\n"
+                else:
+                    had_error = True
+                    err_msg = regen_res.get("error") or "Image regeneration failed."
+                    yield f"data: {json.dumps({'type': 'error', 'text': err_msg})}\n\n"
+            elif getattr(settings, "V2_RUNTIME_ENABLED", False):
                 from app.runtime.dsh_adapter import dsh_runtime_adapter
                 from app.services.workspace_service import workspace_service
+                retry_dsh_prompt = _build_dsh_prompt_with_history(context_before_user, last_user_content)
                 if dsh_runtime_adapter.is_available():
                     ws = workspace_service.get_active_workspace()
                     async for ev in dsh_runtime_adapter.run_stream(

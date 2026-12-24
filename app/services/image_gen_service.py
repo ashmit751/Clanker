@@ -75,6 +75,103 @@ class ImageGenService:
         self._lock = threading.Lock()
         self._generated_history: list[dict[str, Any]] = []
         self._active_conversation_id: Optional[int] = None
+        # Per-request isolation: request_id -> {conversation_id, expected_prompt, expected_negative,
+        # expected_size, expected_steps, expected_subject, user_prompt, assets, started_at}
+        self._active_requests: dict[str, dict[str, Any]] = {}
+
+    def begin_request(
+        self,
+        conversation_id: Optional[int],
+        *,
+        request_id: Optional[str] = None,
+        expected_subject: str = "",
+        expected_prompt: str = "",
+        expected_negative: str = "",
+        expected_size: str = "",
+        expected_steps: Optional[int] = None,
+        user_prompt: str = "",
+    ) -> str:
+        """Register an isolated generation context for a single chat/retry request."""
+        rid = (request_id or f"req_{uuid.uuid4().hex[:12]}").strip()
+        with self._lock:
+            self._active_requests[rid] = {
+                "request_id": rid,
+                "conversation_id": conversation_id,
+                "expected_subject": expected_subject,
+                "expected_prompt": expected_prompt,
+                "expected_negative": expected_negative,
+                "expected_size": expected_size,
+                "expected_steps": expected_steps,
+                "user_prompt": user_prompt,
+                "assets": [],
+                "started_at": time.time(),
+            }
+        return rid
+
+    def end_request(self, request_id: str) -> list[dict[str, Any]]:
+        """Close an isolated request context and return ONLY assets produced for that request."""
+        with self._lock:
+            ctx = self._active_requests.pop(request_id, None)
+            if not ctx:
+                return []
+            return list(ctx.get("assets") or [])
+
+    def get_request_context(self, request_id: str) -> Optional[dict[str, Any]]:
+        with self._lock:
+            ctx = self._active_requests.get(request_id)
+            return dict(ctx) if ctx else None
+
+    def collect_for_request(self, request_id: str) -> list[dict[str, Any]]:
+        """Read assets generated strictly for `request_id` without removing the context."""
+        with self._lock:
+            ctx = self._active_requests.get(request_id)
+            return list(ctx.get("assets") or []) if ctx else []
+
+    def resolve_request_context(
+        self,
+        *,
+        request_id: Optional[str] = None,
+        conversation_id: Optional[int] = None,
+        prompt: str = "",
+    ) -> tuple[Optional[str], Optional[int], Optional[dict[str, Any]]]:
+        """
+        Resolve `(request_id, conversation_id, context)` safely for incoming MCP calls.
+        Never blindly assigns Request B's call to Request A when multiple requests are active.
+        """
+        with self._lock:
+            if request_id and request_id in self._active_requests:
+                ctx = dict(self._active_requests[request_id])
+                return request_id, ctx.get("conversation_id"), ctx
+
+            if conversation_id is not None:
+                matches = [
+                    (rid, ctx) for rid, ctx in self._active_requests.items()
+                    if ctx.get("conversation_id") == conversation_id
+                ]
+                if len(matches) == 1:
+                    rid, ctx = matches[0]
+                    return rid, conversation_id, dict(ctx)
+                if matches:
+                    rid, ctx = max(matches, key=lambda kv: kv[1].get("started_at", 0))
+                    return rid, conversation_id, dict(ctx)
+                return request_id, conversation_id, None
+
+            if len(self._active_requests) == 1:
+                rid, ctx = next(iter(self._active_requests.items()))
+                return rid, ctx.get("conversation_id"), dict(ctx)
+
+            if len(self._active_requests) > 1 and prompt:
+                p_tokens = set(prompt.lower().split())
+                best_rid, best_score, best_ctx = None, 0, None
+                for rid, ctx in self._active_requests.items():
+                    ref_txt = f"{ctx.get('expected_subject', '')} {ctx.get('expected_prompt', '')} {ctx.get('user_prompt', '')}".lower()
+                    score = len(p_tokens & set(ref_txt.split()))
+                    if score > best_score:
+                        best_rid, best_score, best_ctx = rid, score, ctx
+                if best_rid and best_score >= 2 and best_ctx is not None:
+                    return best_rid, best_ctx.get("conversation_id"), dict(best_ctx)
+
+            return None, self._active_conversation_id, None
 
     def set_active_conversation(self, conversation_id: Optional[int]) -> None:
         with self._lock:
@@ -199,11 +296,40 @@ class ImageGenService:
         with self._lock:
             return list(self._generated_history[marker:])
 
-    def _record_generated(self, asset: dict[str, Any]) -> None:
+    def _record_generated(self, asset: dict[str, Any], request_id: Optional[str] = None) -> None:
         with self._lock:
             self._generated_history.append(asset)
             if len(self._generated_history) > 200:
                 self._generated_history = self._generated_history[-200:]
+            if request_id and request_id in self._active_requests:
+                self._active_requests[request_id]["assets"].append(asset)
+
+    def _meta_path_for(self, filename: str) -> Path:
+        safe_name = Path(filename).name
+        return (self.output_dir / f"{safe_name}.meta.json").resolve()
+
+    def get_image_metadata(self, filename: str) -> Optional[dict[str, Any]]:
+        """Read persisted full prompt/parameter sidecar metadata for a generated image."""
+        if not filename:
+            return None
+        safe_name = Path(filename).name
+        meta_path = self._meta_path_for(safe_name)
+        if not meta_path.is_relative_to(self.output_dir.resolve()) or not meta_path.is_file():
+            return None
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def _write_image_metadata(self, filename: str, meta: dict[str, Any]) -> None:
+        try:
+            meta_path = self._meta_path_for(filename)
+            if not meta_path.is_relative_to(self.output_dir.resolve()):
+                return
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            logger.debug(f"[ImageGen] Failed writing metadata sidecar for {filename}: {exc}")
 
     def list_generated_images(self, conversation_id: Optional[int] = None, limit: int = 40) -> list[dict[str, Any]]:
         """List persisted generated images on disk (optionally filtered by conversation prefix)."""
@@ -379,6 +505,7 @@ class ImageGenService:
         ext: str = "png",
         conversation_id: Optional[int] = None,
         meta: Optional[dict[str, Any]] = None,
+        request_id: Optional[str] = None,
     ) -> dict[str, Any]:
         if not img_bytes:
             raise ValueError("Retrieved image payload is empty.")
@@ -408,7 +535,15 @@ class ImageGenService:
             "size_bytes": len(img_bytes),
         }
         if meta:
-            self._record_generated({**saved, **meta})
+            full_meta = {
+                **saved,
+                **meta,
+                "conversation_id": conversation_id,
+                "request_id": request_id,
+                "created_at": time.time(),
+            }
+            self._write_image_metadata(filename, full_meta)
+            self._record_generated(full_meta, request_id=request_id)
         return saved
 
     # ── ComfyUI workflow building & execution ───────────────────────────────
@@ -567,6 +702,29 @@ class ImageGenService:
         except Exception as exc:
             logger.debug(f"[ImageGen] Ollama VRAM unload skipped: {exc}")
 
+    @staticmethod
+    def _clamp_sd15_params(checkpoint: str, width: int, height: int, steps: int) -> tuple[int, int, int]:
+        """Prevent SD 1.5 subject-duplication artifacts (e.g. 1024x768 'two horses' at 50 steps)."""
+        ck = (checkpoint or "").lower()
+        is_sd15 = any(tok in ck for tok in ("v1-5", "sd15", "sd-1.5", "sd1.5", "v1.5"))
+        if not is_sd15:
+            return width, height, steps
+        new_w, new_h, new_steps = width, height, steps
+        if max(width, height) > 768 or (width * height) > (768 * 512):
+            if width > height:
+                new_w, new_h = 768, 512
+            elif height > width:
+                new_w, new_h = 512, 768
+            else:
+                new_w, new_h = 512, 512
+        if steps > 35:
+            new_steps = 30
+        if (new_w, new_h, new_steps) != (width, height, steps):
+            logger.info(
+                f"[ImageGen] SD 1.5 guard clamped {width}x{height}@{steps} -> {new_w}x{new_h}@{new_steps} for '{checkpoint}'"
+            )
+        return new_w, new_h, new_steps
+
     def _generate_comfyui(
         self,
         prompt: str,
@@ -576,6 +734,9 @@ class ImageGenService:
         negative_prompt: str = DEFAULT_NEGATIVE_PROMPT,
         steps: Optional[int] = None,
         seed: Optional[int] = None,
+        request_id: Optional[str] = None,
+        subject: str = "",
+        user_prompt: str = "",
     ) -> dict[str, Any]:
         health = self.check_comfyui_health(timeout=3.0)
         base = health["url"]
@@ -633,6 +794,7 @@ class ImageGenService:
                             f"Available checkpoints: {', '.join(health['checkpoints'][:10])}"
                         ),
                     }
+                width, height, run_steps = self._clamp_sd15_params(selected_ckpt, width, height, run_steps)
                 workflow = self.build_comfyui_workflow(
                     prompt,
                     selected_ckpt,
@@ -689,7 +851,11 @@ class ImageGenService:
                             "error": "ComfyUI accepted request but returned no prompt_id.",
                         }
 
-                    logger.info(f"[ImageGen] ComfyUI job submitted: prompt_id={prompt_id}, model={model_label}, {width}x{height}, steps={run_steps}")
+                    logger.info(
+                        f"[ImageGen] ComfyUI job submitted: prompt_id={prompt_id}, conv={conversation_id}, "
+                        f"req={request_id}, model={model_label}, {width}x{height}, steps={run_steps}, "
+                        f"seed={actual_seed}, prompt={prompt!r}, negative={negative_prompt!r}"
+                    )
                     deadline = time.monotonic() + timeout_s
                     entry: Optional[dict[str, Any]] = None
                     while time.monotonic() < deadline:
@@ -774,42 +940,79 @@ class ImageGenService:
             return {"success": False, "status": code, "provider": "comfyui", "error": err_s}
 
         ext = Path(img_ref["filename"]).suffix.lstrip(".").lower() or "png"
-        alt = prompt[:80].replace("]", "").replace("[", "").strip() or "Generated image"
+        display_label = (subject or prompt)[:100].replace("]", "").replace("[", "").strip() or "Generated image"
         try:
             saved = self._save_image_bytes(
                 r_img.content,
                 ext=ext,
                 conversation_id=conversation_id,
+                request_id=request_id,
                 meta={
                     "provider": "comfyui",
                     "model": model_label,
+                    "subject": subject or display_label,
+                    "user_prompt": user_prompt,
                     "prompt": prompt,
+                    "negative_prompt": negative_prompt,
                     "prompt_id": prompt_id,
                     "width": width,
                     "height": height,
+                    "size": f"{width}x{height}",
                     "steps": run_steps,
                     "seed": actual_seed,
                     "conversation_id": conversation_id,
-                    "markdown": f"![{alt}](/api/media/generated/PLACEHOLDER)",
+                    "request_id": request_id,
+                    "markdown": f"![{display_label}](/api/media/generated/PLACEHOLDER)",
                 },
             )
         except ValueError as exc:
             return {"success": False, "status": "retrieval_failed", "provider": "comfyui", "error": str(exc)}
 
-        markdown = f"![{alt}]({saved['url']})"
+        markdown = f"![{display_label}]({saved['url']})"
         with self._lock:
             if self._generated_history and self._generated_history[-1].get("url") == saved["url"]:
                 self._generated_history[-1]["markdown"] = markdown
+            if request_id and request_id in self._active_requests:
+                for item in self._active_requests[request_id]["assets"]:
+                    if item.get("url") == saved["url"]:
+                        item["markdown"] = markdown
+        self._write_image_metadata(
+            saved["filename"],
+            {
+                **saved,
+                "provider": "comfyui",
+                "model": model_label,
+                "subject": subject or display_label,
+                "user_prompt": user_prompt,
+                "prompt": prompt,
+                "negative_prompt": negative_prompt,
+                "prompt_id": prompt_id,
+                "width": width,
+                "height": height,
+                "size": f"{width}x{height}",
+                "steps": run_steps,
+                "seed": actual_seed,
+                "conversation_id": conversation_id,
+                "request_id": request_id,
+                "markdown": markdown,
+                "created_at": time.time(),
+            },
+        )
         return {
             "success": True,
             "provider": "comfyui",
             "model": model_label,
+            "subject": subject or display_label,
             "prompt": prompt,
+            "negative_prompt": negative_prompt,
             "prompt_id": prompt_id,
             "width": width,
             "height": height,
+            "size": f"{width}x{height}",
             "steps": run_steps,
             "seed": actual_seed,
+            "conversation_id": conversation_id,
+            "request_id": request_id,
             "markdown": markdown,
             **saved,
         }
@@ -911,9 +1114,12 @@ class ImageGenService:
         size: str = "512x512",
         provider: Optional[str] = None,
         conversation_id: Optional[int] = None,
+        request_id: Optional[str] = None,
         negative_prompt: str = DEFAULT_NEGATIVE_PROMPT,
         steps: Optional[int] = None,
         seed: Optional[int] = None,
+        subject: str = "",
+        user_prompt: str = "",
     ) -> dict[str, Any]:
         """Generate a real image via a ready backend, or fail honestly with actionable diagnostics."""
         clean_prompt = (prompt or "").strip()
@@ -944,7 +1150,13 @@ class ImageGenService:
                 }
             chosen = avail[0]
 
-        effective_conv_id = conversation_id if conversation_id is not None else self.get_active_conversation()
+        resolved_rid, resolved_cid, _ctx = self.resolve_request_context(
+            request_id=request_id,
+            conversation_id=conversation_id,
+            prompt=clean_prompt,
+        )
+        effective_conv_id = conversation_id if conversation_id is not None else resolved_cid
+        effective_req_id = request_id or resolved_rid
         try:
             if chosen == "comfyui":
                 return self._generate_comfyui(
@@ -954,6 +1166,9 @@ class ImageGenService:
                     negative_prompt=negative_prompt,
                     steps=steps,
                     seed=seed,
+                    request_id=effective_req_id,
+                    subject=subject,
+                    user_prompt=user_prompt,
                 )
             if chosen == "a1111":
                 return self._generate_a1111(clean_prompt, size, effective_conv_id)

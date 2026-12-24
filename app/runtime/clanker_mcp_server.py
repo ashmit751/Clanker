@@ -149,6 +149,8 @@ TOOLS: list[dict[str, Any]] = [
                 "size": {"type": "string", "description": "WxH e.g. 512x512 or 768x512", "default": "512x512"},
                 "steps": {"type": "integer", "description": "Sampling steps (1-60)"},
                 "seed": {"type": "integer", "description": "Optional integer seed"},
+                "conversation_id": {"type": "integer", "description": "Active conversation ID for strict image isolation"},
+                "request_id": {"type": "string", "description": "Active request ID for strict concurrent isolation"},
             },
             "required": ["prompt"],
         },
@@ -158,7 +160,14 @@ TOOLS: list[dict[str, Any]] = [
 
 def _call_gateway(tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str]:
     url = f"{GATEWAY_URL}/api/runtime/mcp/call"
-    payload = json.dumps({"tool": tool_name, "arguments": arguments}).encode("utf-8")
+    conv_id = arguments.get("conversation_id") if isinstance(arguments, dict) else None
+    body_obj: dict[str, Any] = {"tool": tool_name, "arguments": arguments}
+    if conv_id is not None:
+        try:
+            body_obj["conversation_id"] = int(conv_id)
+        except (TypeError, ValueError):
+            pass
+    payload = json.dumps(body_obj).encode("utf-8")
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {PROXY_KEY}",

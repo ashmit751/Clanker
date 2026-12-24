@@ -233,11 +233,67 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
 
         if tool_name == "generate_image":
             prompt = str(args.get("prompt") or "").strip()
-            size = str(args.get("size") or "512x512").strip()
+            size = str(args.get("size") or "").strip()
             neg = str(args.get("negative_prompt") or "").strip() or None
             steps_arg = args.get("steps")
             seed_arg = args.get("seed")
-            kwargs: dict[str, Any] = {"size": size, "conversation_id": conversation_id}
+            req_id_arg = str(args.get("request_id") or "").strip() or None
+            conv_id_arg = args.get("conversation_id") if args.get("conversation_id") is not None else conversation_id
+            try:
+                conv_id_int = int(conv_id_arg) if conv_id_arg is not None else None
+            except (TypeError, ValueError):
+                conv_id_int = conversation_id
+
+            resolved_rid, resolved_cid, ctx = image_gen_service.resolve_request_context(
+                request_id=req_id_arg,
+                conversation_id=conv_id_int,
+                prompt=prompt,
+            )
+
+            expected_subject = ""
+            expected_user_prompt = ""
+            if ctx:
+                expected_subject = str(ctx.get("expected_subject") or "").strip()
+                expected_user_prompt = str(ctx.get("user_prompt") or "").strip()
+                exp_prompt = str(ctx.get("expected_prompt") or "").strip()
+                exp_neg = str(ctx.get("expected_negative") or "").strip()
+                exp_size = str(ctx.get("expected_size") or "").strip()
+                exp_steps = ctx.get("expected_steps")
+
+                # Prevent LLM tool calls from silently substituting a different subject on planned requests
+                if expected_subject and exp_prompt:
+                    subj_words = [w for w in expected_subject.lower().replace(",", " ").split() if len(w) >= 3 and w not in {"the", "and", "with", "for", "simple", "image", "picture"}]
+                    p_low = prompt.lower()
+                    if subj_words and not any(w in p_low for w in subj_words):
+                        logger.warning(
+                            f"[MCP:generate_image] Subject drift blocked (conv={resolved_cid}, req={resolved_rid}): "
+                            f"expected={expected_subject!r}, llm_prompt={prompt!r} -> restoring planned prompt."
+                        )
+                        prompt = exp_prompt
+
+                # Preserve planned negative prompt when LLM omits it
+                if not neg and exp_neg:
+                    neg = exp_neg
+                # Preserve planned safe dimensions unless explicitly empty
+                if exp_size and (not size or size in ("1024x768", "768x1024", "1024x1024")):
+                    if size and size != exp_size:
+                        logger.info(
+                            f"[MCP:generate_image] Restoring safe size {exp_size} (LLM requested {size}) for conv={resolved_cid}"
+                        )
+                    size = exp_size
+                if exp_steps is not None and (steps_arg is None or (isinstance(steps_arg, int) and steps_arg > 35)):
+                    steps_arg = exp_steps
+
+            if not size:
+                size = "512x512"
+
+            kwargs: dict[str, Any] = {
+                "size": size,
+                "conversation_id": resolved_cid if resolved_cid is not None else conv_id_int,
+                "request_id": resolved_rid or req_id_arg,
+                "subject": expected_subject,
+                "user_prompt": expected_user_prompt,
+            }
             if neg is not None:
                 kwargs["negative_prompt"] = neg
             if steps_arg is not None:
@@ -250,6 +306,11 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
                     kwargs["seed"] = int(seed_arg)
                 except (TypeError, ValueError):
                     return False, {"error": "seed must be an integer."}
+
+            logger.info(
+                f"[MCP:generate_image] conv={kwargs['conversation_id']} req={kwargs['request_id']} "
+                f"size={size} steps={kwargs.get('steps')} prompt={prompt!r} negative={kwargs.get('negative_prompt')!r}"
+            )
             res = image_gen_service.generate(prompt, **kwargs)
             return bool(res.get("success")), res
 
