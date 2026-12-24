@@ -15,11 +15,14 @@ from app.services.image_gen_service import ImageGenService
 from app.services.ollama_proxy_service import ollama_proxy_service
 
 
-def test_mcp_server_exposes_expected_8_tools():
+def test_mcp_server_exposes_expected_11_tools():
     names = {t["name"] for t in MCP_TOOLS}
     assert names == {
         "remember_fact",
         "recall_memory",
+        "update_project_checkpoint",
+        "brain_maintenance",
+        "forget_memory",
         "set_timer",
         "list_timers",
         "cancel_timer",
@@ -30,11 +33,12 @@ def test_mcp_server_exposes_expected_8_tools():
 
 
 def test_safe_tools_classifies_mcp_namespaces():
-    for tool in ("recall_memory", "list_timers", "web_search", "read_webpage"):
+    for tool in ("recall_memory", "list_timers", "web_search", "read_webpage", "brain_maintenance"):
         assert classify_tool_permission(f"mcp__clanker__{tool}") == PermissionLevel.READ
-    for tool in ("remember_fact", "set_timer", "cancel_timer"):
+    for tool in ("remember_fact", "set_timer", "cancel_timer", "update_project_checkpoint"):
         assert classify_tool_permission(f"mcp__clanker__{tool}") == PermissionLevel.CONTROLLED_WRITE
     assert classify_tool_permission("mcp__clanker__generate_image") == PermissionLevel.PRIVILEGED_EXECUTION
+    assert classify_tool_permission("mcp__clanker__forget_memory") == PermissionLevel.PRIVILEGED_EXECUTION
 
 
 def test_mcp_call_endpoint_rejects_unauthorized():
