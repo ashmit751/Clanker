@@ -298,8 +298,10 @@ def build_visual_checklist(
 
 def enhance_sd15_prompt(checklist: VisualChecklist) -> tuple[str, str]:
     """Assemble a concise, SD 1.5-friendly positive and negative prompt from the internal checklist."""
+    # Emphasize the primary subject so environment modifiers never drown it out on SD 1.5
+    subj = checklist.subject.strip().rstrip(",")
     pos_parts = [
-        checklist.subject,
+        f"({subj}:1.2)" if subj else "",
         checklist.style,
         checklist.composition,
         checklist.environment,
