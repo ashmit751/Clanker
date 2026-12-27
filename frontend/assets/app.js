@@ -8509,7 +8509,7 @@ async function loadReferenceBlueprints(category = "") {
     cachedBlueprintsList = data;
     renderBlueprintsGrid(data);
   } catch (err) {
-    container.innerHTML = `<div class="empty-state">Failed to load blueprints: ${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `<div class="empty-state">Failed to load blueprints: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -8542,15 +8542,15 @@ function renderBlueprintsGrid(blueprints) {
       <div class="card" style="background:var(--void);border:1px solid var(--border);border-radius:6px;padding:12px;display:flex;flex-direction:column;justify-content:space-between">
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span style="font-size:10px;font-family:var(--font-mono);font-weight:700;color:${col};text-transform:uppercase;padding:2px 6px;background:rgba(255,255,255,0.05);border-radius:4px">${escapeHtml(bp.project_type)}</span>
+            <span style="font-size:10px;font-family:var(--font-mono);font-weight:700;color:${col};text-transform:uppercase;padding:2px 6px;background:rgba(255,255,255,0.05);border-radius:4px">${escHtml(bp.project_type)}</span>
             <span style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono)">${bp.structure ? bp.structure.length : 0} items</span>
           </div>
-          <div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-bottom:4px">${escapeHtml(bp.title)}</div>
-          <div style="font-size:11px;color:var(--text-muted);line-height:1.4;margin-bottom:12px">${escapeHtml(bp.description)}</div>
+          <div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-bottom:4px">${escHtml(bp.title)}</div>
+          <div style="font-size:11px;color:var(--text-muted);line-height:1.4;margin-bottom:12px">${escHtml(bp.description)}</div>
         </div>
         <div style="display:flex;gap:6px;margin-top:auto">
-          <button class="ide-mini-btn" style="flex:1" onclick="previewBlueprint('${escapeHtml(bp.id)}')">👁 PREVIEW</button>
-          <button class="ide-mini-btn" style="flex:1;color:var(--cyan);border-color:var(--cyan)" onclick="quickImportBlueprint('${escapeHtml(bp.id)}')">⚡ IMPORT</button>
+          <button class="ide-mini-btn" style="flex:1" onclick="previewBlueprint('${escHtml(bp.id)}')">👁 PREVIEW</button>
+          <button class="ide-mini-btn" style="flex:1;color:var(--cyan);border-color:var(--cyan)" onclick="quickImportBlueprint('${escHtml(bp.id)}')">⚡ IMPORT</button>
         </div>
       </div>
     `;
@@ -8572,16 +8572,16 @@ async function previewBlueprint(blueprintId) {
     if (!res.ok) throw new Error(await res.text());
     const bp = await res.json();
 
-    const filesList = bp.file_names ? bp.file_names.map(f => `<li><code>${escapeHtml(f)}</code></li>`).join("") : "";
-    const prereqs = bp.prerequisites ? bp.prerequisites.map(p => `<li>${escapeHtml(p)}</li>`).join("") : "";
-    const setupCmds = bp.setup_commands ? bp.setup_commands.map(c => `<li><code>${escapeHtml(c)}</code></li>`).join("") : "";
+    const filesList = bp.file_names ? bp.file_names.map(f => `<li><code>${escHtml(f)}</code></li>`).join("") : "";
+    const prereqs = bp.prerequisites ? bp.prerequisites.map(p => `<li>${escHtml(p)}</li>`).join("") : "";
+    const setupCmds = bp.setup_commands ? bp.setup_commands.map(c => `<li><code>${escHtml(c)}</code></li>`).join("") : "";
 
     bodyEl.innerHTML = `
       <div style="margin-bottom:16px">
-        <h3 style="font-size:16px;color:var(--text-primary);margin-bottom:4px">${escapeHtml(bp.title)}</h3>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px">${escapeHtml(bp.description)}</p>
+        <h3 style="font-size:16px;color:var(--text-primary);margin-bottom:4px">${escHtml(bp.title)}</h3>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px">${escHtml(bp.description)}</p>
         <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:10px;font-size:11px;color:var(--text-primary);margin-bottom:12px">
-          <strong style="color:var(--cyan)">Design Guidelines:</strong> ${escapeHtml(bp.design_guidelines || "Standard modular conventions.")}
+          <strong style="color:var(--cyan)">Design Guidelines:</strong> ${escHtml(bp.design_guidelines || "Standard modular conventions.")}
         </div>
       </div>
 
@@ -8602,7 +8602,7 @@ async function previewBlueprint(blueprintId) {
       </div>
     `;
   } catch (err) {
-    if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">Failed to load blueprint details: ${escapeHtml(err.message)}</div>`;
+    if (bodyEl) bodyEl.innerHTML = `<div class="empty-state">Failed to load blueprint details: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -8679,7 +8679,7 @@ async function loadReferenceRepos() {
     if (repoSelect) {
       const prev = repoSelect.value;
       repoSelect.innerHTML = `<option value="">All repositories</option>` +
-        repos.map(r => `<option value="${escapeHtml(r.name)}">${escapeHtml(r.display_name || r.name)}</option>`).join("");
+        repos.map(r => `<option value="${escHtml(r.name)}">${escHtml(r.display_name || r.name)}</option>`).join("");
       repoSelect.value = prev;
     }
 
@@ -8700,7 +8700,7 @@ async function loadReferenceRepos() {
       const statusColor = status === "ready" ? "#10b981" : (status === "error" ? "#ef4444" : "#f59e0b");
       const statusLabel = status === "ready" ? "READY" : (status === "error" ? "ERROR" : `${status.toUpperCase()} ${r.index_progress || 0}%`);
       const licBadge = r.license_spdx
-        ? `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:${isCopyleft ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'};color:${isCopyleft ? '#ef4444' : '#10b981'};font-family:var(--font-mono);font-weight:700">${escapeHtml(r.license_spdx)}</span>`
+        ? `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:${isCopyleft ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'};color:${isCopyleft ? '#ef4444' : '#10b981'};font-family:var(--font-mono);font-weight:700">${escHtml(r.license_spdx)}</span>`
         : "";
       const fwList = (r.frameworks && r.frameworks.length ? r.frameworks : [r.framework || "General"]).slice(0, 3);
       const langs = (r.languages && r.languages.length ? r.languages.map(l => l.language) : [r.language || "Multi"]).slice(0, 3);
@@ -8709,8 +8709,8 @@ async function loadReferenceRepos() {
       const repoUrl = r.url || r.git_url || "";
       const isGithub = /^https:\/\/github\.com\//i.test(repoUrl);
       const urlHtml = isGithub
-        ? `<a href="${escapeHtml(repoUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);text-decoration:none">${escapeHtml(repoUrl)}</a>`
-        : `<span>${escapeHtml(repoUrl || "Local reference")}</span>`;
+        ? `<a href="${escHtml(repoUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);text-decoration:none">${escHtml(repoUrl)}</a>`
+        : `<span>${escHtml(repoUrl || "Local reference")}</span>`;
       const summaryTxt = (r.purpose || r.description || "").slice(0, 170);
 
       return `
@@ -8718,28 +8718,28 @@ async function loadReferenceRepos() {
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
             <div style="min-width:0;flex:1">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
-                <strong style="color:var(--text-primary);font-size:13.5px">${escapeHtml(r.display_name || r.name)}</strong>
+                <strong style="color:var(--text-primary);font-size:13.5px">${escHtml(r.display_name || r.name)}</strong>
                 <span style="font-size:10px;padding:2px 6px;border-radius:999px;border:1px solid ${statusColor};color:${statusColor};font-family:var(--font-mono);font-weight:700">${statusLabel}</span>
                 ${licBadge}
                 ${r.is_private ? '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(99,102,241,0.18);color:#a5b4fc;font-family:var(--font-mono)">PRIVATE</span>' : ''}
               </div>
-              <div style="font-size:11.5px;color:#cbd5e1;line-height:1.4;margin-bottom:4px">${escapeHtml(summaryTxt)}</div>
+              <div style="font-size:11.5px;color:#cbd5e1;line-height:1.4;margin-bottom:4px">${escHtml(summaryTxt)}</div>
               <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-mono);word-break:break-all">
-                ${urlHtml} &nbsp;·&nbsp; branch: <span style="color:#e2e8f0">${escapeHtml(r.branch || "main")}</span> &nbsp;·&nbsp; commit: <span style="color:#e2e8f0">${escapeHtml(shortCommit)}</span> &nbsp;·&nbsp; captured: ${escapeHtml(capDate)} &nbsp;·&nbsp; ${r.indexed_files_count || 0} chunks
+                ${urlHtml} &nbsp;·&nbsp; branch: <span style="color:#e2e8f0">${escHtml(r.branch || "main")}</span> &nbsp;·&nbsp; commit: <span style="color:#e2e8f0">${escHtml(shortCommit)}</span> &nbsp;·&nbsp; captured: ${escHtml(capDate)} &nbsp;·&nbsp; ${r.indexed_files_count || 0} chunks
               </div>
               <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">
-                ${langs.map(l => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,0.06);color:#e2e8f0;font-family:var(--font-mono)">${escapeHtml(l)}</span>`).join("")}
-                ${fwList.map(f => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(0,240,255,0.1);color:var(--cyan);font-family:var(--font-mono)">${escapeHtml(f)}</span>`).join("")}
+                ${langs.map(l => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,0.06);color:#e2e8f0;font-family:var(--font-mono)">${escHtml(l)}</span>`).join("")}
+                ${fwList.map(f => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(0,240,255,0.1);color:var(--cyan);font-family:var(--font-mono)">${escHtml(f)}</span>`).join("")}
               </div>
             </div>
           </div>
           <div class="repo-card-actions" style="display:flex;gap:6px;flex-wrap:wrap">
-            <button class="ide-mini-btn" onclick="openReferenceRepoDetails('${escapeHtml(r.id)}')">📋 DETAILS</button>
-            <button class="ide-mini-btn" onclick="searchInsideRepo('${escapeHtml(r.name)}')">🔍 SEARCH</button>
-            <button class="ide-mini-btn" onclick="refreshReferenceRepo('${escapeHtml(r.id)}')">🔄 REFRESH</button>
-            <button class="ide-mini-btn" onclick="reindexReferenceRepo('${escapeHtml(r.id)}')">⚙ RE-INDEX</button>
-            <button class="ide-mini-btn" onclick="renameReferenceRepo('${escapeHtml(r.id)}', '${escapeHtml(r.display_name || r.name)}')">✎ RENAME</button>
-            <button class="ide-mini-btn danger" onclick="deleteReferenceRepo('${escapeHtml(r.id)}', '${escapeHtml(r.display_name || r.name)}')">🗑 REMOVE</button>
+            <button class="ide-mini-btn" onclick="openReferenceRepoDetails('${escHtml(r.id)}')">📋 DETAILS</button>
+            <button class="ide-mini-btn" onclick="searchInsideRepo('${escHtml(r.name)}')">🔍 SEARCH</button>
+            <button class="ide-mini-btn" onclick="refreshReferenceRepo('${escHtml(r.id)}')">🔄 REFRESH</button>
+            <button class="ide-mini-btn" onclick="reindexReferenceRepo('${escHtml(r.id)}')">⚙ RE-INDEX</button>
+            <button class="ide-mini-btn" onclick="renameReferenceRepo('${escHtml(r.id)}', '${escHtml(r.display_name || r.name)}')">✎ RENAME</button>
+            <button class="ide-mini-btn danger" onclick="deleteReferenceRepo('${escHtml(r.id)}', '${escHtml(r.display_name || r.name)}')">🗑 REMOVE</button>
           </div>
         </div>
       `;
@@ -8750,7 +8750,7 @@ async function loadReferenceRepos() {
       _repoPollTimer = setTimeout(loadReferenceRepos, 2000);
     }
   } catch (err) {
-    container.innerHTML = `<div class="empty-state">Failed to load repositories: ${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `<div class="empty-state">Failed to load repositories: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -8765,22 +8765,22 @@ async function openReferenceRepoDetails(repoId) {
     const repo = await res.json();
     const a = repo.analysis || {};
     const tree = (a.directory_tree || []).slice(0, 45).join("\n");
-    const entries = (a.entry_points || []).map(e => `<code>${escapeHtml(e)}</code>`).join(", ") || "—";
-    const deps = (a.dependencies || []).slice(0, 20).map(d => escapeHtml(d)).join(", ") || "—";
-    const routes = (a.apis_and_routes || []).slice(0, 12).map(rt => `<code>${escapeHtml(rt)}</code>`).join(" · ") || "—";
-    const dbFiles = (a.database_artifacts || []).slice(0, 8).map(d => `<code>${escapeHtml(d)}</code>`).join(", ") || "—";
-    const envNames = (a.config_env_vars || []).slice(0, 15).map(v => `<code>${escapeHtml(v)}</code>`).join(", ") || "—";
-    const builds = (a.build_instructions || []).slice(0, 6).map(b => `<div><code>${escapeHtml(b)}</code></div>`).join("") || "—";
-    const patterns = (a.design_patterns || []).slice(0, 10).map(p => escapeHtml(p)).join(" · ") || "—";
+    const entries = (a.entry_points || []).map(e => `<code>${escHtml(e)}</code>`).join(", ") || "—";
+    const deps = (a.dependencies || []).slice(0, 20).map(d => escHtml(d)).join(", ") || "—";
+    const routes = (a.apis_and_routes || []).slice(0, 12).map(rt => `<code>${escHtml(rt)}</code>`).join(" · ") || "—";
+    const dbFiles = (a.database_artifacts || []).slice(0, 8).map(d => `<code>${escHtml(d)}</code>`).join(", ") || "—";
+    const envNames = (a.config_env_vars || []).slice(0, 15).map(v => `<code>${escHtml(v)}</code>`).join(", ") || "—";
+    const builds = (a.build_instructions || []).slice(0, 6).map(b => `<div><code>${escHtml(b)}</code></div>`).join("") || "—";
+    const patterns = (a.design_patterns || []).slice(0, 10).map(p => escHtml(p)).join(" · ") || "—";
     const files = (repo.files || []).slice(0, 60);
 
     panel.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
-        <strong style="color:var(--cyan);font-size:13px">INTELLIGENCE REPORT — ${escapeHtml(repo.display_name || repo.name)}</strong>
+        <strong style="color:var(--cyan);font-size:13px">INTELLIGENCE REPORT — ${escHtml(repo.display_name || repo.name)}</strong>
         <button class="ide-mini-btn" onclick="document.getElementById('ref-repo-detail-panel').style.display='none'">✕ CLOSE</button>
       </div>
       <div style="font-size:11.5px;color:#e2e8f0;line-height:1.5;display:grid;gap:6px">
-        <div><strong>Summary:</strong> ${escapeHtml(a.description || repo.description || "—")}</div>
+        <div><strong>Summary:</strong> ${escHtml(a.description || repo.description || "—")}</div>
         <div><strong>Stats:</strong> ${a.total_files ?? "?"} files · ${a.total_lines ?? "?"} lines · ${a.excluded_sensitive_files ?? 0} sensitive files excluded</div>
         <div><strong>Entry Points:</strong> ${entries}</div>
         <div><strong>Patterns:</strong> ${patterns}</div>
@@ -8789,17 +8789,17 @@ async function openReferenceRepoDetails(repoId) {
         <div><strong>DB / Config files:</strong> ${dbFiles} &nbsp;|&nbsp; <strong>Env vars:</strong> ${envNames}</div>
         <div><strong>Build / Run:</strong> ${builds}</div>
       </div>
-      ${tree ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan);font-family:var(--font-mono)">DIRECTORY STRUCTURE</summary><pre style="max-height:180px;overflow:auto;font-size:10.5px;background:#050811;padding:8px;border-radius:4px;margin-top:4px">${escapeHtml(tree)}</pre></details>` : ""}
+      ${tree ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan);font-family:var(--font-mono)">DIRECTORY STRUCTURE</summary><pre style="max-height:180px;overflow:auto;font-size:10.5px;background:#050811;padding:8px;border-radius:4px;margin-top:4px">${escHtml(tree)}</pre></details>` : ""}
       <details style="margin-top:8px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan);font-family:var(--font-mono)">INDEXED FILES (${files.length}${(repo.files || []).length > 60 ? "+" : ""})</summary>
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:140px;overflow:auto">
-          ${files.map(f => `<button type="button" class="ide-mini-btn" style="font-size:10px" onclick="viewReferenceFile('${escapeHtml(repo.id)}', '${escapeHtml(f.file_path)}')">${escapeHtml(f.file_path)}</button>`).join("")}
+          ${files.map(f => `<button type="button" class="ide-mini-btn" style="font-size:10px" onclick="viewReferenceFile('${escHtml(repo.id)}', '${escHtml(f.file_path)}')">${escHtml(f.file_path)}</button>`).join("")}
         </div>
       </details>
       <div id="ref-repo-file-viewer" style="display:none;margin-top:10px"></div>
     `;
     panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
-    panel.innerHTML = `<div style="color:#f87171;font-size:11px">Failed to load details: ${escapeHtml(err.message)}</div>`;
+    panel.innerHTML = `<div style="color:#f87171;font-size:11px">Failed to load details: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -8807,7 +8807,7 @@ async function viewReferenceFile(repoId, relPath) {
   const viewer = document.getElementById("ref-repo-file-viewer");
   if (!viewer) return;
   viewer.style.display = "block";
-  viewer.innerHTML = `<div style="font-size:11px;color:var(--text-muted)">Reading ${escapeHtml(relPath)}...</div>`;
+  viewer.innerHTML = `<div style="font-size:11px;color:var(--text-muted)">Reading ${escHtml(relPath)}...</div>`;
   try {
     const res = await fetch(`/api/references/file?repo_id=${encodeURIComponent(repoId)}&rel_path=${encodeURIComponent(relPath)}&max_lines=220`);
     const data = await res.json();
@@ -8815,12 +8815,12 @@ async function viewReferenceFile(repoId, relPath) {
     const redactNote = data.secrets_redacted ? ` <span style="color:#fbbf24">[secrets redacted]</span>` : "";
     viewer.innerHTML = `
       <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--cyan);margin-bottom:4px">
-        ${escapeHtml(data.rel_path)} (${escapeHtml(data.license_spdx || "")})${redactNote}
+        ${escHtml(data.rel_path)} (${escHtml(data.license_spdx || "")})${redactNote}
       </div>
-      <pre style="max-height:240px;overflow:auto;font-size:10.5px;background:#050811;padding:8px;border:1px solid var(--border);border-radius:4px;white-space:pre-wrap;word-break:break-word">${escapeHtml(data.content || "")}</pre>
+      <pre style="max-height:240px;overflow:auto;font-size:10.5px;background:#050811;padding:8px;border:1px solid var(--border);border-radius:4px;white-space:pre-wrap;word-break:break-word">${escHtml(data.content || "")}</pre>
     `;
   } catch (err) {
-    viewer.innerHTML = `<div style="color:#f87171;font-size:11px">Blocked/error: ${escapeHtml(err.message)}</div>`;
+    viewer.innerHTML = `<div style="color:#f87171;font-size:11px">Blocked/error: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -8973,7 +8973,7 @@ async function submitRefModalSearch() {
     return;
   }
 
-  container.innerHTML = `<div class="empty-state">SEARCHING (${escapeHtml(mode.toUpperCase())})...</div>`;
+  container.innerHTML = `<div class="empty-state">SEARCHING (${escHtml(mode.toUpperCase())})...</div>`;
 
   try {
     const params = new URLSearchParams({ q, limit: "10", search_mode: mode });
@@ -8982,7 +8982,7 @@ async function submitRefModalSearch() {
     const snippets = await res.json();
     renderSnippetsList(container, snippets);
   } catch (err) {
-    container.innerHTML = `<div class="empty-state">Search failed: ${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `<div class="empty-state">Search failed: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -9009,7 +9009,7 @@ async function executeReferenceSnippetSearch() {
     const snippets = await res.json();
     renderSnippetsList(container, snippets);
   } catch (err) {
-    container.innerHTML = `<div class="empty-state">Search failed: ${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `<div class="empty-state">Search failed: ${escHtml(err.message)}</div>`;
   }
 }
 
@@ -9024,17 +9024,17 @@ function renderSnippetsList(container, snippets) {
       <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:10px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
           <div style="display:flex;align-items:center;gap:6px">
-            <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan)">${escapeHtml(s.repo_name)}</span>
+            <span style="font-family:var(--font-mono);font-size:11px;font-weight:700;color:var(--cyan)">${escHtml(s.repo_name)}</span>
             <span style="color:var(--text-muted);font-size:10px">/</span>
-            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-primary)">${escapeHtml(s.rel_path)}</span>
+            <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-primary)">${escHtml(s.rel_path)}</span>
           </div>
           <div style="display:flex;gap:6px;align-items:center">
-            <span style="font-size:9px;color:var(--text-muted);font-family:var(--font-mono)">${escapeHtml(s.license_spdx || "License")}</span>
-            <button class="ide-mini-btn" onclick="copySnippetToClipboard(this, ${escapeHtml(JSON.stringify(s.code))})" title="Copy snippet">📋 COPY</button>
+            <span style="font-size:9px;color:var(--text-muted);font-family:var(--font-mono)">${escHtml(s.license_spdx || "License")}</span>
+            <button class="ide-mini-btn" onclick="copySnippetToClipboard(this, ${escHtml(JSON.stringify(s.code))})" title="Copy snippet">📋 COPY</button>
           </div>
         </div>
-        <pre style="margin:0;padding:8px;background:rgba(0,0,0,0.4);border-radius:3px;font-family:var(--font-mono);font-size:11px;color:var(--text-primary);overflow-x:auto;max-height:160px;line-height:1.4">${escapeHtml(s.code)}</pre>
-        ${s.attribution ? `<div style="font-size:9px;color:var(--text-muted);margin-top:4px;font-family:var(--font-mono)">Attribution: ${escapeHtml(s.attribution)}</div>` : ''}
+        <pre style="margin:0;padding:8px;background:rgba(0,0,0,0.4);border-radius:3px;font-family:var(--font-mono);font-size:11px;color:var(--text-primary);overflow-x:auto;max-height:160px;line-height:1.4">${escHtml(s.code)}</pre>
+        ${s.attribution ? `<div style="font-size:9px;color:var(--text-muted);margin-top:4px;font-family:var(--font-mono)">Attribution: ${escHtml(s.attribution)}</div>` : ''}
       </div>
     `;
   }).join("");
