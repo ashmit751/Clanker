@@ -39,6 +39,10 @@ READ_TOOLS: frozenset[str] = frozenset(
         "search_memory",
         "search_reference_library",
         "read_reference_file",
+        "list_captured_repositories",
+        "inspect_repository",
+        "search_repository",
+        "get_repository_file",
         "read_image",
         "recall_memory",
         "list_timers",
@@ -69,6 +73,8 @@ CONTROLLED_WRITE_TOOLS: frozenset[str] = frozenset(
         "set_timer",
         "cancel_timer",
         "update_project_checkpoint",
+        "capture_repository",
+        "refresh_repository",
     }
 )
 

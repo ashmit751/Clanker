@@ -8477,7 +8477,9 @@ function finishWizardAndOpenIde() {
 let currentActiveBlueprintId = null;
 let cachedBlueprintsList = [];
 
-function openReferenceLibraryModal(defaultTab = "blueprints") {
+let _repoPollTimer = null;
+
+function openReferenceLibraryModal(defaultTab = "repos") {
   openModal("modal-reference-library");
   switchRefModalTab(defaultTab);
   loadReferenceBlueprints();
@@ -8650,115 +8652,303 @@ async function confirmImportActiveBlueprint() {
 async function loadReferenceRepos() {
   const container = document.getElementById("ref-repos-list");
   const statusEl = document.getElementById("ref-modal-status-text");
+  const filterVal = (document.getElementById("ref-repos-filter-input")?.value || "").trim();
+  const repoSelect = document.getElementById("ref-search-repo-filter");
+  const authBadge = document.getElementById("repo-auth-status-badge");
   if (!container) return;
 
   try {
-    const res = await fetch("/api/references/repos");
-    const repos = await res.json();
+    const qs = filterVal ? `?search=${encodeURIComponent(filterVal)}` : "";
+    const [resRepos, resStatus] = await Promise.all([
+      fetch(`/api/references/repos${qs}`),
+      fetch("/api/references/status").catch(() => null),
+    ]);
+    const repos = await resRepos.json();
+
+    if (resStatus && resStatus.ok && authBadge) {
+      const st = await resStatus.json();
+      if (st.github_token_configured) {
+        authBadge.textContent = "Private repos enabled (GITHUB_TOKEN set)";
+        authBadge.style.color = "#34d399";
+      } else {
+        authBadge.textContent = "Public repos (set GITHUB_TOKEN in .env for private)";
+        authBadge.style.color = "var(--text-muted)";
+      }
+    }
+
+    if (repoSelect) {
+      const prev = repoSelect.value;
+      repoSelect.innerHTML = `<option value="">All repositories</option>` +
+        repos.map(r => `<option value="${escapeHtml(r.name)}">${escapeHtml(r.display_name || r.name)}</option>`).join("");
+      repoSelect.value = prev;
+    }
 
     if (statusEl) {
-      statusEl.textContent = `${repos.length} reference repositories indexed`;
+      statusEl.textContent = `${repos.length} repositories in library`;
     }
 
     if (!repos || repos.length === 0) {
-      container.innerHTML = `<div class="empty-state">NO REFERENCE REPOSITORIES INDEXED YET</div>`;
+      container.innerHTML = `<div class="empty-state">NO CAPTURED REPOSITORIES MATCH</div>`;
       return;
     }
 
+    let needsPoll = false;
     container.innerHTML = repos.map((r) => {
       const isCopyleft = r.license_copyleft;
-      const licBadge = r.license_spdx ?
-        `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:${isCopyleft ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'};color:${isCopyleft ? '#ef4444' : '#10b981'};font-family:var(--font-mono);font-weight:700">${escapeHtml(r.license_spdx)}${isCopyleft ? ' (COPYLEFT)' : ''}</span>`
-        : `<span style="font-size:10px;color:var(--text-muted)">NO LICENSE</span>`;
+      const status = r.index_status || "ready";
+      if (status === "indexing" || status === "cloning") needsPoll = true;
+      const statusColor = status === "ready" ? "#10b981" : (status === "error" ? "#ef4444" : "#f59e0b");
+      const statusLabel = status === "ready" ? "READY" : (status === "error" ? "ERROR" : `${status.toUpperCase()} ${r.index_progress || 0}%`);
+      const licBadge = r.license_spdx
+        ? `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:${isCopyleft ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'};color:${isCopyleft ? '#ef4444' : '#10b981'};font-family:var(--font-mono);font-weight:700">${escapeHtml(r.license_spdx)}</span>`
+        : "";
+      const fwList = (r.frameworks && r.frameworks.length ? r.frameworks : [r.framework || "General"]).slice(0, 3);
+      const langs = (r.languages && r.languages.length ? r.languages.map(l => l.language) : [r.language || "Multi"]).slice(0, 3);
+      const shortCommit = (r.commit_hash || "").slice(0, 8) || "HEAD";
+      const capDate = r.import_date ? new Date(r.import_date).toLocaleDateString() : (r.indexed_at ? new Date(r.indexed_at).toLocaleDateString() : "—");
+      const repoUrl = r.url || r.git_url || "";
+      const isGithub = /^https:\/\/github\.com\//i.test(repoUrl);
+      const urlHtml = isGithub
+        ? `<a href="${escapeHtml(repoUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);text-decoration:none">${escapeHtml(repoUrl)}</a>`
+        : `<span>${escapeHtml(repoUrl || "Local reference")}</span>`;
+      const summaryTxt = (r.purpose || r.description || "").slice(0, 170);
 
       return `
-        <div style="background:var(--card);border:1px solid var(--border);border-radius:4px;padding:12px;display:flex;justify-content:space-between;align-items:center">
-          <div>
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <strong style="color:var(--text-primary);font-size:13px">${escapeHtml(r.name)}</strong>
-              ${licBadge}
-              <span style="font-size:10px;color:var(--cyan);font-family:var(--font-mono)">${escapeHtml(r.framework || "Modular")}</span>
-            </div>
-            <div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">
-              ${escapeHtml(r.git_url || "Local Reference")} &nbsp;·&nbsp; ${r.indexed_files_count || 0} indexed files &nbsp;·&nbsp; ${escapeHtml(r.language || "Multi")}
+        <div class="repo-card" style="background:var(--card);border:1px solid var(--border);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+            <div style="min-width:0;flex:1">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+                <strong style="color:var(--text-primary);font-size:13.5px">${escapeHtml(r.display_name || r.name)}</strong>
+                <span style="font-size:10px;padding:2px 6px;border-radius:999px;border:1px solid ${statusColor};color:${statusColor};font-family:var(--font-mono);font-weight:700">${statusLabel}</span>
+                ${licBadge}
+                ${r.is_private ? '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(99,102,241,0.18);color:#a5b4fc;font-family:var(--font-mono)">PRIVATE</span>' : ''}
+              </div>
+              <div style="font-size:11.5px;color:#cbd5e1;line-height:1.4;margin-bottom:4px">${escapeHtml(summaryTxt)}</div>
+              <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-mono);word-break:break-all">
+                ${urlHtml} &nbsp;·&nbsp; branch: <span style="color:#e2e8f0">${escapeHtml(r.branch || "main")}</span> &nbsp;·&nbsp; commit: <span style="color:#e2e8f0">${escapeHtml(shortCommit)}</span> &nbsp;·&nbsp; captured: ${escapeHtml(capDate)} &nbsp;·&nbsp; ${r.indexed_files_count || 0} chunks
+              </div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">
+                ${langs.map(l => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,0.06);color:#e2e8f0;font-family:var(--font-mono)">${escapeHtml(l)}</span>`).join("")}
+                ${fwList.map(f => `<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(0,240,255,0.1);color:var(--cyan);font-family:var(--font-mono)">${escapeHtml(f)}</span>`).join("")}
+              </div>
             </div>
           </div>
-          <div style="display:flex;gap:6px">
-            <button class="ide-mini-btn" onclick="refreshReferenceRepo('${escapeHtml(r.id)}')" title="Re-index repository">🔄 RE-INDEX</button>
-            <button class="ide-mini-btn danger" onclick="deleteReferenceRepo('${escapeHtml(r.id)}')" title="Remove from index">🗑 DELETE</button>
+          <div class="repo-card-actions" style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="ide-mini-btn" onclick="openReferenceRepoDetails('${escapeHtml(r.id)}')">📋 DETAILS</button>
+            <button class="ide-mini-btn" onclick="searchInsideRepo('${escapeHtml(r.name)}')">🔍 SEARCH</button>
+            <button class="ide-mini-btn" onclick="refreshReferenceRepo('${escapeHtml(r.id)}')">🔄 REFRESH</button>
+            <button class="ide-mini-btn" onclick="reindexReferenceRepo('${escapeHtml(r.id)}')">⚙ RE-INDEX</button>
+            <button class="ide-mini-btn" onclick="renameReferenceRepo('${escapeHtml(r.id)}', '${escapeHtml(r.display_name || r.name)}')">✎ RENAME</button>
+            <button class="ide-mini-btn danger" onclick="deleteReferenceRepo('${escapeHtml(r.id)}', '${escapeHtml(r.display_name || r.name)}')">🗑 REMOVE</button>
           </div>
         </div>
       `;
     }).join("");
+
+    clearTimeout(_repoPollTimer);
+    if (needsPoll && document.getElementById("modal-reference-library")?.classList.contains("open")) {
+      _repoPollTimer = setTimeout(loadReferenceRepos, 2000);
+    }
   } catch (err) {
-    container.innerHTML = `<div class="empty-state">Failed to load reference repos: ${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `<div class="empty-state">Failed to load repositories: ${escapeHtml(err.message)}</div>`;
   }
 }
 
-async function submitCloneReferenceRepo() {
+async function openReferenceRepoDetails(repoId) {
+  const panel = document.getElementById("ref-repo-detail-panel");
+  if (!panel) return;
+  panel.style.display = "block";
+  panel.innerHTML = `<div style="font-size:11px;color:var(--text-muted)">Loading intelligence report...</div>`;
+  try {
+    const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}`);
+    if (!res.ok) throw new Error(await res.text());
+    const repo = await res.json();
+    const a = repo.analysis || {};
+    const tree = (a.directory_tree || []).slice(0, 45).join("\n");
+    const entries = (a.entry_points || []).map(e => `<code>${escapeHtml(e)}</code>`).join(", ") || "—";
+    const deps = (a.dependencies || []).slice(0, 20).map(d => escapeHtml(d)).join(", ") || "—";
+    const routes = (a.apis_and_routes || []).slice(0, 12).map(rt => `<code>${escapeHtml(rt)}</code>`).join(" · ") || "—";
+    const dbFiles = (a.database_artifacts || []).slice(0, 8).map(d => `<code>${escapeHtml(d)}</code>`).join(", ") || "—";
+    const envNames = (a.config_env_vars || []).slice(0, 15).map(v => `<code>${escapeHtml(v)}</code>`).join(", ") || "—";
+    const builds = (a.build_instructions || []).slice(0, 6).map(b => `<div><code>${escapeHtml(b)}</code></div>`).join("") || "—";
+    const patterns = (a.design_patterns || []).slice(0, 10).map(p => escapeHtml(p)).join(" · ") || "—";
+    const files = (repo.files || []).slice(0, 60);
+
+    panel.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+        <strong style="color:var(--cyan);font-size:13px">INTELLIGENCE REPORT — ${escapeHtml(repo.display_name || repo.name)}</strong>
+        <button class="ide-mini-btn" onclick="document.getElementById('ref-repo-detail-panel').style.display='none'">✕ CLOSE</button>
+      </div>
+      <div style="font-size:11.5px;color:#e2e8f0;line-height:1.5;display:grid;gap:6px">
+        <div><strong>Summary:</strong> ${escapeHtml(a.description || repo.description || "—")}</div>
+        <div><strong>Stats:</strong> ${a.total_files ?? "?"} files · ${a.total_lines ?? "?"} lines · ${a.excluded_sensitive_files ?? 0} sensitive files excluded</div>
+        <div><strong>Entry Points:</strong> ${entries}</div>
+        <div><strong>Patterns:</strong> ${patterns}</div>
+        <div><strong>Dependencies:</strong> <span style="font-family:var(--font-mono);font-size:10.5px;color:#94a3b8">${deps}</span></div>
+        <div><strong>APIs / Routes:</strong> ${routes}</div>
+        <div><strong>DB / Config files:</strong> ${dbFiles} &nbsp;|&nbsp; <strong>Env vars:</strong> ${envNames}</div>
+        <div><strong>Build / Run:</strong> ${builds}</div>
+      </div>
+      ${tree ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan);font-family:var(--font-mono)">DIRECTORY STRUCTURE</summary><pre style="max-height:180px;overflow:auto;font-size:10.5px;background:#050811;padding:8px;border-radius:4px;margin-top:4px">${escapeHtml(tree)}</pre></details>` : ""}
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan);font-family:var(--font-mono)">INDEXED FILES (${files.length}${(repo.files || []).length > 60 ? "+" : ""})</summary>
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:140px;overflow:auto">
+          ${files.map(f => `<button type="button" class="ide-mini-btn" style="font-size:10px" onclick="viewReferenceFile('${escapeHtml(repo.id)}', '${escapeHtml(f.file_path)}')">${escapeHtml(f.file_path)}</button>`).join("")}
+        </div>
+      </details>
+      <div id="ref-repo-file-viewer" style="display:none;margin-top:10px"></div>
+    `;
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) {
+    panel.innerHTML = `<div style="color:#f87171;font-size:11px">Failed to load details: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function viewReferenceFile(repoId, relPath) {
+  const viewer = document.getElementById("ref-repo-file-viewer");
+  if (!viewer) return;
+  viewer.style.display = "block";
+  viewer.innerHTML = `<div style="font-size:11px;color:var(--text-muted)">Reading ${escapeHtml(relPath)}...</div>`;
+  try {
+    const res = await fetch(`/api/references/file?repo_id=${encodeURIComponent(repoId)}&rel_path=${encodeURIComponent(relPath)}&max_lines=220`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+    const redactNote = data.secrets_redacted ? ` <span style="color:#fbbf24">[secrets redacted]</span>` : "";
+    viewer.innerHTML = `
+      <div style="font-size:10.5px;font-family:var(--font-mono);color:var(--cyan);margin-bottom:4px">
+        ${escapeHtml(data.rel_path)} (${escapeHtml(data.license_spdx || "")})${redactNote}
+      </div>
+      <pre style="max-height:240px;overflow:auto;font-size:10.5px;background:#050811;padding:8px;border:1px solid var(--border);border-radius:4px;white-space:pre-wrap;word-break:break-word">${escapeHtml(data.content || "")}</pre>
+    `;
+  } catch (err) {
+    viewer.innerHTML = `<div style="color:#f87171;font-size:11px">Blocked/error: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function searchInsideRepo(repoName) {
+  switchRefModalTab("search");
+  const sel = document.getElementById("ref-search-repo-filter");
+  if (sel) sel.value = repoName;
+  setTimeout(() => document.getElementById("ref-search-modal-input")?.focus(), 80);
+}
+
+async function submitCloneReferenceRepo(confirmOverwrite = false) {
   const urlInput = document.getElementById("ref-clone-url-input");
+  const branchInput = document.getElementById("ref-clone-branch-input");
+  const descInput = document.getElementById("ref-clone-desc-input");
   const nameInput = document.getElementById("ref-clone-name-input");
   const categorySelect = document.getElementById("ref-clone-category-select");
   const btn = document.getElementById("btn-ref-clone");
   const statusEl = document.getElementById("ref-modal-status-text");
 
   const url = (urlInput?.value || "").trim();
+  const branch = (branchInput?.value || "").trim();
+  const description = (descInput?.value || "").trim();
   const customName = (nameInput?.value || "").trim();
   const category = (categorySelect?.value || "").trim() || undefined;
 
   if (!url) {
-    toast("Please enter a valid GitHub repository URL", "warning");
+    toast("Please enter a valid GitHub HTTPS repository URL", "warning");
     return;
   }
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "CLONING & INDEXING...";
+    btn.textContent = "CAPTURING...";
   }
-  if (statusEl) statusEl.textContent = `Cloning ${url}... (this may take a few seconds)`;
+  if (statusEl) statusEl.textContent = `Capturing ${url}${branch ? ` (${branch})` : ""}...`;
 
   try {
     const res = await fetch("/api/references/repos/add", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ git_url: url, custom_name: customName || undefined, category }),
+      body: JSON.stringify({
+        git_url: url,
+        custom_name: customName || undefined,
+        category,
+        branch: branch || undefined,
+        description: description || undefined,
+        confirm_overwrite: Boolean(confirmOverwrite),
+        async_index: true,
+      }),
     });
     const data = await res.json();
+    if (res.status === 409 && !confirmOverwrite) {
+      if (confirm(`${data.detail || "Repository already exists."}\n\nReplace existing capture?`)) {
+        return submitCloneReferenceRepo(true);
+      }
+      return;
+    }
     if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
 
-    toast(`Successfully cloned and indexed ${data.name}!`, "success");
+    toast(data.skipped_duplicate ? data.message : `Captured ${data.display_name || data.name} — indexing in background.`, "success");
     if (urlInput) urlInput.value = "";
+    if (branchInput) branchInput.value = "";
+    if (descInput) descInput.value = "";
     if (nameInput) nameInput.value = "";
     await loadReferenceRepos();
   } catch (err) {
-    toast(`Failed to clone reference repository: ${err.message}`, "error");
+    toast(`Capture failed: ${err.message}`, "error");
     if (statusEl) statusEl.textContent = `Error: ${err.message}`;
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "⬇ CLONE & INDEX";
+      btn.textContent = "⬇ CAPTURE & INDEX";
     }
   }
 }
 
 async function refreshReferenceRepo(repoId) {
   try {
-    toast(`Re-indexing repository ${repoId}...`, "info");
+    toast(`Checking remote updates for repo #${repoId}...`, "info");
     const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}/refresh`, { method: "POST" });
-    if (!res.ok) throw new Error(await res.text());
-    toast(`Repository ${repoId} re-indexed successfully.`, "success");
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+    toast(data.updated === false ? "Already up to date (commit unchanged)." : `Updated & re-indexed ${data.name || repoId}.`, "success");
     await loadReferenceRepos();
   } catch (err) {
-    toast(`Re-indexing failed: ${err.message}`, "error");
+    toast(`Refresh failed: ${err.message}`, "error");
   }
 }
 
-async function deleteReferenceRepo(repoId) {
-  if (!confirm(`Are you sure you want to remove reference repository '${repoId}'?`)) return;
+async function reindexReferenceRepo(repoId) {
   try {
-    const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}?delete_files=true`, { method: "DELETE" });
+    toast(`Re-indexing repo #${repoId}...`, "info");
+    const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}/reindex`, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+    toast(`Re-indexed ${data.name || repoId} (${data.indexed_files || 0} chunks).`, "success");
+    await loadReferenceRepos();
+  } catch (err) {
+    toast(`Re-index failed: ${err.message}`, "error");
+  }
+}
+
+async function renameReferenceRepo(repoId, currentName) {
+  const nextName = prompt("Enter new local display name:", currentName || "");
+  if (nextName === null || !nextName.trim()) return;
+  try {
+    const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ display_name: nextName.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+    toast(`Renamed to "${data.display_name}".`, "success");
+    await loadReferenceRepos();
+  } catch (err) {
+    toast(`Rename failed: ${err.message}`, "error");
+  }
+}
+
+async function deleteReferenceRepo(repoId, label) {
+  if (!confirm(`Remove captured repository '${label || repoId}' and its local files?`)) return;
+  try {
+    const res = await fetch(`/api/references/repos/${encodeURIComponent(repoId)}?delete_files=true&confirm=true`, { method: "DELETE" });
     if (!res.ok) throw new Error(await res.text());
-    toast(`Reference repository ${repoId} removed.`, "success");
+    const detailPanel = document.getElementById("ref-repo-detail-panel");
+    if (detailPanel) detailPanel.style.display = "none";
+    toast(`Repository '${label || repoId}' removed.`, "success");
     await loadReferenceRepos();
   } catch (err) {
     toast(`Failed to remove repository: ${err.message}`, "error");
@@ -8774,6 +8964,8 @@ function handleRefModalSearchKey(e) {
 
 async function submitRefModalSearch() {
   const q = (document.getElementById("ref-search-modal-input")?.value || "").trim();
+  const repo = (document.getElementById("ref-search-repo-filter")?.value || "").trim();
+  const mode = (document.getElementById("ref-search-mode-select")?.value || "hybrid").trim();
   const container = document.getElementById("ref-search-modal-results");
   if (!container) return;
   if (!q) {
@@ -8781,10 +8973,12 @@ async function submitRefModalSearch() {
     return;
   }
 
-  container.innerHTML = `<div class="empty-state">SEARCHING INDEXED SNIPPETS...</div>`;
+  container.innerHTML = `<div class="empty-state">SEARCHING (${escapeHtml(mode.toUpperCase())})...</div>`;
 
   try {
-    const res = await fetch(`/api/references/search?q=${encodeURIComponent(q)}&limit=8`);
+    const params = new URLSearchParams({ q, limit: "10", search_mode: mode });
+    if (repo) params.set("repo", repo);
+    const res = await fetch(`/api/references/search?${params.toString()}`);
     const snippets = await res.json();
     renderSnippetsList(container, snippets);
   } catch (err) {
@@ -9438,6 +9632,7 @@ const MINIMAL_SLASH_COMMANDS = [
   { cmd: "/tasks", desc: "List active reminders & scheduled workflows" },
   { cmd: "/status", desc: "Inspect active model, CPU, RAM & GPU VRAM" },
   { cmd: "/docs", desc: "Open Document Intelligence Library" },
+  { cmd: "/repos", desc: "Open GitHub Repo Library & Capture" },
   { cmd: "/code", desc: "Switch to Classic Clanker Code IDE" },
   { cmd: "/new", desc: "Start a fresh conversation session" },
   { cmd: "/classic", desc: "Switch to Classic multi-module UI" },
@@ -9494,6 +9689,10 @@ async function runMinimalSlashCommand(cmd) {
   const c = (cmd || "").trim().toLowerCase();
   if (c === "/docs") {
     if (typeof openDocumentLibraryModal === "function") openDocumentLibraryModal();
+    return;
+  }
+  if (c === "/repos") {
+    if (typeof openReferenceLibraryModal === "function") openReferenceLibraryModal("repos");
     return;
   }
   if (c === "/code") {
@@ -9629,6 +9828,9 @@ function toggleMinimalSettingsPopover(event) {
     </button>
     <button type="button" class="minimal-slash-item" onclick="document.getElementById('minimal-settings-popover')?.remove(); if(typeof openDocumentLibraryModal==='function') openDocumentLibraryModal()">
       <span>Document Library</span><code>/docs</code>
+    </button>
+    <button type="button" class="minimal-slash-item" onclick="document.getElementById('minimal-settings-popover')?.remove(); if(typeof openReferenceLibraryModal==='function') openReferenceLibraryModal('repos')">
+      <span>Repo Library</span><code>/repos</code>
     </button>
     <button type="button" class="minimal-slash-item" onclick="document.getElementById('minimal-settings-popover')?.remove(); toggleMinimalModelPopover(event)">
       <span>Switch Model</span><code>${escHtml((state.activeModel || 'Ollama').slice(0, 14))}</code>

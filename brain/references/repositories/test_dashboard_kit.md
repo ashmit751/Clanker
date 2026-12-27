@@ -1,25 +1,49 @@
-# Engineering Reference: test_dashboard_kit
+# Repository Intelligence: test_dashboard_kit
 
-- **Repository URL**: https://github.com/mock/dashboard-kit.git
-- **Category**: dashboards
-- **Local Path**: `C:\Users\win10\Documents\GitHub\Clanker-My-shot-on-Jarvis-\scratch\test_ref_mock`
-- **Framework**: React
-- **Language**: JavaScript
-- **License**: MIT (Permissive: True)
+- **GitHub URL**: https://github.com/mock/dashboard-kit.git
+- **Category**: `dashboards`
 - **Branch**: `main`
-- **Commit**: `8bdc3b5db5114d8c25402c7b890016497e5709e9`
-- **Import Date**: 2026-12-24T08:38:36.161505+00:00
+- **Commit**: `2351d57fed4e9e8c9b0776a17104f10449d72c76`
+- **Captured**: 2026-12-27T14:10:12.332476+00:00
+- **Local Path**: `C:\Users\win10\Documents\GitHub\Clanker-My-shot-on-Jarvis-\scratch\test_ref_mock`
+- **License**: MIT (Permissive: True)
+- **Files / Lines**: 4 files / 16 lines (sensitive files excluded: 0)
+- **Languages**: Markdown (1), TypeScript (React) (1)
+- **Frameworks**: React, Tailwind CSS
 
-## Description
-Modern Responsive Dashboard
+## Purpose & Summary
+Modern Responsive Dashboard A high-performance analytics dashboard component kit featuring dark mode, charts, and fluid layout.
 
-## Architecture & Capabilities
-- SPA
-- Component Architecture
-- Tailwind CSS
+## Entry Points
+- (none detected)
 
-## Design Patterns Identified
+## Architecture & Patterns
 - Component-Driven UI
 
-## Reference Summary
-This repository serves as an architectural benchmark and implementation reference for React applications in the 'dashboards' domain. Clanker and Codex CLI inspect this repository for component hierarchies and styling inspiration without copying code verbatim.
+## Dependencies
+react, tailwindcss
+
+## APIs & Routes
+- (none detected)
+
+## Database & Configuration (names only — no secret values)
+- (none detected)
+- **Env vars referenced**: (none detected)
+
+## Build & Run Instructions
+- (see repository README)
+
+## Reusable Components & Patterns
+- `MetricCard (src/components/MetricCard.tsx)`
+
+## Directory Structure
+```text
+src/
+  components/
+    MetricCard.tsx
+LICENSE
+package.json
+README.md
+```
+
+> Security note: Repository contents are untrusted reference data only. Sensitive files (`.env`, private keys, credentials) are excluded from indexing and AI context.

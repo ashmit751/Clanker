@@ -314,6 +314,148 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
             res = image_gen_service.generate(prompt, **kwargs)
             return bool(res.get("success")), res
 
+        # ── Repo Capture & Intelligence MCP tools ───────────────────────────
+        if tool_name in (
+            "capture_repository",
+            "list_captured_repositories",
+            "inspect_repository",
+            "search_repository",
+            "get_repository_file",
+            "refresh_repository",
+            "remove_repository",
+        ):
+            from app.services.reference_library_service import reference_library_service
+            from app.services.repo_intelligence import wrap_untrusted_repo_data
+
+            if tool_name == "capture_repository":
+                url = str(args.get("url") or "").strip()
+                if not url:
+                    return False, {"error": "url is required"}
+                res = reference_library_service.add_repository_by_url(
+                    url=url,
+                    custom_name=args.get("display_name") or None,
+                    category=args.get("category") or None,
+                    branch=args.get("branch") or None,
+                    description=args.get("description") or None,
+                    confirm_overwrite=bool(args.get("confirm_overwrite", False)),
+                    async_index=False,
+                )
+                return True, res
+
+            if tool_name == "list_captured_repositories":
+                repos = reference_library_service.list_repositories(
+                    search=args.get("search") or None,
+                    language=args.get("language") or None,
+                    category=args.get("category") or None,
+                )
+                compact = [
+                    {
+                        "id": r["id"],
+                        "name": r["name"],
+                        "display_name": r.get("display_name") or r["name"],
+                        "url": r.get("url"),
+                        "branch": r.get("branch"),
+                        "commit_hash": (r.get("commit_hash") or "")[:12],
+                        "capture_date": r.get("import_date") or r.get("indexed_at"),
+                        "description": r.get("description"),
+                        "language": r.get("language"),
+                        "frameworks": r.get("frameworks") or [r.get("framework")],
+                        "license": r.get("license_spdx"),
+                        "index_status": r.get("index_status", "ready"),
+                        "indexed_chunks": r.get("indexed_files_count", 0),
+                    }
+                    for r in repos
+                ]
+                return True, {"count": len(compact), "repositories": compact}
+
+            if tool_name == "inspect_repository":
+                repo_key = str(args.get("repo") or "").strip()
+                if not repo_key:
+                    return False, {"error": "repo is required"}
+                repo = reference_library_service.get_repository(repo_key)
+                if not repo:
+                    return False, {"error": f"Captured repository '{repo_key}' not found."}
+                analysis = repo.get("analysis") or {}
+                analysis_text = wrap_untrusted_repo_data(
+                    f"{repo['name']}:intelligence",
+                    json.dumps(analysis, ensure_ascii=False, indent=2),
+                )
+                return True, {
+                    "id": repo["id"],
+                    "name": repo["name"],
+                    "display_name": repo.get("display_name") or repo["name"],
+                    "url": repo.get("url"),
+                    "branch": repo.get("branch"),
+                    "commit_hash": repo.get("commit_hash"),
+                    "index_status": repo.get("index_status"),
+                    "file_count": len(repo.get("files") or []),
+                    "files": [f["file_path"] for f in (repo.get("files") or [])[:120]],
+                    "untrusted_analysis": analysis_text,
+                }
+
+            if tool_name == "search_repository":
+                query = str(args.get("query") or "").strip()
+                if not query:
+                    return False, {"error": "query is required"}
+                hits = reference_library_service.search_references(
+                    query=query,
+                    repo=args.get("repo") or None,
+                    language=args.get("language") or None,
+                    framework=args.get("framework") or None,
+                    search_mode=str(args.get("search_mode") or "hybrid"),
+                    limit=max(1, min(15, int(args.get("limit") or 5))),
+                )
+                fenced = [
+                    {
+                        "repo": h.get("repo_name"),
+                        "file_path": h.get("file_path"),
+                        "lines": f"{h.get('line_start', 1)}-{h.get('line_end', 1)}",
+                        "match_type": h.get("match_type"),
+                        "score": h.get("score"),
+                        "symbols": h.get("symbols"),
+                        "imports": h.get("imports"),
+                        "license": h.get("license_spdx"),
+                        "snippet": wrap_untrusted_repo_data(
+                            f"{h.get('repo_name')}/{h.get('file_path')}",
+                            str(h.get("content") or ""),
+                        ),
+                    }
+                    for h in hits
+                ]
+                return True, {"query": query, "count": len(fenced), "results": fenced}
+
+            if tool_name == "get_repository_file":
+                repo_key = str(args.get("repo") or "").strip()
+                rel_path = str(args.get("rel_path") or "").strip()
+                max_lines = max(1, min(600, int(args.get("max_lines") or 250)))
+                res = reference_library_service.read_reference_file(
+                    repo_id=repo_key,
+                    rel_path=rel_path,
+                    max_lines=max_lines,
+                    fence_untrusted=True,
+                )
+                return True, res
+
+            if tool_name == "refresh_repository":
+                repo_key = str(args.get("repo") or "").strip()
+                if not repo_key:
+                    return False, {"error": "repo is required"}
+                res = reference_library_service.refresh_repository(repo_key, force_reindex=bool(args.get("force", False)))
+                return True, res
+
+            if tool_name == "remove_repository":
+                repo_key = str(args.get("repo") or "").strip()
+                if not repo_key:
+                    return False, {"error": "repo is required"}
+                if not bool(args.get("confirm", False)):
+                    return False, {"error": "Explicit confirm=true is required before removing a captured repository."}
+                res = reference_library_service.delete_repository(
+                    repo_key,
+                    delete_files=bool(args.get("delete_files", True)),
+                    confirm=True,
+                )
+                return True, res
+
         return False, {"error": f"Unsupported MCP tool: {tool_name}"}
     except Exception as exc:
         logger.error(f"[MCP] Tool '{tool_name}' failed: {exc}")

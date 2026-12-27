@@ -1497,6 +1497,25 @@
     max-height: 55dvh !important;
     overflow-y: auto !important;
   }
+
+  /* Repo Library modal responsive rules (mobile only) */
+  .repo-library-modal {
+    width: calc(100vw - 12px) !important;
+    max-width: calc(100vw - 12px) !important;
+    max-height: 92dvh !important;
+  }
+  .repo-capture-grid,
+  .repo-capture-grid-2 {
+    grid-template-columns: 1fr !important;
+  }
+  .repo-search-bar > * {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .repo-card-actions .ide-mini-btn {
+    min-height: 32px;
+    font-size: 10.5px;
+  }
 }
 
 /* Extra-narrow phones (<=420px): keep status pill compact so session title stays readable */

@@ -53,10 +53,11 @@ class Settings(BaseSettings):
     OBSIDIAN_RETRIEVAL_LIMIT: int = 4
     OBSIDIAN_WRITE_ENABLED: bool = True
 
-    # Engineering Reference Library & Blueprints
+    # Engineering Reference Library & Repo Capture
     REFERENCE_LIBRARY_DIR: str = "E:\\AI\\references" if (Path("E:/AI/references").exists() or Path("E:/").exists()) else "data/reference_library"
     REFERENCE_MAX_SNIPPET_CHARS: int = 4000
     REFERENCE_MAX_SEARCH_RESULTS: int = 6
+    GITHUB_TOKEN: str = ""  # Optional token for private GitHub repos only (never exposed to frontend or metadata)
 
     # Document Intelligence V1
     DOCUMENTS_DIR: str = "data/documents"

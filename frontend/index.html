@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/assets/style.css?v=4.7" />
   <link rel="stylesheet" href="/assets/clanker-design-system.css?v=2.0" />
   <link rel="stylesheet" href="/assets/automation.css?v=2.0" />
-  <link rel="stylesheet" href="/assets/minimal-mode.css?v=5.3" />
+  <link rel="stylesheet" href="/assets/minimal-mode.css?v=5.4" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/marked@9/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
@@ -199,6 +199,7 @@
                     <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/tasks')">/tasks</button>
                     <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/status')">/status</button>
                     <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/docs')">/docs</button>
+                    <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/repos')">/repos</button>
                     <button type="button" class="slash-hint-pill" onclick="runMinimalSlashCommand('/code')">/code</button>
                   </div>
                   <span id="minimal-model-indicator" class="minimal-model-tag" onclick="toggleMinimalModelPopover(event)" title="Click to switch model">Model: Local AI</span>
@@ -2136,28 +2137,98 @@
   </div>
 </div>
 
-<!-- Engineering Reference Library & Blueprints Modal -->
+<!-- Engineering Reference Library, Repo Capture & Blueprints Modal -->
 <div class="modal-overlay" id="modal-reference-library">
-  <div class="modal" style="width:900px;max-width:95vw;max-height:88vh;display:flex;flex-direction:column">
+  <div class="modal repo-library-modal" style="width:940px;max-width:96vw;max-height:90vh;display:flex;flex-direction:column">
     <div class="modal-header">
-      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px">
-        <span>📚</span> ENGINEERING REFERENCE LIBRARY & BLUEPRINTS
+      <div class="modal-title" style="color:var(--cyan);display:flex;align-items:center;gap:8px;font-size:14px">
+        <span>📚</span> REPO LIBRARY &amp; BLUEPRINTS
       </div>
       <button class="modal-close" onclick="closeModal('modal-reference-library')">×</button>
     </div>
-    
+
     <!-- Sub-navigation tabs -->
-    <div class="ide-drawer-tabs" style="border-bottom:1px solid var(--border);padding:0 12px;background:var(--card)">
-      <button class="ide-drawer-tab active" id="ref-tab-blueprints" onclick="switchRefModalTab('blueprints')">⚡ BLUEPRINTS (13)</button>
-      <button class="ide-drawer-tab" id="ref-tab-repos" onclick="switchRefModalTab('repos')">📦 REFERENCE REPOSITORIES</button>
+    <div class="ide-drawer-tabs" style="border-bottom:1px solid var(--border);padding:0 12px;background:var(--card);overflow-x:auto">
+      <button class="ide-drawer-tab active" id="ref-tab-repos" onclick="switchRefModalTab('repos')">📦 REPO LIBRARY</button>
       <button class="ide-drawer-tab" id="ref-tab-search" onclick="switchRefModalTab('search')">🔍 CODE SEARCH</button>
+      <button class="ide-drawer-tab" id="ref-tab-blueprints" onclick="switchRefModalTab('blueprints')">⚡ BLUEPRINTS (13)</button>
     </div>
 
     <div class="modal-body" style="flex:1;overflow-y:auto;padding:16px" id="reference-modal-body">
-      
-      <!-- Tab 1: Blueprints -->
-      <div id="ref-view-blueprints">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+
+      <!-- Tab 1: Captured Repositories (Repo Library) -->
+      <div id="ref-view-repos">
+        <div class="repo-capture-box" style="background:var(--void);border:1px solid var(--border);border-radius:6px;padding:12px;margin-bottom:16px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px">
+            <div style="font-size:12px;font-weight:600;color:var(--cyan)">CAPTURE GITHUB REPOSITORY</div>
+            <span id="repo-auth-status-badge" style="font-size:10px;font-family:var(--font-mono);color:var(--text-muted)">Public repos (set GITHUB_TOKEN in .env for private)</span>
+          </div>
+          <div class="repo-capture-grid" style="display:grid;grid-template-columns:1fr 140px 150px;gap:8px;margin-bottom:8px">
+            <input type="text" class="form-input" id="ref-clone-url-input" placeholder="https://github.com/owner/repository" />
+            <input type="text" class="form-input" id="ref-clone-branch-input" placeholder="Branch/tag (opt)" />
+            <select class="form-input" id="ref-clone-category-select">
+              <option value="websites">Websites</option>
+              <option value="saas">SaaS</option>
+              <option value="dashboards">Dashboards</option>
+              <option value="mobile">Mobile</option>
+              <option value="landing-pages">Landing Pages</option>
+              <option value="components">Components</option>
+              <option value="animations">Animations</option>
+              <option value="developer-tools">Developer Tools</option>
+              <option value="ui-kits">UI Kits</option>
+            </select>
+          </div>
+          <div class="repo-capture-grid-2" style="display:grid;grid-template-columns:180px 1fr auto;gap:8px;align-items:center">
+            <input type="text" class="form-input" id="ref-clone-name-input" placeholder="Display name (opt)" />
+            <input type="text" class="form-input" id="ref-clone-desc-input" placeholder="Description or purpose (optional)" />
+            <button class="btn btn-secondary active-cyan" onclick="submitCloneReferenceRepo()" id="btn-ref-clone" style="white-space:nowrap">
+              ⬇ CAPTURE &amp; INDEX
+            </button>
+          </div>
+          <div style="font-size:10px;color:var(--text-muted);margin-top:6px;line-height:1.4">
+            Stored on data drive (<code>E:\AI\references\</code>), indexed in SQLite with local offline embeddings (zero GPU). Code is never executed; <code>.env</code>, keys, and credentials are blocked.
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+          <span style="font-size:12px;font-weight:600">CAPTURED &amp; REFERENCE REPOSITORIES</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input type="text" class="form-input" id="ref-repos-filter-input" placeholder="Filter repos..." style="width:160px;padding:4px 8px;font-size:11px" oninput="loadReferenceRepos()" />
+            <button class="ide-mini-btn" onclick="loadReferenceRepos()">🔄 REFRESH</button>
+          </div>
+        </div>
+
+        <!-- Inline Repo Intelligence Details & File Viewer -->
+        <div id="ref-repo-detail-panel" style="display:none;background:var(--void);border:1px solid rgba(0,240,255,0.35);border-radius:6px;padding:12px;margin-bottom:14px"></div>
+
+        <div id="ref-repos-list" style="display:flex;flex-direction:column;gap:10px">
+          <div class="empty-state">LOADING REPOSITORIES...</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Hybrid Code Search -->
+      <div id="ref-view-search" style="display:none">
+        <div class="repo-search-bar" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <input type="text" class="form-input" id="ref-search-modal-input" placeholder="Search code, symbols, patterns (e.g. authentication middleware, MetricCard, router)..." style="flex:1;min-width:200px" onkeydown="handleRefModalSearchKey(event)" />
+          <select class="form-input" id="ref-search-repo-filter" style="width:165px">
+            <option value="">All repositories</option>
+          </select>
+          <select class="form-input" id="ref-search-mode-select" style="width:120px">
+            <option value="hybrid">Hybrid</option>
+            <option value="semantic">Semantic</option>
+            <option value="symbol">Symbol</option>
+            <option value="exact">Exact</option>
+          </select>
+          <button class="btn btn-secondary active-cyan" onclick="submitRefModalSearch()">SEARCH</button>
+        </div>
+        <div id="ref-search-modal-results" style="display:flex;flex-direction:column;gap:10px">
+          <div class="empty-state">ENTER A QUERY TO SEARCH ACROSS CAPTURED REPOSITORIES</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Blueprints -->
+      <div id="ref-view-blueprints" style="display:none">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
           <div>
             <div style="font-size:13px;font-weight:600;color:var(--text-primary)">Curated Project Blueprints</div>
             <div style="font-size:11px;color:var(--text-muted)">Import production-tested architectural foundations directly into your active workspace.</div>
@@ -2178,53 +2249,6 @@
         </div>
         <div id="ref-blueprints-grid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(260px, 1fr));gap:12px">
           <div class="empty-state">LOADING BLUEPRINTS...</div>
-        </div>
-      </div>
-
-      <!-- Tab 2: Reference Repos -->
-      <div id="ref-view-repos" style="display:none">
-        <div style="background:var(--void);border:1px solid var(--border);border-radius:4px;padding:12px;margin-bottom:16px">
-          <div style="font-size:12px;font-weight:600;margin-bottom:8px;color:var(--cyan)">CLONE PUBLIC REPOSITORY BY URL</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <input type="text" class="form-input" id="ref-clone-url-input" placeholder="https://github.com/owner/repository.git" style="flex:1;min-width:260px" />
-            <select class="form-input" id="ref-clone-category-select" style="width:160px">
-              <option value="websites">Websites</option>
-              <option value="saas">SaaS</option>
-              <option value="dashboards">Dashboards</option>
-              <option value="mobile">Mobile</option>
-              <option value="landing-pages">Landing Pages</option>
-              <option value="components">Components</option>
-              <option value="animations">Animations</option>
-              <option value="developer-tools">Developer Tools</option>
-              <option value="ui-kits">UI Kits</option>
-            </select>
-            <input type="text" class="form-input" id="ref-clone-name-input" placeholder="Custom name (optional)" style="width:180px" />
-            <button class="btn btn-secondary active-cyan" onclick="submitCloneReferenceRepo()" id="btn-ref-clone">
-              ⬇ CLONE & INDEX
-            </button>
-          </div>
-          <div style="font-size:10px;color:var(--text-muted);margin-top:6px">
-            Cloned references are isolated in <code>E:\AI\references\&lt;category&gt;\</code> and indexed in Clanker Brain. Licenses (SPDX) and attribution are strictly preserved.
-          </div>
-        </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-          <span style="font-size:12px;font-weight:600">INDEXED REFERENCE REPOSITORIES</span>
-          <button class="ide-mini-btn" onclick="loadReferenceRepos()">🔄 REFRESH LIST</button>
-        </div>
-        <div id="ref-repos-list" style="display:flex;flex-direction:column;gap:8px">
-          <div class="empty-state">LOADING REPOSITORIES...</div>
-        </div>
-      </div>
-
-      <!-- Tab 3: Code Search -->
-      <div id="ref-view-search" style="display:none">
-        <div style="display:flex;gap:8px;margin-bottom:12px">
-          <input type="text" class="form-input" id="ref-search-modal-input" placeholder="Search code, components, symbols (e.g. Three.js scene, FastAPI APIRouter, Tailwind button)..." style="flex:1" onkeydown="handleRefModalSearchKey(event)" />
-          <button class="btn btn-secondary active-cyan" onclick="submitRefModalSearch()">SEARCH</button>
-        </div>
-        <div id="ref-search-modal-results" style="display:flex;flex-direction:column;gap:10px">
-          <div class="empty-state">ENTER A QUERY TO SEARCH SNIPPETS ACROSS ALL INDEXED REFERENCES</div>
         </div>
       </div>
 
@@ -2930,7 +2954,7 @@
 
 <!-- Monaco Editor Loader -->
 <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
-<script src="/assets/app.js?v=5.3"></script>
+<script src="/assets/app.js?v=5.4"></script>
 <script src="/assets/documents.js?v=1.0"></script>
 <script src="/assets/automation.js?v=1.0"></script>
 </body>
