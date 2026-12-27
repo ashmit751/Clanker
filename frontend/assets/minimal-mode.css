@@ -1504,6 +1504,10 @@
     max-width: calc(100vw - 12px) !important;
     max-height: 92dvh !important;
   }
+  .repo-library-modal .ide-drawer-tabs {
+    flex-shrink: 0;
+    min-height: 38px;
+  }
   .repo-capture-grid,
   .repo-capture-grid-2 {
     grid-template-columns: 1fr !important;
