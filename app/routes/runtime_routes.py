@@ -376,9 +376,27 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
                 if not repo:
                     return False, {"error": f"Captured repository '{repo_key}' not found."}
                 analysis = repo.get("analysis") or {}
+                compact_analysis = {
+                    "description": analysis.get("description") or repo.get("description") or "",
+                    "primary_language": analysis.get("primary_language") or repo.get("language"),
+                    "languages": (analysis.get("languages") or [])[:6],
+                    "frameworks": (analysis.get("frameworks") or [])[:8],
+                    "license": analysis.get("license") or repo.get("license_spdx"),
+                    "total_files": analysis.get("total_files"),
+                    "total_lines": analysis.get("total_lines"),
+                    "entry_points": (analysis.get("entry_points") or [])[:10],
+                    "design_patterns": (analysis.get("design_patterns") or [])[:8],
+                    "dependencies": (analysis.get("dependencies") or [])[:20],
+                    "apis_and_routes": (analysis.get("apis_and_routes") or [])[:12],
+                    "database_artifacts": (analysis.get("database_artifacts") or [])[:8],
+                    "config_env_vars": (analysis.get("config_env_vars") or [])[:12],
+                    "build_instructions": (analysis.get("build_instructions") or [])[:5],
+                    "reusable_components": (analysis.get("reusable_components") or [])[:10],
+                    "top_files": [f["file_path"] for f in (repo.get("files") or [])[:35]],
+                }
                 analysis_text = wrap_untrusted_repo_data(
                     f"{repo['name']}:intelligence",
-                    json.dumps(analysis, ensure_ascii=False, indent=2),
+                    json.dumps(compact_analysis, ensure_ascii=True),
                 )
                 return True, {
                     "id": repo["id"],
@@ -386,10 +404,9 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
                     "display_name": repo.get("display_name") or repo["name"],
                     "url": repo.get("url"),
                     "branch": repo.get("branch"),
-                    "commit_hash": repo.get("commit_hash"),
+                    "commit_hash": (repo.get("commit_hash") or "")[:12],
                     "index_status": repo.get("index_status"),
                     "file_count": len(repo.get("files") or []),
-                    "files": [f["file_path"] for f in (repo.get("files") or [])[:120]],
                     "untrusted_analysis": analysis_text,
                 }
 
@@ -397,13 +414,14 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
                 query = str(args.get("query") or "").strip()
                 if not query:
                     return False, {"error": "query is required"}
+                eff_limit = max(1, min(8, int(args.get("limit") or 3)))
                 hits = reference_library_service.search_references(
                     query=query,
                     repo=args.get("repo") or None,
                     language=args.get("language") or None,
                     framework=args.get("framework") or None,
                     search_mode=str(args.get("search_mode") or "hybrid"),
-                    limit=max(1, min(15, int(args.get("limit") or 5))),
+                    limit=eff_limit,
                 )
                 fenced = [
                     {
@@ -412,12 +430,11 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
                         "lines": f"{h.get('line_start', 1)}-{h.get('line_end', 1)}",
                         "match_type": h.get("match_type"),
                         "score": h.get("score"),
-                        "symbols": h.get("symbols"),
-                        "imports": h.get("imports"),
+                        "symbols": str(h.get("symbols") or "")[:140],
                         "license": h.get("license_spdx"),
                         "snippet": wrap_untrusted_repo_data(
                             f"{h.get('repo_name')}/{h.get('file_path')}",
-                            str(h.get("content") or ""),
+                            str(h.get("content") or "")[:1100],
                         ),
                     }
                     for h in hits
@@ -427,7 +444,7 @@ def _execute_mcp_tool(tool_name: str, args: dict[str, Any], conversation_id: Opt
             if tool_name == "get_repository_file":
                 repo_key = str(args.get("repo") or "").strip()
                 rel_path = str(args.get("rel_path") or "").strip()
-                max_lines = max(1, min(600, int(args.get("max_lines") or 250)))
+                max_lines = max(1, min(400, int(args.get("max_lines") or 160)))
                 res = reference_library_service.read_reference_file(
                     repo_id=repo_key,
                     rel_path=rel_path,

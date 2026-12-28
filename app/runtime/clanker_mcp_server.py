@@ -203,7 +203,7 @@ TOOLS: list[dict[str, Any]] = [
                 "language": {"type": "string"},
                 "framework": {"type": "string"},
                 "search_mode": {"type": "string", "description": "hybrid | semantic | symbol | exact", "default": "hybrid"},
-                "limit": {"type": "integer", "default": 5},
+                "limit": {"type": "integer", "default": 3},
             },
             "required": ["query"],
         },
@@ -216,7 +216,7 @@ TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "repo": {"type": "string", "description": "Repository ID or name"},
                 "rel_path": {"type": "string", "description": "Relative path inside repository"},
-                "max_lines": {"type": "integer", "default": 250},
+                "max_lines": {"type": "integer", "default": 160},
             },
             "required": ["repo", "rel_path"],
         },
