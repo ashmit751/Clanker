@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -52,6 +53,21 @@ from app.services.document_retrieval_service import compute_local_embedding
 
 logger = get_logger(__name__)
 _REPO_INDEX_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="clanker-repo-idx")
+
+
+def _rmtree_force(path: Path) -> None:
+    """Remove a directory tree reliably on Windows even when Git packfiles are read-only."""
+    if not path.exists():
+        return
+
+    def _on_exc(func, target_path, _exc_info):
+        try:
+            os.chmod(target_path, stat.S_IWRITE | stat.S_IREAD)
+            func(target_path)
+        except Exception as exc:
+            logger.debug(f"Force-delete retry failed for {target_path}: {exc}")
+
+    shutil.rmtree(path, onexc=_on_exc)
 
 # Known SPDX licenses and permissiveness classification
 KNOWN_LICENSES: Dict[str, Dict[str, Any]] = {
@@ -330,10 +346,23 @@ class ReferenceLibraryService:
                 spdx = "MIT"
             elif "apache license" in text_lower or "version 2.0" in text_lower:
                 spdx = "Apache-2.0"
-            elif "bsd 3-clause" in text_lower or "bsd-3-clause" in text_lower:
+            elif (
+                "bsd 3-clause" in text_lower
+                or "bsd-3-clause" in text_lower
+                or (
+                    "redistribution and use in source and binary forms" in text_lower
+                    and "neither the name" in text_lower
+                )
+            ):
                 spdx = "BSD-3-Clause"
-            elif "bsd 2-clause" in text_lower:
+            elif (
+                "bsd 2-clause" in text_lower
+                or "bsd-2-clause" in text_lower
+                or "redistribution and use in source and binary forms" in text_lower
+            ):
                 spdx = "BSD-2-Clause"
+            elif "isc license" in text_lower or ("permission to use, copy, modify, and/or distribute this software" in text_lower):
+                spdx = "ISC"
             elif "mozilla public license" in text_lower:
                 spdx = "MPL-2.0"
                 is_permissive = False
@@ -901,7 +930,7 @@ class ReferenceLibraryService:
         # Clone into temp staging folder first so failed clones never corrupt existing captures
         staging_dir = resolved.parent / f".staging_{repo_name}_{os.getpid()}"
         if staging_dir.exists():
-            shutil.rmtree(staging_dir, ignore_errors=True)
+            _rmtree_force(staging_dir)
         resolved.parent.mkdir(parents=True, exist_ok=True)
 
         clone_args = ["clone", "--depth", "1", "--single-branch"]
@@ -914,13 +943,13 @@ class ReferenceLibraryService:
         proc = subprocess.run(clone_cmd, env=clone_env, capture_output=True, text=True, timeout=120)
         if proc.returncode != 0:
             if staging_dir.exists():
-                shutil.rmtree(staging_dir, ignore_errors=True)
+                _rmtree_force(staging_dir)
             safe_err = self._scrub_secret(proc.stderr.strip() or proc.stdout.strip(), clone_tok)
             raise RuntimeError(f"Git clone failed: {safe_err}")
 
         # Replace target safely only after staging clone succeeded
         if resolved.exists():
-            shutil.rmtree(resolved, ignore_errors=True)
+            _rmtree_force(resolved)
         shutil.move(str(staging_dir), str(resolved))
 
         if async_index:
@@ -1137,7 +1166,7 @@ class ReferenceLibraryService:
             if delete_files and local_path.exists():
                 is_safe, resolved, _ = self.validate_reference_path(local_path)
                 if is_safe:
-                    shutil.rmtree(resolved, ignore_errors=True)
+                    _rmtree_force(resolved)
 
             # Remove local fallback brain summary if present
             brain_md = Path("brain/references/repositories") / f"{name}.md"

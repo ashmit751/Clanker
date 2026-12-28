@@ -4,9 +4,9 @@
 - **Category**: `developer-tools`
 - **Branch**: `main`
 - **Commit**: `49943b5a94413a530761350f04e896f76e8d620e`
-- **Captured**: 2026-12-27T14:29:45.757099+00:00
+- **Captured**: 2026-12-28T05:54:54.855091+00:00
 - **Local Path**: `E:\AI\references\developer-tools\flask_ref`
-- **License**: Unknown (Permissive: True)
+- **License**: BSD-3-Clause (Permissive: True)
 - **Files / Lines**: 220 files / 34629 lines (sensitive files excluded: 1)
 - **Languages**: Python (83), HTML (20), Markdown (3), SQL (2), CSS (2), Shell (1)
 - **Frameworks**: Flask, pytest, Click

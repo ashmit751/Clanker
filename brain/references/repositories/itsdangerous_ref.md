@@ -1,12 +1,12 @@
-# Repository Intelligence: itsdangerous_ref
+# Repository Intelligence: ItsDangerous (Auth Signing)
 
 - **GitHub URL**: https://github.com/pallets/itsdangerous
 - **Category**: `developer-tools`
 - **Branch**: `main`
 - **Commit**: `672971d66a2ef9f85151e53283113f33d642dabd`
-- **Captured**: 2026-12-27T14:29:42.870150+00:00
+- **Captured**: 2026-12-28T05:54:52.961146+00:00
 - **Local Path**: `E:\AI\references\developer-tools\itsdangerous_ref`
-- **License**: Unknown (Permissive: True)
+- **License**: BSD-3-Clause (Permissive: True)
 - **Files / Lines**: 41 files / 3020 lines (sensitive files excluded: 0)
 - **Languages**: Python (15), Markdown (1), Shell (1)
 - **Frameworks**: pytest

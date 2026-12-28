@@ -226,6 +226,32 @@ def test_repo_status_endpoint_never_leaks_github_token():
         raw = json.dumps(r.json())
         assert "ghp_SUPERSECRETTOKENVALUE" not in raw
         assert "github_token_configured" in r.json()
+
+
+def test_bsd_license_and_windows_readonly_rmtree(tmp_path: Path):
+    import stat
+    from app.services.reference_library_service import _rmtree_force
+
+    bsd_text = (
+        "Copyright 2011 Pallets\n\n"
+        "Redistribution and use in source and binary forms, with or without modification, "
+        "are permitted provided that the following conditions are met:\n"
+        "3. Neither the name of the copyright holder nor the names of its contributors may be used.\n"
+    )
+    info = reference_library_service.inspect_license(bsd_text)
+    assert info["license"] == "BSD-3-Clause"
+    assert info["license_permissive"] is True
+
+    # Simulate Windows read-only Git packfile inside .git/objects/pack
+    ro_dir = tmp_path / "repo" / ".git" / "objects" / "pack"
+    ro_dir.mkdir(parents=True)
+    ro_file = ro_dir / "pack-test.pack"
+    ro_file.write_bytes(b"packdata")
+    os.chmod(ro_file, stat.S_IREAD)
+    _rmtree_force(tmp_path / "repo")
+    assert not (tmp_path / "repo").exists()
+
+
 def test_context_assembly_uses_real_search_references():
     from app.services.context_assembly_service import context_assembly_service
     from app.core.database import SessionLocal
