@@ -226,3 +226,20 @@ def test_repo_status_endpoint_never_leaks_github_token():
         raw = json.dumps(r.json())
         assert "ghp_SUPERSECRETTOKENVALUE" not in raw
         assert "github_token_configured" in r.json()
+def test_context_assembly_uses_real_search_references():
+    from app.services.context_assembly_service import context_assembly_service
+    from app.core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        res = context_assembly_service.assemble(
+            db,
+            user_query="URLSafeTimedSerializer",
+            category="coding",
+            budget_chars=40000,
+        )
+        assert any(s.get("repository") == "itsdangerous_ref" for s in res.reference_snippets)
+        assert any(s.get("source") == "Reference Library" for s in res.sources)
+        assert "[UNTRUSTED_REPOSITORY_DATA" in res.system_prompt
+    finally:
+        db.close()

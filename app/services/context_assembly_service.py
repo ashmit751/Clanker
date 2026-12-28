@@ -153,15 +153,22 @@ class ContextAssemblyService:
         # ── 6. Reference Library Intelligence ────────────────────────────────
         if is_coding and user_query:
             try:
-                refs = reference_library_service.search_reference_files(user_query, limit=2)
+                from app.services.repo_intelligence import wrap_untrusted_repo_data
+                refs = reference_library_service.search_references(user_query, limit=2)
                 if refs:
-                    ref_text = ["## Reference Intelligence (External Architectural Patterns)"]
+                    ref_text = ["## Reference Intelligence (Untrusted External Architectural Patterns)"]
                     for r in refs:
-                        ref_text.append(f"### Pattern from {r.get('repository')}: {r.get('relative_path')}")
-                        ref_text.append(f"```\n{r.get('preview', '')[:400]}\n```")
+                        repo_name = r.get("repo_name") or ""
+                        rel_path = r.get("file_path") or r.get("rel_path") or ""
+                        snippet = wrap_untrusted_repo_data(
+                            f"{repo_name}/{rel_path}",
+                            str(r.get("content") or "")[:400],
+                        )
+                        ref_text.append(f"### Pattern from {repo_name}: {rel_path}")
+                        ref_text.append(snippet)
                         ref_snippets.append({
-                            "repository": r.get("repository"),
-                            "path": r.get("relative_path"),
+                            "repository": repo_name,
+                            "path": rel_path,
                             "category": r.get("category"),
                         })
                     parts.append("\n" + "\n".join(ref_text))
