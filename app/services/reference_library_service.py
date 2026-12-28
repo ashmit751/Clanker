@@ -815,10 +815,16 @@ class ReferenceLibraryService:
         try:
             from app.services.obsidian_vault_service import obsidian_vault_service
             if obsidian_vault_service.get_vault_path():
-                note_rel = f"04 - References/Repositories/{name}.md"
-                obsidian_vault_service.create_note(note_rel, md_body, overwrite=True)
+                obsidian_vault_service.create_note(
+                    title=name,
+                    content=md_body,
+                    folder="09 - References/Repositories",
+                    tags=["repo-capture", str(category), str(report.get("primary_language", "code")).lower()],
+                    summary=str(desc or "")[:180],
+                    overwrite=True,
+                )
         except Exception as ob_err:
-            logger.debug(f"Obsidian vault sync skipped for repo '{name}': {ob_err}")
+            logger.warning(f"Obsidian vault sync failed for repo '{name}': {ob_err}")
 
         logger.info(f"Indexed repository '{name}': {len(candidate_files)} files / {len(snippet_rows)} chunks in '{category}'.")
         return {
@@ -1172,6 +1178,17 @@ class ReferenceLibraryService:
             brain_md = Path("brain/references/repositories") / f"{name}.md"
             if brain_md.exists():
                 brain_md.unlink(missing_ok=True)
+
+            # Remove Obsidian Brain summary note if present
+            try:
+                from app.services.obsidian_vault_service import obsidian_vault_service
+                vp = obsidian_vault_service.get_vault_path()
+                if vp:
+                    note_path = (vp / "09 - References" / "Repositories" / f"{name}.md").resolve()
+                    if note_path.is_relative_to(vp.resolve()) and note_path.is_file():
+                        note_path.unlink(missing_ok=True)
+            except Exception:
+                pass
 
             return {"success": True, "repo_id": numeric_id, "name": name, "deleted_disk": delete_files}
 
