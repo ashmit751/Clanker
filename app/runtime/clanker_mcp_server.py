@@ -269,7 +269,7 @@ def _call_gateway(tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str]
             data = json.loads(resp.read().decode("utf-8"))
         ok = bool(data.get("ok", True))
         result = data.get("result", data)
-        return ok, json.dumps(result, ensure_ascii=False, indent=2)
+        return ok, json.dumps(result, ensure_ascii=True, indent=2)
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         return False, json.dumps({"error": f"Gateway HTTP {exc.code}: {body[:400]}"})
@@ -278,11 +278,16 @@ def _call_gateway(tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str]
 
 
 def _write_frame(msg: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+    sys.stdout.write(json.dumps(msg, ensure_ascii=True) + "\n")
     sys.stdout.flush()
 
 
 def main() -> None:
+    try:
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
@@ -331,7 +336,10 @@ def main() -> None:
                     }
                 )
                 continue
-            ok, text_out = _call_gateway(tname, targs if isinstance(targs, dict) else {})
+            try:
+                ok, text_out = _call_gateway(tname, targs if isinstance(targs, dict) else {})
+            except Exception as exc:
+                ok, text_out = False, json.dumps({"error": f"MCP tool '{tname}' exception: {exc}"}, ensure_ascii=True)
             _write_frame(
                 {
                     "jsonrpc": "2.0",

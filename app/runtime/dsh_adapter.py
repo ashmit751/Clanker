@@ -102,6 +102,8 @@ class DshRuntimeAdapter(AgentRuntimeAdapter):
         venv_py = self.repo_root / "venv" / "Scripts" / "python.exe"
         env["CLANKER_PYTHON"] = str(venv_py) if venv_py.exists() else "python"
         env["CLANKER_MCP_SCRIPT"] = str((self.repo_root / "app" / "runtime" / "clanker_mcp_server.py").resolve())
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         return env
 
     async def start(
